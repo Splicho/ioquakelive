@@ -184,6 +184,7 @@ fi
 echo -n "APPLQLIV" > "${CONTENTS}/PkgInfo"
 
 VERSION=$(grep '^VERSION=' Makefile 2>/dev/null | head -1 | sed 's/VERSION=//')
+[ -z "$VERSION" ] && VERSION=$(sed -n 's/^#define PRODUCT_VERSION "\(.*\)"/\1/p' code/qcommon/q_shared.h 2>/dev/null)
 [ -z "$VERSION" ] && VERSION=$(git describe --always 2>/dev/null || echo "dev")
 
 cat > "${CONTENTS}/Info.plist" << PLIST
