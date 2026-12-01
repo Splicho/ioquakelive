@@ -328,6 +328,15 @@ jobs:
       with:
         name: release-zips
         path: artifacts
+    - name: Release notes
+      id: notes
+      run: |
+        FILE=".github/release-notes/${{ steps.version.outputs.version }}.md"
+        if [ -f "$FILE" ]; then
+          echo "path=$FILE" >> "$GITHUB_OUTPUT"
+        else
+          echo "No .github/release-notes/${{ steps.version.outputs.version }}.md, using generated notes only"
+        fi
     - uses: actions/attest-build-provenance@v4
       with:
         subject-path: 'artifacts/*'
@@ -337,4 +346,5 @@ jobs:
         tag_name: ${{ steps.version.outputs.tag }}
         name: ${{ steps.version.outputs.version }}
         files: artifacts/*
+        body_path: ${{ steps.notes.outputs.path }}
         generate_release_notes: true
