@@ -679,7 +679,6 @@ static qboolean CG_ChatLineShowing(const chatLine_t* line) {
 static float CG_DrawChatLine(float x, float y, float scale, float* color, const chatLine_t* line, int style) {
     const clientInfo_t* ci;
     qhandle_t pic = 0;
-    qhandle_t flag = 0;
     float size;
 
     if (line->sender >= 0 && line->sender < MAX_CLIENTS) {
@@ -689,28 +688,12 @@ static float CG_DrawChatLine(float x, float y, float scale, float* color, const 
         } else {
             pic = line->icon;
         }
-        if (line->steamId && ci->steamId == line->steamId) {
-            flag = CG_ClubFlag(ci);
-        }
     }
-    if (pic || flag) {
+    if (pic) {
         size = CG_DrawTextCapHeight(scale, 1) + 3.0f;
         trap_R_SetColor(color);
-        if (pic) {
-            CG_DrawPic(x, y - size + 1.5f, size, size, pic);
-            x += size + 3.0f;
-        }
-        if (flag) {
-            int iw, ih;
-            float fh = size * 0.8f;
-            float fw = fh;
-
-            if (trap_R_ShaderImageSize(flag, &iw, &ih) && iw > 0 && ih > 0) {
-                fw = fh * (float)iw / (float)ih;
-            }
-            CG_DrawPic(x, y - size + 1.5f + (size - fh) * 0.5f, fw, fh, flag);
-            x += fw + 3.0f;
-        }
+        CG_DrawPic(x, y - size + 1.5f, size, size, pic);
+        x += size + 3.0f;
         trap_R_SetColor(NULL);
     }
     CG_DrawText(x, y, 1, scale, color, line->text, 0, 256, style);

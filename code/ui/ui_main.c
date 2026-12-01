@@ -5906,6 +5906,56 @@ static void UI_OnAnnouncerChanged(void) {
     trap_Cvar_Set("ui_announcer", va("%i", ui_cg_announcer.integer));
 }
 
+/* the custom crosshair cvars belong to the cgame, but the settings menu can be
+   opened before any map is loaded, so make sure they exist and are archived */
+static void UI_RegisterCrosshairCvars(void) {
+    static const struct {
+        const char* name;
+        const char* value;
+    } crosshairCvars[] = {
+        {"cg_crosshairX", "0"},
+        {"cg_crosshairY", "0"},
+        {"cg_crosshairSize", "32"},
+        {"cg_crosshairColor", "25"},
+        {"cg_crosshairBrightness", "1.0"},
+        {"cg_crosshairHealth", "0"},
+        {"cg_crosshairPulse", "1"},
+        {"cg_crosshairHitStyle", "1"},
+        {"cg_crosshairHitColor", "1"},
+        {"cg_crosshairHitTime", "200.0"},
+        {"cg_crosshairStyle", "0"},
+        {"cg_crosshairShape", "1"},
+        {"cg_crosshairSides", "15"},
+        {"cg_crosshairScale", "1"},
+        {"cg_crosshairThickness", "2"},
+        {"cg_crosshairGap", "4"},
+        {"cg_crosshairLength", "6"},
+        {"cg_crosshairInnerAlpha", "1"},
+        {"cg_crosshairOuter", "0"},
+        {"cg_crosshairOuterThickness", "1.5"},
+        {"cg_crosshairOuterGap", "9"},
+        {"cg_crosshairOuterLength", "3"},
+        {"cg_crosshairOuterAlpha", "0.6"},
+        {"cg_crosshairDot", "0"},
+        {"cg_crosshairDotSize", "2"},
+        {"cg_crosshairDotAlpha", "1"},
+        {"cg_crosshairOutline", "1"},
+        {"cg_crosshairOutlineThickness", "1"},
+        {"cg_crosshairOutlineAlpha", "0.65"},
+        {"cg_crosshairOutlineRGB", "0x000000FF"},
+        {"cg_crosshairRGB", "0xFFFFFFFF"},
+        {"cg_crosshairUseRGB", "0"},
+        {"cg_crosshairDynamic", "0"},
+        {"cg_crosshairDynamicSize", "6"},
+        {"cg_crosshairPreset", ""},
+    };
+    int i;
+
+    for (i = 0; i < (int)ARRAY_LEN(crosshairCvars); i++) {
+        trap_Cvar_Create(crosshairCvars[i].name, crosshairCvars[i].value, CVAR_ARCHIVE);
+    }
+}
+
 void UI_RegisterCvars(void) {
     int i;
     cvarTable_t* cv;
@@ -5913,6 +5963,8 @@ void UI_RegisterCvars(void) {
     for (i = 0, cv = cvarTable; i < cvarTableSize; i++, cv++) {
         trap_Cvar_Register(cv->vmCvar, cv->cvarName, cv->defaultString, cv->cvarFlags);
     }
+
+    UI_RegisterCrosshairCvars();
 
     UI_CheckModelBright("cg_forceTeamModel", "cg_forceTeamSkin", "ui_forceTeamModelBright");
     UI_CheckModelBright("cg_forceEnemyModel", "cg_forceEnemySkin", "ui_forceEnemyModelBright");

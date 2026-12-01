@@ -1706,7 +1706,7 @@ static char clReconnectServer[MAX_OSPATH];
 static char clReconnectReason[MAX_STRING_CHARS];
 
 static qboolean CL_ReconnectArm(const char* reason) {
-    if (!cl_autoReconnect->integer || clc.demoplaying || !CL_ServerVerified(&clc.serverAddress)) {
+    if (!cl_autoReconnect->integer || clc.demoplaying) {
         return qfalse;
     }
     Q_strncpyz(clReconnectServer, NET_AdrToStringwPort(clc.serverAddress), sizeof(clReconnectServer));

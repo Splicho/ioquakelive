@@ -11,7 +11,7 @@
   <a href="COPYING.txt"><img src="https://img.shields.io/badge/license-GPL--2.0-4073FF" alt="License"></a>
 </p>
 
-An open-source implementation of Quake Live, developed by the [Quake Club](https://quakeclub.com) team. It reproduces the last original version of the game (1069) on top of the [ioquake3](https://ioquake3.org/) engine, adding its own improvements while staying compatible with the original game.
+An open-source implementation of Quake Live. It reproduces the last original version of the game (1069) on top of the [ioquake3](https://ioquake3.org/) engine, adding its own improvements while staying compatible with the original game.
 
 The project builds on the work of [Thomas Jones](https://github.com/tjone270/ioquakelive), whose implementation served as the starting point and inspiration for further development.
 
@@ -111,6 +111,7 @@ The exact commands used by CI, including packaging, are in [`.github/workflows/b
 - Multi-threaded resource loading and uncapped FPS (Fixed footstep sounds).
 - Improved demo player.
 - No launcher: direct startup and in-game updates.
+- Custom crosshair builder under Settings, Crosshair: shapes, thickness, gap, length, outer lines, centre dot, outline, opacity, exact colours, dynamic gap and presets.
 - Bunch of QoL improvements, native quake 3 gore, cpma fullbright skins etc.
 - `.fx` scripting engine, known from wolfcam/q3mme.
 - New console commands: `help <command or cvar>` and `searchconsole`.

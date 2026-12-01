@@ -31,6 +31,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "ui_settings.h"
 #include "ui_settings_table.h"
 
+#include "../qcommon/crosshair.h"
+
 #define ST_NUM_CVARS ((int)ARRAY_LEN(stCvars))
 
 int UI_SettingsCount(void) {
@@ -217,9 +219,93 @@ static void ST_ReadAll(void) {
     }
 }
 
+typedef struct {
+    int shape;
+    int sides;
+    float thickness, gap, length, innerAlpha;
+    int outer;
+    float outerThickness, outerGap, outerLength, outerAlpha;
+    int dot;
+    float dotSize, dotAlpha;
+    int outline;
+    float outlineThickness, outlineAlpha;
+} stPreset_t;
+
+/* one entry per value of cg_crosshairpreset, in table order */
+static const stPreset_t stCrosshairPresets[] = {
+    {CH_SHAPE_CROSS, CH_SIDES_ALL, 1.5f, 4.0f, 6.0f, 1.0f, 0, 1.5f, 9.0f, 3.0f, 0.6f, 0, 2.0f, 1.0f, 1, 1.0f, 0.65f},
+    {CH_SHAPE_CROSS, CH_SIDES_ALL, 2.0f, 4.0f, 7.0f, 1.0f, 0, 1.5f, 9.0f, 3.0f, 0.6f, 0, 2.0f, 1.0f, 1, 1.0f, 0.65f},
+    {CH_SHAPE_CROSS, CH_SIDES_ALL, 2.0f, 5.0f, 7.0f, 1.0f, 0, 1.5f, 9.0f, 3.0f, 0.6f, 1, 2.0f, 1.0f, 1, 1.0f, 0.65f},
+    {CH_SHAPE_DOT, CH_SIDES_ALL, 2.0f, 0.0f, 0.0f, 1.0f, 0, 1.5f, 9.0f, 3.0f, 0.6f, 1, 3.0f, 1.0f, 1, 1.0f, 0.7f},
+    {CH_SHAPE_DOT, CH_SIDES_ALL, 2.0f, 0.0f, 0.0f, 1.0f, 0, 1.5f, 9.0f, 3.0f, 0.6f, 1, 2.0f, 1.0f, 0, 1.0f, 0.5f},
+    {CH_SHAPE_CROSS, CH_SIDES_ALL, 1.5f, 8.0f, 8.0f, 1.0f, 0, 1.5f, 9.0f, 3.0f, 0.6f, 0, 2.0f, 1.0f, 1, 1.0f, 0.6f},
+    {CH_SHAPE_CROSS, CH_SIDES_ALL, 4.0f, 6.0f, 10.0f, 1.0f, 0, 1.5f, 9.0f, 3.0f, 0.6f, 0, 2.0f, 1.0f, 1, 1.0f, 0.6f},
+    {CH_SHAPE_CROSS, CH_SIDES_ALL & ~CH_SIDE_TOP, 2.0f, 5.0f, 7.0f, 1.0f, 0, 1.5f, 9.0f, 3.0f, 0.6f, 0, 2.0f, 1.0f, 1, 1.0f, 0.65f},
+    {CH_SHAPE_CIRCLE, CH_SIDES_ALL, 1.5f, 10.0f, 0.0f, 1.0f, 0, 1.5f, 9.0f, 3.0f, 0.6f, 0, 2.0f, 1.0f, 1, 1.0f, 0.6f},
+    {CH_SHAPE_CIRCLE, CH_SIDES_ALL, 1.5f, 12.0f, 0.0f, 1.0f, 0, 1.5f, 9.0f, 3.0f, 0.6f, 1, 2.0f, 1.0f, 1, 1.0f, 0.6f},
+    {CH_SHAPE_TRIANGLE, CH_SIDES_ALL, 2.0f, 7.0f, 4.0f, 1.0f, 0, 1.5f, 9.0f, 3.0f, 0.6f, 0, 2.0f, 1.0f, 1, 1.0f, 0.6f},
+    {CH_SHAPE_SQUARE, CH_SIDES_ALL, 1.5f, 7.0f, 4.0f, 1.0f, 0, 1.5f, 9.0f, 3.0f, 0.6f, 0, 2.0f, 1.0f, 1, 1.0f, 0.6f},
+    {CH_SHAPE_DIAMOND, CH_SIDES_ALL, 1.5f, 7.0f, 4.0f, 1.0f, 0, 1.5f, 9.0f, 3.0f, 0.6f, 0, 2.0f, 1.0f, 1, 1.0f, 0.6f},
+    {CH_SHAPE_CHEVRON, CH_SIDES_ALL, 2.0f, 7.0f, 5.0f, 1.0f, 0, 1.5f, 9.0f, 3.0f, 0.6f, 0, 2.0f, 1.0f, 1, 1.0f, 0.6f},
+    {CH_SHAPE_ASTERISK, CH_SIDES_ALL, 1.5f, 4.0f, 6.0f, 1.0f, 0, 1.5f, 9.0f, 3.0f, 0.6f, 0, 2.0f, 1.0f, 1, 1.0f, 0.6f},
+    {CH_SHAPE_BRACKET, CH_SIDES_ALL, 1.5f, 9.0f, 5.0f, 1.0f, 0, 1.5f, 9.0f, 3.0f, 0.6f, 0, 2.0f, 1.0f, 1, 1.0f, 0.6f},
+};
+
+static void ST_SetCrosshairValue(const char* name, float value) {
+    char text[32];
+
+    Com_sprintf(text, sizeof(text), "%g", value);
+    trap_Cvar_Set(name, text);
+}
+
+static void ST_ApplyCrosshairPreset(int index) {
+    const stPreset_t* p;
+
+    if (index <= 0) {
+        return;
+    }
+    if (index == 1) {
+        /* back to one of the stock crosshairs */
+        trap_Cvar_Set("cg_crosshairstyle", "0");
+    } else {
+        index -= 2;
+        if (index >= (int)ARRAY_LEN(stCrosshairPresets)) {
+            return;
+        }
+        p = &stCrosshairPresets[index];
+
+        trap_Cvar_Set("cg_crosshairstyle", "1");
+        trap_Cvar_Set("cg_crosshairscale", "1");
+        ST_SetCrosshairValue("cg_crosshairshape", (float)p->shape);
+        ST_SetCrosshairValue("cg_crosshairsides", (float)p->sides);
+        ST_SetCrosshairValue("cg_crosshairthickness", p->thickness);
+        ST_SetCrosshairValue("cg_crosshairgap", p->gap);
+        ST_SetCrosshairValue("cg_crosshairlength", p->length);
+        ST_SetCrosshairValue("cg_crosshairinneralpha", p->innerAlpha);
+        ST_SetCrosshairValue("cg_crosshairouter", (float)p->outer);
+        ST_SetCrosshairValue("cg_crosshairouterthickness", p->outerThickness);
+        ST_SetCrosshairValue("cg_crosshairoutergap", p->outerGap);
+        ST_SetCrosshairValue("cg_crosshairouterlength", p->outerLength);
+        ST_SetCrosshairValue("cg_crosshairouteralpha", p->outerAlpha);
+        ST_SetCrosshairValue("cg_crosshairdot", (float)p->dot);
+        ST_SetCrosshairValue("cg_crosshairdotsize", p->dotSize);
+        ST_SetCrosshairValue("cg_crosshairdotalpha", p->dotAlpha);
+        ST_SetCrosshairValue("cg_crosshairoutline", (float)p->outline);
+        ST_SetCrosshairValue("cg_crosshairoutlinethickness", p->outlineThickness);
+        ST_SetCrosshairValue("cg_crosshairoutlinealpha", p->outlineAlpha);
+    }
+
+    /* the preset is an action, not a setting, so it does not stay selected */
+    trap_Cvar_Set("cg_crosshairpreset", "");
+    ST_ReadAll();
+}
+
 static void ST_Set(int i, const char* value) {
     trap_Cvar_Set(stCvars[i].cvar, value);
     Q_strncpyz(st.values[i], value, sizeof(st.values[i]));
+    if (stCvars[i].cvar && !Q_stricmp(stCvars[i].cvar, "cg_crosshairpreset")) {
+        ST_ApplyCrosshairPreset(atoi(value));
+    }
 }
 
 static int ST_StepDecimals(const stCvar_t* cv) {
@@ -361,8 +447,29 @@ static const char* ST_TabAction(int tab) {
             return "Apply sound settings";
         case ST_TAB_HUD:
             return "Edit HUD";
+        case ST_TAB_CROSSHAIR:
+            return "Reset crosshair";
         default:
             return NULL;
+    }
+}
+
+static void ST_ResetCrosshair(void) {
+    static const char* const names[] = {
+        "cg_crosshairstyle",      "cg_crosshairshape",       "cg_crosshairsides",
+        "cg_crosshairscale",      "cg_crosshairthickness",   "cg_crosshairgap",
+        "cg_crosshairlength",     "cg_crosshairinneralpha",  "cg_crosshairouter",
+        "cg_crosshairouterthickness", "cg_crosshairoutergap", "cg_crosshairouterlength",
+        "cg_crosshairouteralpha", "cg_crosshairdot",         "cg_crosshairdotsize",
+        "cg_crosshairdotalpha",   "cg_crosshairoutline",     "cg_crosshairoutlinethickness",
+        "cg_crosshairoutlinealpha", "cg_crosshairoutlinergb", "cg_crosshairrgb",
+        "cg_crosshairusergb",     "cg_crosshairdynamicsize", "cg_crosshairdynamic",
+        "cg_crosshairpreset",
+    };
+    int i;
+
+    for (i = 0; i < (int)ARRAY_LEN(names); i++) {
+        trap_Cmd_ExecuteText(EXEC_APPEND, va("reset %s\n", names[i]));
     }
 }
 
@@ -377,6 +484,9 @@ static void ST_DoTabAction(int tab) {
             break;
         case ST_TAB_SOUND:
             trap_Cmd_ExecuteText(EXEC_APPEND, "snd_restart\n");
+            break;
+        case ST_TAB_CROSSHAIR:
+            ST_ResetCrosshair();
             break;
         case ST_TAB_HUD:
             if (st.edit >= 0) {
@@ -481,6 +591,8 @@ static float ST_ContentHeight(int widget) {
             return SM_Len(3.0f) + SM_Len(38.0f);
         case ST_CROSSHAIR:
             return SM_Len(64.0f);
+        case ST_CROSSHAIRPREVIEW:
+            return SM_Len(148.0f);
         default:
             return 0;
     }
@@ -652,6 +764,19 @@ static void ST_Layout(void) {
             stLayout[i].w = inner;
             stLayout[i].h = STR_TEXT_LINE;
             y[0] = y[1] = top + STR_TEXT_LINE;
+            n[0] = n[1] = 0;
+            pairTop = -1;
+            continue;
+        }
+        if (stCvars[i].widget == ST_CROSSHAIRPREVIEW) {
+            float top = y[0] > y[1] ? y[0] : y[1];
+
+            stLayout[i].x = x;
+            stLayout[i].y = top;
+            stLayout[i].w = inner;
+            stLayout[i].h = ST_RowHeight(i);
+            stLayout[i].odd = qtrue;
+            y[0] = y[1] = top + stLayout[i].h;
             n[0] = n[1] = 0;
             pairTop = -1;
             continue;
@@ -913,6 +1038,217 @@ static void ST_DrawCrosshair(int i, float x, float y, const smRect_t* clip) {
                uiInfo.uiDC.Assets.crosshairShader[shape], clip);
     } else if (SM_TextInside(base, 15, clip)) {
         SM_Text(x + SM_Len(10.0f), base, FONT_SANS, 15, strPlaceholder, "None", -1, qfalse);
+    }
+}
+
+static const char* const stCrosshairCvars[CHV_COUNT] = {
+    "cg_crosshairStyle",     "cg_crosshairShape",           "cg_crosshairSides",
+    "cg_crosshairScale",     "cg_crosshairThickness",       "cg_crosshairGap",
+    "cg_crosshairLength",    "cg_crosshairInnerAlpha",      "cg_crosshairOuter",
+    "cg_crosshairOuterThickness", "cg_crosshairOuterGap",   "cg_crosshairOuterLength",
+    "cg_crosshairOuterAlpha", "cg_crosshairDot",            "cg_crosshairDotSize",
+    "cg_crosshairDotAlpha",  "cg_crosshairOutline",         "cg_crosshairOutlineThickness",
+    "cg_crosshairOutlineAlpha", "cg_crosshairUseRGB",       "cg_crosshairDynamic",
+    "cg_crosshairDynamicSize",
+};
+
+static void ST_CrosshairValues(float* v) {
+    int i;
+
+    for (i = 0; i < CHV_COUNT; i++) {
+        v[i] = trap_Cvar_VariableValue(stCrosshairCvars[i]);
+    }
+}
+
+static void ST_CrosshairPaletteColor(vec4_t color) {
+    const vec4_t* palette = UI_CrosshairPalette();
+    int index = (int)trap_Cvar_VariableValue("cg_crosshairColor") - 1;
+
+    if (index < 0 || index > 25) {
+        index = 24;
+    }
+    Vector4Copy(palette[index], color);
+    VectorScale(color, trap_Cvar_VariableValue("cg_crosshairBrightness"), color);
+    color[3] = 1.0f;
+}
+
+static void ST_CrosshairFillColor(vec4_t color) {
+    char text[64];
+    float rgb[3];
+
+    if (trap_Cvar_VariableValue("cg_crosshairUseRGB") != 0.0f) {
+        trap_Cvar_VariableStringBuffer("cg_crosshairRGB", text, sizeof(text));
+        CH_ParseRGB(text, rgb);
+        color[0] = rgb[0];
+        color[1] = rgb[1];
+        color[2] = rgb[2];
+        color[3] = 1.0f;
+        VectorScale(color, trap_Cvar_VariableValue("cg_crosshairBrightness"), color);
+        color[3] = 1.0f;
+        return;
+    }
+    ST_CrosshairPaletteColor(color);
+}
+
+static void ST_CrosshairBuild(float unitScale, float cx, float cy, float step, chGeometry_t* geo, chStyle_t* style) {
+    float v[CHV_COUNT];
+    char text[64];
+
+    ST_CrosshairValues(v);
+    CH_StyleFromValues(v, style);
+    trap_Cvar_VariableStringBuffer("cg_crosshairOutlineRGB", text, sizeof(text));
+    CH_ParseRGB(text, style->outlineColor);
+    CH_Build(style, unitScale, step, cx, cy, geo);
+}
+
+static qboolean ST_CrosshairPassColor(int pass, const chStyle_t* style, const vec4_t base, vec4_t out) {
+    float alpha;
+
+    switch (pass) {
+        case CH_PASS_OUTLINE:
+            out[0] = style->outlineColor[0];
+            out[1] = style->outlineColor[1];
+            out[2] = style->outlineColor[2];
+            alpha = style->outlineAlpha;
+            break;
+        case CH_PASS_OUTER:
+            Vector4Copy(base, out);
+            alpha = base[3] * style->outerAlpha;
+            break;
+        case CH_PASS_DOT:
+            Vector4Copy(base, out);
+            alpha = base[3] * style->dotAlpha;
+            break;
+        default:
+            Vector4Copy(base, out);
+            alpha = base[3] * style->alpha;
+            break;
+    }
+    out[3] = alpha;
+    return alpha > 0.0f;
+}
+
+/* the settings preview draws in layout units so it can be clipped like any other row */
+void UI_CustomCrosshair_DrawSM(float cx, float cy, float unitScale, const float* clip) {
+    static chGeometry_t geo;
+    chStyle_t style;
+    vec4_t base, color;
+    smRect_t clipRect;
+    int pass, i;
+
+    ST_CrosshairBuild(unitScale, cx, cy, 1.0f / smScale, &geo, &style);
+    if (style.shape <= CH_SHAPE_NONE) {
+        return;
+    }
+    ST_CrosshairFillColor(base);
+    if (clip) {
+        clipRect = SM_R(clip[0], clip[1], clip[2], clip[3]);
+    }
+    for (pass = 0; pass < CH_NUM_PASSES; pass++) {
+        if (!geo.count[pass] || !ST_CrosshairPassColor(pass, &style, base, color)) {
+            continue;
+        }
+        for (i = 0; i < geo.count[pass]; i++) {
+            const float* r = geo.rect[pass][i];
+
+            SM_Fill(r[0], r[1], r[2], r[3], color, clip ? &clipRect : NULL);
+        }
+    }
+}
+
+/* the HUD editor preview draws in raw pixels */
+void UI_CustomCrosshair_DrawPx(float cx, float cy, float unitScale) {
+    static chGeometry_t geo;
+    chStyle_t style;
+    vec4_t base, color;
+    int pass, i;
+
+    ST_CrosshairBuild(unitScale, cx, cy, 1.0f, &geo, &style);
+    if (style.shape <= CH_SHAPE_NONE) {
+        return;
+    }
+    ST_CrosshairFillColor(base);
+    for (pass = 0; pass < CH_NUM_PASSES; pass++) {
+        if (!geo.count[pass] || !ST_CrosshairPassColor(pass, &style, base, color)) {
+            continue;
+        }
+        trap_R_SetColor(color);
+        for (i = 0; i < geo.count[pass]; i++) {
+            const float* r = geo.rect[pass][i];
+
+            trap_R_DrawStretchPic(r[0], r[1], r[2], r[3], 0, 0, 0, 0, uiInfo.uiDC.whiteShader);
+        }
+    }
+    trap_R_SetColor(NULL);
+}
+
+static void ST_DrawCrosshairBox(const smRect_t* box, float zoom, const smRect_t* clip) {
+    float cx = box->x + box->w * 0.5f, cy = box->y + box->h * 0.5f;
+    float scale = (float)uiInfo.uiDC.glconfig.vidWidth / CH_REFERENCE_WIDTH;
+    float labelLine = SM_LineHeight(10.0f, 1.2f), labelBase;
+    char label[64];
+    int style = (int)trap_Cvar_VariableValue("cg_crosshairStyle");
+
+    SM_Fill(box->x, box->y, box->w, box->h, strBlack80, clip);
+    SM_Border(box->x, box->y, box->w, box->h, SM_LenBorder(1.0f), strBorder, clip);
+
+    if (style == CH_STYLE_CUSTOM) {
+        float clipf[4];
+
+        clipf[0] = box->x;
+        clipf[1] = box->y;
+        clipf[2] = box->w;
+        clipf[3] = box->h;
+        UI_CustomCrosshair_DrawSM(cx, cy, scale * zoom / smScale, clipf);
+    } else {
+        int n = (int)trap_Cvar_VariableValue("cg_drawCrosshair");
+        float size = trap_Cvar_VariableValue("cg_crosshairSize") * ((float)uiInfo.uiDC.glconfig.vidWidth / 640.0f) /
+                     smScale * zoom;
+        vec4_t color;
+
+        if (n > 0 && n % NUM_CROSSHAIRS != 0 && size > 0.0f) {
+            ST_CrosshairPaletteColor(color);
+            trap_R_SetColor(color);
+            SM_Pic(cx - size * 0.5f, cy - size * 0.5f, size, size, uiInfo.uiDC.Assets.crosshairShader[n % NUM_CROSSHAIRS],
+                   clip);
+            trap_R_SetColor(NULL);
+        }
+    }
+
+    Com_sprintf(label, sizeof(label), "%s %s", style == CH_STYLE_CUSTOM ? "CUSTOM" : "CLASSIC",
+                zoom > 1.0f ? "4X" : "1:1");
+    labelBase = SM_Baseline(FONT_SANS, 10, box->y + SM_Len(5.0f), labelLine);
+    if (SM_TextInside(labelBase, 10, clip)) {
+        SM_Label(box->x + SM_Len(8.0f), labelBase, 10, smSubtle, label, 1.2f);
+    }
+}
+
+static void ST_DrawCrosshairPanel(int i, float x, float y, float w, float h, const smRect_t* clip) {
+    float gap = SM_Len(10.0f), boxW, boxH, startX;
+    smRect_t boxes[2], vis;
+    int k;
+
+    (void)i;
+    vis = SM_R(x, y, w, h);
+    if (!SM_Clip(&vis, clip)) {
+        return;
+    }
+    SM_Fill(x, y, w, h, strRowEven, clip);
+    SM_Border(x, y, w, h, SM_LenBorder(1.0f), strBorder, clip);
+
+    boxW = (w - 3.0f * gap) * 0.5f;
+    if (boxW > SM_Len(340.0f)) {
+        boxW = SM_Len(340.0f);
+    }
+    boxH = h - 2.0f * gap;
+    startX = x + SM_Center(w, 2.0f * boxW + gap);
+    boxes[0] = SM_R(startX, y + gap, boxW, boxH);
+    boxes[1] = SM_R(startX + boxW + gap, y + gap, boxW, boxH);
+    for (k = 0; k < 2; k++) {
+        vis = boxes[k];
+        if (SM_Clip(&vis, clip)) {
+            ST_DrawCrosshairBox(&boxes[k], k ? 4.0f : 1.0f, clip);
+        }
     }
 }
 
@@ -1548,6 +1884,10 @@ static void ST_DrawRow(int i, float y, const smRect_t* clip) {
     }
     if (cv->widget == ST_BIND) {
         ST_DrawBind(i, y, clip);
+        return;
+    }
+    if (cv->widget == ST_CROSSHAIRPREVIEW) {
+        ST_DrawCrosshairPanel(i, x, y, w, h, clip);
         return;
     }
 

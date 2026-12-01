@@ -60,6 +60,23 @@ static const stOption_t stOpts_ch_animaterewardicons[] = {{"Still", "0"}, {"Once
 static const stOption_t stOpts_ch_drawlocaltime[] = {{"Off", "0"}, {"24 Hours", "1"}, {"12 Hours", "2"}};
 static const stOption_t stOpts_r_maxqueuedframes[] = {{"Driver", "0"}, {"1 Frame", "1"}, {"2 Frames", "2"}};
 
+static const stOption_t stOpts_cg_crosshairstyle[] = {{"Classic", "0"}, {"Custom", "1"}};
+static const stOption_t stOpts_cg_crosshairshape[] = {{"None", "0"},   {"Cross", "1"},  {"Dot", "2"},      {"X", "3"},
+                                                      {"Circle", "4"}, {"Square", "5"}, {"Diamond", "6"},  {"Triangle", "7"},
+                                                      {"Chevron", "8"}, {"Asterisk", "9"}, {"Brackets", "10"}};
+static const stOption_t stOpts_cg_crosshairsides[] = {{"All Sides", "15"},      {"T-Style (No Top)", "14"},
+                                                      {"No Bottom", "11"},      {"Horizontal Only", "10"},
+                                                      {"Vertical Only", "5"},   {"Top Only", "1"},
+                                                      {"Bottom Only", "4"}};
+static const stOption_t stOpts_cg_crosshairdynamic[] = {{"Static", "0"}, {"Movement", "1"}, {"Firing", "2"},
+                                                        {"Movement & Firing", "3"}};
+static const stOption_t stOpts_cg_crosshairpreset[] = {
+    {"Quake Classic", "1"},  {"Thin Cross", "2"},  {"Classic Cross", "3"}, {"Cross + Dot", "4"},
+    {"Dot", "5"},            {"Micro Dot", "6"},   {"Open Cross", "7"},    {"Thick Cross", "8"},
+    {"T-Style", "9"},        {"Circle", "10"},     {"Circle + Dot", "11"}, {"Triangle", "12"},
+    {"Square", "13"},        {"Diamond", "14"},    {"Chevron", "15"},      {"Asterisk", "16"},
+    {"Brackets", "17"}};
+
 static const stCvar_t stCvars[] = {
     {ST_TAB_INPUT, "Mouse Settings", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1},
     {ST_TAB_INPUT, "Invert Mouse", "m_pitch", ST_SELECT, 0.0f, 0.0f, 0.0f, stOpts_m_pitch, 2, NULL, 0},
@@ -202,6 +219,51 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_HUD, "Zoom Animation Time", "cg_zoomanimationtime", ST_RANGE, 0.0f, 500.0f, 10.0f, NULL, 0, NULL, 1},
     {ST_TAB_HUD, "Local Time", "ch_drawlocaltime", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_ch_drawlocaltime, 3, "Display the clock of your computer.", 1},
     {ST_TAB_HUD, "Demo Recording Name", "ch_recordmessage", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Display the name of the demo while it is being recorded.", 1},
+    {ST_TAB_CROSSHAIR, "Crosshair", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1},
+    {ST_TAB_CROSSHAIR, "Preview", NULL, ST_CROSSHAIRPREVIEW, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, 0},
+    {ST_TAB_CROSSHAIR, "Style", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, 0},
+    {ST_TAB_CROSSHAIR, "Shape", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, 1},
+    {ST_TAB_CROSSHAIR, "Crosshair Style", "cg_crosshairstyle", ST_SELECT, 0.0f, 0.0f, 0.0f, stOpts_cg_crosshairstyle, 2, "Classic draws one of the stock crosshairs, Custom draws the one built below.", 0},
+    {ST_TAB_CROSSHAIR, "Shape", "cg_crosshairshape", ST_SELECT, 0.0f, 0.0f, 0.0f, stOpts_cg_crosshairshape, 11, "The base shape of the custom crosshair.", 1},
+    {ST_TAB_CROSSHAIR, "Preset", "cg_crosshairpreset", ST_SELECT, 0.0f, 0.0f, 0.0f, stOpts_cg_crosshairpreset, 17, "Load a ready made crosshair, then tweak it with the sliders below.", 0},
+    {ST_TAB_CROSSHAIR, "Sides", "cg_crosshairsides", ST_SELECT, 0.0f, 0.0f, 0.0f, stOpts_cg_crosshairsides, 7, "Which parts of the cross are drawn; a T-style cross hides the top line.", 1},
+    {ST_TAB_CROSSHAIR, "Classic Crosshair", "cg_drawcrosshair", ST_CROSSHAIR, 0.0f, 0.0f, 0.0f, NULL, 0, "The stock crosshair, used when the style is Classic.", 0},
+    {ST_TAB_CROSSHAIR, "Scale", "cg_crosshairscale", ST_RANGE, 0.25f, 4.0f, 0.05f, NULL, 0, "Scales the whole custom crosshair up or down.", 1},
+    {ST_TAB_CROSSHAIR, "Classic Size", "cg_crosshairsize", ST_RANGE, 8.0f, 128.0f, 4.0f, NULL, 0, "Size of the stock crosshair, used when the style is Classic.", 0},
+    {ST_TAB_CROSSHAIR, "Inner Lines", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, 0},
+    {ST_TAB_CROSSHAIR, "Outer Lines", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, 1},
+    {ST_TAB_CROSSHAIR, "Thickness", "cg_crosshairthickness", ST_RANGE, 0.5f, 16.0f, 0.5f, NULL, 0, "How thick the inner lines are, in pixels at 1920 wide.", 0},
+    {ST_TAB_CROSSHAIR, "Outer Lines", "cg_crosshairouter", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Draw a second, usually shorter set of lines further out.", 1},
+    {ST_TAB_CROSSHAIR, "Gap", "cg_crosshairgap", ST_RANGE, 0.0f, 48.0f, 0.5f, NULL, 0, "Free space between the centre and the inner lines.", 0},
+    {ST_TAB_CROSSHAIR, "Thickness", "cg_crosshairouterthickness", ST_RANGE, 0.5f, 16.0f, 0.5f, NULL, 0, "How thick the outer lines are.", 1},
+    {ST_TAB_CROSSHAIR, "Length", "cg_crosshairlength", ST_RANGE, 0.0f, 48.0f, 0.5f, NULL, 0, "How long the inner lines are.", 0},
+    {ST_TAB_CROSSHAIR, "Gap", "cg_crosshairoutergap", ST_RANGE, 0.0f, 48.0f, 0.5f, NULL, 0, "Free space between the centre and the outer lines.", 1},
+    {ST_TAB_CROSSHAIR, "Opacity", "cg_crosshairinneralpha", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Transparency of the inner lines.", 0},
+    {ST_TAB_CROSSHAIR, "Length", "cg_crosshairouterlength", ST_RANGE, 0.0f, 48.0f, 0.5f, NULL, 0, "How long the outer lines are.", 1},
+    {ST_TAB_CROSSHAIR, "Outer Opacity", "cg_crosshairouteralpha", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Transparency of the outer lines.", 1},
+    {ST_TAB_CROSSHAIR, "Outline", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, 0},
+    {ST_TAB_CROSSHAIR, "Center Dot", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, 1},
+    {ST_TAB_CROSSHAIR, "Outline", "cg_crosshairoutline", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Draw a dark outline under every part of the crosshair, so it stays readable.", 0},
+    {ST_TAB_CROSSHAIR, "Center Dot", "cg_crosshairdot", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Draw a small dot in the middle of the crosshair.", 1},
+    {ST_TAB_CROSSHAIR, "Outline Thickness", "cg_crosshairoutlinethickness", ST_RANGE, 0.0f, 8.0f, 0.5f, NULL, 0, "How far the outline sticks out of the crosshair.", 0},
+    {ST_TAB_CROSSHAIR, "Dot Size", "cg_crosshairdotsize", ST_RANGE, 0.5f, 16.0f, 0.5f, NULL, 0, "Size of the centre dot.", 1},
+    {ST_TAB_CROSSHAIR, "Outline Opacity", "cg_crosshairoutlinealpha", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Transparency of the outline.", 0},
+    {ST_TAB_CROSSHAIR, "Dot Opacity", "cg_crosshairdotalpha", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Transparency of the centre dot.", 1},
+    {ST_TAB_CROSSHAIR, "Color", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, 0},
+    {ST_TAB_CROSSHAIR, "Behavior", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, 1},
+    {ST_TAB_CROSSHAIR, "Use Custom Color", "cg_crosshairusergb", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Ignore the palette and use the exact color below.", 0},
+    {ST_TAB_CROSSHAIR, "Dynamic Gap", "cg_crosshairdynamic", ST_SELECT, 0.0f, 0.0f, 0.0f, stOpts_cg_crosshairdynamic, 4, "Open the crosshair up when you move, when you fire, or both.", 1},
+    {ST_TAB_CROSSHAIR, "Custom Color", "cg_crosshairrgb", ST_RGB, 0.0f, 0.0f, 0.0f, NULL, 0, "Exact color of the crosshair, used when Use Custom Color is on.", 0},
+    {ST_TAB_CROSSHAIR, "Dynamic Gap Size", "cg_crosshairdynamicsize", ST_RANGE, 0.0f, 32.0f, 1.0f, NULL, 0, "How far the crosshair opens up at full speed, and how far it jumps when firing.", 1},
+    {ST_TAB_CROSSHAIR, "Palette Color", "cg_crosshaircolor", ST_PALETTE, 1.0f, 26.0f, 0.0f, NULL, 0, "Crosshair color from the palette, used when Use Custom Color is off.", 0},
+    {ST_TAB_CROSSHAIR, "Color by Health", "cg_crosshairhealth", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Tint the crosshair by your health to warn you when you get weak.", 1},
+    {ST_TAB_CROSSHAIR, "Brightness", "cg_crosshairbrightness", ST_RANGE, 0.0f, 1.0f, 0.1f, NULL, 0, "Brightness or color intensity of the crosshair.", 0},
+    {ST_TAB_CROSSHAIR, "Pickup Pulse", "cg_crosshairpulse", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Momentarily enlarge the crosshair when an item is picked up.", 1},
+    {ST_TAB_CROSSHAIR, "Outline Color", "cg_crosshairoutlinergb", ST_RGB, 0.0f, 0.0f, 0.0f, NULL, 0, "Exact color of the outline.", 0},
+    {ST_TAB_CROSSHAIR, "Classic Hit Style", "cg_crosshairhitstyle", ST_SELECT, 0.0f, 0.0f, 0.0f, stOpts_cg_crosshairhitstyle, 6, "What the crosshair does for a moment after you hit someone.", 1},
+    {ST_TAB_CROSSHAIR, "Hit Color", "cg_crosshairhitcolor", ST_PALETTE, 1.0f, 26.0f, 0.0f, NULL, 0, "Crosshair color after a hit, from the palette.", 1},
+    {ST_TAB_CROSSHAIR, "Hit Time", "cg_crosshairhittime", ST_SELECT, 0.0f, 0.0f, 0.0f, stOpts_cg_crosshairhittime, 3, "How long the hit effect lasts.", 1},
+    {ST_TAB_CROSSHAIR, "Sizes are pixels at 1920 wide and scale with your resolution. A preset is a starting point: every option above stays editable.", NULL, ST_TEXT, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, 0},
     {ST_TAB_TEAM, "Teammates", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, 0},
     {ST_TAB_TEAM, "Enemies", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, 1},
     {ST_TAB_TEAM, "Force Team Model", "cg_forceteammodel", ST_MODEL, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, 0},
@@ -341,5 +403,5 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_STREAMING, "Next Split Player", "splitnext", ST_BIND, 0.0f, 0.0f, 0.0f, NULL, 0, "Change the player shown on the right side of the split screen.", 1},
 };
 
-static const char* const stTabNames[] = {"INPUT", "GAMEPAD", "BASIC", "GAME", "HUD", "TEAM", "WEAPONS", "VIDEO", "SOUND", "SPECTATING", "STREAMING"};
+static const char* const stTabNames[] = {"INPUT", "GAMEPAD", "BASIC", "GAME", "CROSSHAIR", "HUD", "TEAM", "WEAPONS", "VIDEO", "SOUND", "SPECTATING", "STREAMING"};
 

@@ -1,7 +1,6 @@
 #include "client.h"
 #include "../qcommon/json.h"
 #include "../qcommon/unzip.h"
-#include "tweetnacl.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -15,25 +14,17 @@
 #include <unistd.h>
 #endif
 
-#define CL_UPDATE_URL "https://gist.githubusercontent.com/foressssst/65861cb796e4d984cfd73b384e8c2098/raw/ioquakelive-version.txt"
-#define CL_UPDATE_API "https://api.github.com/repos/foressssst/ioquakelive/releases/latest"
-#define CL_UPDATE_RELEASE_TAG "https://github.com/foressssst/ioquakelive/releases/tag/"
-#define CL_UPDATE_DOWNLOAD "https://github.com/foressssst/ioquakelive/releases/download/"
+/*
+    Where updates come from. Point CL_UPDATE_REPO at another fork to use its
+    releases; the release workflow publishes vX.Y.Z tags with
+    ioquakelive-<platform>.zip assets, which is what the checks below expect.
+*/
+#define CL_UPDATE_REPO "Splicho/ioquakelive"
+#define CL_UPDATE_API "https://api.github.com/repos/" CL_UPDATE_REPO "/releases/latest"
+#define CL_UPDATE_RELEASE_TAG "https://github.com/" CL_UPDATE_REPO "/releases/tag/"
+#define CL_UPDATE_DOWNLOAD "https://github.com/" CL_UPDATE_REPO "/releases/download/"
 #define CL_UPDATE_TIMEOUT_MS 5000
-#define CL_CLUB_SITE "https://quakeclub.com"
-#define CL_CLUB_IDENTITY "/api/ioql/identidad?steamIds="
-#define CL_CLUB_IMAGES "/api/ioql/imagen/"
-#define CL_CLUB_MAX 256
-#define CL_CLUB_BATCH 32
-#define CL_CLUB_WAIT 4000
-#define CL_CLUB_TRIES 4
-#define CL_CLUB_RETRY 1000
-#define CL_CLUB_RETRY_FAILED 30000
-#define CL_CLUB_IMAGE_MAX 0x40000
 #define CL_UPDATE_DOWNLOAD_TIMEOUT_MS 30000
-#define CL_VERIFIED_URL "https://gist.githubusercontent.com/foressssst/65861cb796e4d984cfd73b384e8c2098/raw/ioquakelive-verified.txt"
-#define CL_VERIFIED_MAX 64
-#define CL_VERIFIED_TEXT 8192
 #define CL_UPDATE_ZIP "ioquakelive-update.zip"
 #define CL_UPDATE_STAGE "ioquakelive-update"
 #define CL_UPDATE_MAX_FILES 64
@@ -57,24 +48,6 @@ static char clUpdateText[0x40000];
 static char clUpdateURL[512];
 static char clUpdateNotes[8192];
 
-enum { CLC_NEW, CLC_ASKED, CLC_READY, CLC_FAILED };
-
-typedef struct {
-    uint64_t steamId;
-    volatile long state;
-    int asked;
-    char flag[MAX_QPATH];
-    qhandle_t flagShader;
-} clClub_t;
-
-static clClub_t clClub[CL_CLUB_MAX];
-static int clClubCount;
-static int clClubAsk[CL_CLUB_BATCH];
-static int clClubAskCount;
-static volatile long clClubBusy;
-static char clClubDir[MAX_OSPATH];
-static char clClubText[8192];
-static byte clClubImage[CL_CLUB_IMAGE_MAX];
 static volatile long clUpdateState;
 static cvar_t* cl_checkUpdates;
 
@@ -91,17 +64,6 @@ static int clUpdateNumFiles;
 static int clUpdateShownPercent = -1;
 static qboolean clUpdateRestart;
 static qboolean clUpdateAutoRestart;
-static volatile long clVerifiedState;
-static char clVerifiedText[CL_VERIFIED_TEXT];
-static unsigned char clVerifiedSigned[CL_VERIFIED_TEXT + crypto_sign_BYTES];
-static unsigned char clVerifiedOpened[CL_VERIFIED_TEXT + crypto_sign_BYTES];
-static byte clVerifiedIP[CL_VERIFIED_MAX][4];
-static unsigned short clVerifiedPort[CL_VERIFIED_MAX];
-static int clVerifiedCount;
-static const unsigned char clVerifiedKey[crypto_sign_PUBLICKEYBYTES] = {
-    0x54, 0x31, 0x1a, 0xf6, 0xdd, 0x5a, 0x2e, 0xe0, 0xc5, 0x43, 0xd5, 0xd5, 0xa8, 0x8b, 0x11, 0x25,
-    0xf1, 0xb7, 0x96, 0xdc, 0xbf, 0xd9, 0xe8, 0xaf, 0x59, 0xe8, 0x44, 0xd2, 0x92, 0xba, 0x05, 0x89,
-};
 
 static void CL_UpdateSet(volatile long* v, long state) {
 #ifdef _MSC_VER
@@ -540,122 +502,6 @@ int CL_UpdateNotes(char* buf, int size) {
     return (int)strlen(buf);
 }
 
-static int CL_SiteImageKind(const byte* d, int n, int* w, int* h) {
-    int i = 2;
-
-    if (n >= 24 && !memcmp(d, "\x89PNG\r\n\x1a\n", 8)) {
-        *w = (d[16] << 24) | (d[17] << 16) | (d[18] << 8) | d[19];
-        *h = (d[20] << 24) | (d[21] << 16) | (d[22] << 8) | d[23];
-        return 2;
-    }
-    if (n < 4 || d[0] != 0xff || d[1] != 0xd8) {
-        return 0;
-    }
-    while (i + 9 < n) {
-        int m = d[i + 1];
-
-        if (d[i] != 0xff) {
-            return 0;
-        }
-        if (m == 0xff) {
-            i++;
-        } else if (m == 0x01 || (m >= 0xd0 && m <= 0xd8)) {
-            i += 2;
-        } else if (m >= 0xc0 && m <= 0xcf && m != 0xc4 && m != 0xc8 && m != 0xcc) {
-            *h = (d[i + 5] << 8) | d[i + 6];
-            *w = (d[i + 7] << 8) | d[i + 8];
-            return 1;
-        } else {
-            i += 2 + ((d[i + 2] << 8) | d[i + 3]);
-        }
-    }
-    return 0;
-}
-
-static qboolean CL_SiteImage(const char* url, const char* prefix, const char* dir, const char* folder, byte* buf,
-                             int bufSize, char* pic, int size, int* w, int* h) {
-    static const char* const ext[2] = {"jpg", "png"};
-    char address[512];
-    char path[MAX_OSPATH];
-    char tmp[MAX_OSPATH];
-    char hex[65];
-    clUpdateSink_t sink;
-    clSha256_t sha;
-    const char* c;
-    FILE* f;
-    int n = 0, kind = 0, i;
-
-    pic[0] = '\0';
-    *w = *h = 0;
-    if (!dir[0] || Q_strncmp(url, prefix, (int)strlen(prefix)) || strlen(url) > 200 || strstr(url, "..")) {
-        return qfalse;
-    }
-    for (c = url; *c; c++) {
-        if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || *c == '-' ||
-              *c == '_' || *c == '/' || *c == '.')) {
-            return qfalse;
-        }
-    }
-    CL_Sha256Init(&sha);
-    CL_Sha256Update(&sha, url, (int)strlen(url));
-    CL_Sha256Hex(&sha, hex);
-    hex[16] = '\0';
-    for (i = 0; i < 2 && !kind; i++) {
-        Com_sprintf(path, sizeof(path), "%s%c%s.%s", dir, PATH_SEP, hex, ext[i]);
-        f = Sys_FOpen(path, "rb");
-        if (f) {
-            n = (int)fread(buf, 1, (size_t)bufSize, f);
-            fclose(f);
-            if (n > 0 && CL_SiteImageKind(buf, n, w, h) == i + 1) {
-                kind = i + 1;
-            }
-        }
-    }
-    if (!kind) {
-        Com_Memset(&sink, 0, sizeof(sink));
-        sink.buf = (char*)buf;
-        sink.size = bufSize;
-        Com_sprintf(address, sizeof(address), "%s%s", CL_CLUB_SITE, url);
-        if (!CL_UpdateHttpGet(address, &sink, CL_UPDATE_TIMEOUT_MS) || sink.used <= 0 || sink.used >= sink.size - 1) {
-            return qfalse;
-        }
-        n = sink.used;
-        kind = CL_SiteImageKind(buf, n, w, h);
-        if (!kind) {
-            return qfalse;
-        }
-        Com_sprintf(path, sizeof(path), "%s%c%s.%s", dir, PATH_SEP, hex, ext[kind - 1]);
-        Com_sprintf(tmp, sizeof(tmp), "%s.tmp", path);
-        f = Sys_FOpen(tmp, "wb");
-        if (!f) {
-            return qfalse;
-        }
-        i = fwrite(buf, 1, (size_t)n, f) == (size_t)n;
-        fclose(f);
-        if (!i || rename(tmp, path)) {
-            remove(tmp);
-            return qfalse;
-        }
-    }
-    if (*w <= 0 || *h <= 0 || *w > 8192 || *h > 8192) {
-        return qfalse;
-    }
-    Com_sprintf(pic, size, "%s/%s.%s", folder, hex, ext[kind - 1]);
-    return qtrue;
-}
-
-static void CL_SiteImageDir(char* dir, int size, const char* name) {
-    const char* base = Sys_DefaultCachePath();
-
-    dir[0] = '\0';
-    if (!base || !base[0]) {
-        return;
-    }
-    Com_sprintf(dir, size, "%s%c%s%cx", base, PATH_SEP, name, PATH_SEP);
-    FS_CreatePath(dir);
-    dir[strlen(dir) - 2] = '\0';
-}
-
 static qboolean CL_UpdateFromGitHub(void) {
     char tag[32];
     const char* p;
@@ -685,251 +531,11 @@ static qboolean CL_UpdateFromGitHub(void) {
     return qtrue;
 }
 
-void randombytes(unsigned char* out, unsigned long long len) {
-    while (len > 0) {
-        int n = len > 1024 ? 1024 : (int)len;
-
-        Com_RandomBytes(out, n);
-        out += n;
-        len -= (unsigned long long)n;
-    }
-}
-
-static int CL_VerifiedHex(char c) {
-    if (c >= '0' && c <= '9') {
-        return c - '0';
-    }
-    if (c >= 'a' && c <= 'f') {
-        return c - 'a' + 10;
-    }
-    if (c >= 'A' && c <= 'F') {
-        return c - 'A' + 10;
-    }
-    return -1;
-}
-
-static qboolean CL_VerifiedLoad(void) {
-    const char* body;
-    const char* line;
-    unsigned long long opened;
-    unsigned int a, b, c, d, port;
-    int i, hi, lo, len;
-
-    if (!CL_UpdateFetch(CL_VERIFIED_URL, clVerifiedText, sizeof(clVerifiedText))) {
-        return qfalse;
-    }
-    body = strchr(clVerifiedText, '\n');
-    if (!body || body - clVerifiedText != crypto_sign_BYTES * 2) {
-        return qfalse;
-    }
-    for (i = 0; i < crypto_sign_BYTES; i++) {
-        hi = CL_VerifiedHex(clVerifiedText[i * 2]);
-        lo = CL_VerifiedHex(clVerifiedText[i * 2 + 1]);
-        if (hi < 0 || lo < 0) {
-            return qfalse;
-        }
-        clVerifiedSigned[i] = (unsigned char)(hi << 4 | lo);
-    }
-    body++;
-    len = (int)strlen(body);
-    Com_Memcpy(clVerifiedSigned + crypto_sign_BYTES, body, len);
-    if (crypto_sign_open(clVerifiedOpened, &opened, clVerifiedSigned, (unsigned long long)(crypto_sign_BYTES + len),
-                         clVerifiedKey) != 0) {
-        return qfalse;
-    }
-    for (line = body; line && *line && clVerifiedCount < CL_VERIFIED_MAX; line = strchr(line, '\n')) {
-        if (*line == '\n') {
-            line++;
-        }
-        if (sscanf(line, "%u.%u.%u.%u:%u", &a, &b, &c, &d, &port) == 5 && a < 256 && b < 256 && c < 256 && d < 256 &&
-            port > 0 && port < 65536) {
-            clVerifiedIP[clVerifiedCount][0] = (byte)a;
-            clVerifiedIP[clVerifiedCount][1] = (byte)b;
-            clVerifiedIP[clVerifiedCount][2] = (byte)c;
-            clVerifiedIP[clVerifiedCount][3] = (byte)d;
-            clVerifiedPort[clVerifiedCount] = (unsigned short)port;
-            clVerifiedCount++;
-        }
-    }
-    return qtrue;
-}
-
-qboolean CL_ServerVerified(const netadr_t* adr) {
-    int i;
-
-    if (adr->type != NA_IP || CL_UpdateGet(&clVerifiedState) != CLU_DONE) {
-        return qfalse;
-    }
-    for (i = 0; i < clVerifiedCount; i++) {
-        if (!memcmp(adr->ip, clVerifiedIP[i], 4) && (unsigned short)BigShort(adr->port) == clVerifiedPort[i]) {
-            return qtrue;
-        }
-    }
-    return qfalse;
-}
-
-qboolean CL_ClubActive(void) {
-    return (qboolean)(clClubDir[0] && clc.state >= CA_CONNECTED && !clc.demoplaying &&
-                      CL_ServerVerified(&clc.serverAddress));
-}
-
-static qboolean CL_ClubImage(const char* url, char* pic, int size, int* w, int* h) {
-    int i;
-
-    if (Q_strncmp(url, CL_CLUB_IMAGES, (int)strlen(CL_CLUB_IMAGES))) {
-        return qfalse;
-    }
-    for (i = 0; i < CL_CLUB_TRIES; i++) {
-        if (i) {
-            Sys_Sleep(CL_CLUB_RETRY);
-        }
-        if (CL_SiteImage(url, CL_CLUB_IMAGES, clClubDir, "club", clClubImage, sizeof(clClubImage), pic, size, w, h)) {
-            return qtrue;
-        }
-    }
-    return qfalse;
-}
-
-static void CL_ClubThread(void* unused) {
-    char address[1024];
-    char pic[MAX_QPATH];
-    char id[24];
-    char avatar[256];
-    char flag[256];
-    const char* line;
-    const char* next;
-    clClub_t* c;
-    uint64_t steamId;
-    qboolean ok;
-    int i, n, w, h;
-
-    (void)unused;
-    n = Com_sprintf(address, sizeof(address), "%s%s", CL_CLUB_SITE, CL_CLUB_IDENTITY);
-    for (i = 0; i < clClubAskCount; i++) {
-        n += Com_sprintf(address + n, sizeof(address) - n, "%s%llu", i ? "," : "",
-                         (unsigned long long)clClub[clClubAsk[i]].steamId);
-    }
-    ok = qfalse;
-    for (i = 0; i < CL_CLUB_TRIES && !ok; i++) {
-        if (i) {
-            Sys_Sleep(CL_CLUB_RETRY);
-        }
-        ok = CL_UpdateFetch(address, clClubText, sizeof(clClubText));
-    }
-    for (line = clClubText; ok && *line; line = next) {
-        next = strchr(line, '\n');
-        next = next ? next + 1 : line + strlen(line);
-        if (sscanf(line, "%23s %255s %255s", id, avatar, flag) != 3) {
-            continue;
-        }
-        steamId = strtoull(id, NULL, 10);
-        for (i = 0; i < clClubAskCount; i++) {
-            c = &clClub[clClubAsk[i]];
-            if (c->steamId != steamId) {
-                continue;
-            }
-            if (CL_ClubImage(flag, pic, sizeof(pic), &w, &h) && w > 0 && h > 0) {
-                Q_strncpyz(c->flag, pic, sizeof(c->flag));
-            }
-            CL_UpdateSet(&c->state, CLC_READY);
-        }
-    }
-    for (i = 0; i < clClubAskCount; i++) {
-        CL_UpdateSet(&clClub[clClubAsk[i]].state, ok ? CLC_READY : CLC_FAILED);
-    }
-    CL_UpdateSet(&clClubBusy, 0);
-}
-
-static clClub_t* CL_ClubEntry(uint64_t steamId) {
-    clClub_t* c;
-    int i;
-
-    if (!steamId || !CL_ClubActive()) {
-        return NULL;
-    }
-    for (i = 0; i < clClubCount; i++) {
-        if (clClub[i].steamId == steamId) {
-            return &clClub[i];
-        }
-    }
-    if (clClubCount >= CL_CLUB_MAX) {
-        if (CL_UpdateGet(&clClubBusy)) {
-            return NULL;
-        }
-        clClubCount = 0;
-    }
-    c = &clClub[clClubCount++];
-    Com_Memset(c, 0, sizeof(*c));
-    c->steamId = steamId;
-    return c;
-}
-
-static qhandle_t CL_ClubShader(const char* pic, qhandle_t* shader) {
-    if (!*shader) {
-        *shader = pic[0] ? re.RegisterShaderNoMip(pic) : 0;
-        if (!*shader) {
-            *shader = -1;
-        }
-    }
-    return *shader > 0 ? *shader : 0;
-}
-
-qhandle_t CL_ClubFlag(uint64_t steamId) {
-    clClub_t* c = CL_ClubEntry(steamId);
-
-    if (!c || CL_UpdateGet(&c->state) != CLC_READY) {
-        return 0;
-    }
-    return CL_ClubShader(c->flag, &c->flagShader);
-}
-
-void CL_ClubClearShaders(void) {
-    int i;
-
-    for (i = 0; i < clClubCount; i++) {
-        clClub[i].flagShader = 0;
-    }
-}
-
-static void CL_ClubFrame(void) {
-    int i;
-
-    if (CL_UpdateGet(&clClubBusy) || !CL_ClubActive()) {
-        return;
-    }
-    clClubAskCount = 0;
-    for (i = 0; i < clClubCount && clClubAskCount < CL_CLUB_BATCH; i++) {
-        long st = CL_UpdateGet(&clClub[i].state);
-
-        if (st == CLC_NEW || (st == CLC_FAILED && cls.realtime - clClub[i].asked > CL_CLUB_RETRY_FAILED)) {
-            CL_UpdateSet(&clClub[i].state, CLC_ASKED);
-            clClub[i].asked = cls.realtime ? cls.realtime : 1;
-            clClubAsk[clClubAskCount++] = i;
-        }
-    }
-    if (!clClubAskCount) {
-        return;
-    }
-    CL_UpdateSet(&clClubBusy, 1);
-    if (!Sys_ThreadCreate(CL_ClubThread, NULL)) {
-        for (i = 0; i < clClubAskCount; i++) {
-            CL_UpdateSet(&clClub[clClubAsk[i]].state, CLC_FAILED);
-        }
-        CL_UpdateSet(&clClubBusy, 0);
-    }
-}
-
 static void CL_UpdateThread(void* unused) {
     (void)unused;
     if (CL_UpdateGet(&clUpdateState) == CLU_RUNNING) {
-        if (CL_UpdateFromGitHub()) {
-            CL_UpdateSet(&clUpdateState, CLU_DONE);
-        } else {
-            CL_UpdateSet(&clUpdateState,
-                         CL_UpdateFetch(CL_UPDATE_URL, clUpdateText, sizeof(clUpdateText)) ? CLU_DONE : CLU_FAILED);
-        }
+        CL_UpdateSet(&clUpdateState, CL_UpdateFromGitHub() ? CLU_DONE : CLU_FAILED);
     }
-    CL_UpdateSet(&clVerifiedState, CL_VerifiedLoad() ? CLU_DONE : CLU_FAILED);
 }
 
 static void CL_UpdateParts(const char* s, int parts[4]) {
@@ -1219,6 +825,8 @@ void CL_UpdateApplyOnExit(void) {
 }
 
 void CL_UpdateInit(void) {
+    static qboolean inited;
+
     cl_checkUpdates = Cvar_Get("cl_checkUpdates", "1", CVAR_ARCHIVE);
     Cvar_Get("cl_updateVersion", "", CVAR_ROM);
     Cvar_Get("cl_updateStatus", "", CVAR_ROM);
@@ -1234,21 +842,16 @@ void CL_UpdateInit(void) {
             CL_UpdateCleanup();
         }
     }
-    if (!clClubDir[0]) {
-        CL_SiteImageDir(clClubDir, sizeof(clClubDir), "club");
-    }
-    if (CL_UpdateGet(&clVerifiedState) != CLU_IDLE) {
+    if (inited) {
         return;
     }
-    CL_UpdateSet(&clVerifiedState, CLU_RUNNING);
-    if (cl_checkUpdates->integer && CL_UpdateGet(&clUpdateState) == CLU_IDLE) {
-        CL_UpdateSet(&clUpdateState, CLU_RUNNING);
+    inited = qtrue;
+    if (!cl_checkUpdates->integer) {
+        return;
     }
+    CL_UpdateSet(&clUpdateState, CLU_RUNNING);
     if (!Sys_ThreadCreate(CL_UpdateThread, NULL)) {
-        if (CL_UpdateGet(&clUpdateState) == CLU_RUNNING) {
-            CL_UpdateSet(&clUpdateState, CLU_FAILED);
-        }
-        CL_UpdateSet(&clVerifiedState, CLU_FAILED);
+        CL_UpdateSet(&clUpdateState, CLU_FAILED);
     }
 }
 
@@ -1292,7 +895,6 @@ void CL_UpdateFrame(void) {
     long state;
 
     CL_UpdateDownloadFrame();
-    CL_ClubFrame();
     state = CL_UpdateGet(&clUpdateState);
     if (state != CLU_DONE && state != CLU_FAILED) {
         return;

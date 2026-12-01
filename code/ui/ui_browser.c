@@ -76,9 +76,7 @@ typedef enum { BR_DROP_NONE, BR_DROP_TYPE, BR_DROP_PING, BR_DROP_TAGS } brDrop_t
 
 typedef enum { BR_MODAL_NONE, BR_MODAL_INFO, BR_MODAL_PASSWORD } brModal_t;
 
-static const char* const brTypes[] = {"Internet", "LAN", "Friends", "Favorites", "History", "Quake Club"};
-static const int brTypeOrder[] = {5, 0, 1, 2, 3, 4};
-#define BR_TYPE_CLUB 5
+static const char* const brTypes[] = {"Internet", "LAN", "Friends", "Favorites", "History"};
 static const int brPings[] = {0, 25, 50, 75, 100, 150, 200};
 
 static const struct {
@@ -104,7 +102,6 @@ typedef struct {
     int ping;
     qboolean password;
     qboolean vac;
-    qboolean verified;
     int mins[3];
     float minsScale;
 } brServer_t;
@@ -335,7 +332,10 @@ static void BR_LoadFilters(void) {
     if (!info[0]) {
         return;
     }
-    brf.type = (int)Com_Clamp(0, BR_TYPE_CLUB, atoi(Info_ValueForKey(info, "type")));
+    brf.type = atoi(Info_ValueForKey(info, "type"));
+    if (brf.type < 0 || brf.type >= (int)ARRAY_LEN(brTypes)) {
+        brf.type = 0;
+    }
     brf.empty = (qboolean)(atoi(Info_ValueForKey(info, "empty")) != 0);
     brf.full = (qboolean)(atoi(Info_ValueForKey(info, "full")) != 0);
     brf.vac = (qboolean)(atoi(Info_ValueForKey(info, "vac")) != 0);
@@ -376,9 +376,6 @@ static void BR_RemoveFilterTag(int index) {
 static qboolean BR_Filtered(const brServer_t* s) {
     int i, j;
 
-    if (brf.type == BR_TYPE_CLUB && !s->verified) {
-        return qtrue;
-    }
     if (brf.empty && s->players == 0) {
         return qtrue;
     }
@@ -522,7 +519,6 @@ static void BR_Collect(void) {
         s->ping = atoi(Info_ValueForKey(info, "ping"));
         s->password = (qboolean)(atoi(Info_ValueForKey(info, "g_needpass")) != 0);
         s->vac = (qboolean)(atoi(Info_ValueForKey(info, "sv_vac")) != 0);
-        s->verified = (qboolean)(atoi(Info_ValueForKey(info, "verified")) != 0);
         BR_ParseTags(s, Info_ValueForKey(info, "tags"));
         s->minsScale = 0;
         for (j = 0; j < s->numTags; j++) {
@@ -555,7 +551,7 @@ static void BR_RequestNewList(void) {
     br.hasSelected = qfalse;
     br.details = UI_DETAILS_NONE;
     br.scroll = 0;
-    UI_Browser_SetSource(brf.type == BR_TYPE_CLUB ? 0 : brf.type);
+    UI_Browser_SetSource(brf.type);
     UI_Home_ServerList(qtrue);
 }
 
@@ -693,15 +689,6 @@ static void BR_TextFit(float x, float baseline, float size, const float* color, 
     Q_strncpyz(buf, text, n + 1 < (int)sizeof(buf) ? n + 1 : (int)sizeof(buf));
     Q_strcat(buf, sizeof(buf), "...");
     SM_TextRaw(x, baseline, font, size, color, buf, -1, bold);
-}
-
-static void BR_Verified(float x, float baseline, float size, const smRect_t* clip) {
-    static qhandle_t badge;
-
-    if (!badge) {
-        badge = trap_R_RegisterShaderNoMip("gfx/2d/ioql_verified");
-    }
-    SM_Pic(x, baseline + SM_Descent(FONT_SANS, size) - size, size, size, badge, clip);
 }
 
 static void BR_Border(float x, float y, float w, float h, float t, const float* color, const smRect_t* clip) {
@@ -1097,7 +1084,7 @@ static void BR_DrawDropdown(float x, float y, float w) {
         if (ry + rowH < y || ry > y + h) {
             continue;
         }
-        label = br.dropdown == BR_DROP_TYPE ? brTypes[brTypeOrder[i]]
+        label = br.dropdown == BR_DROP_TYPE ? brTypes[i]
                 : br.dropdown == BR_DROP_PING ? (brPings[i] ? va("%i", brPings[i]) : "None")
                                                : brTagList[i];
         if (SM_Over(BR_HIT_OPTION, i)) {
@@ -1174,16 +1161,7 @@ static void BR_DrawRow(const brServer_t* s, int row, float x, float y, const brC
         if (SM_TextInside(baseline, 14.6667f, clip)) {
             float room = x + mainW - tx - pad;
 
-            if (s->verified) {
-                float gap = BR_Width(14.6667f, " ", qtrue);
-                float nameW = BR_Width(14.6667f, s->name, qtrue);
-
-                room -= 14.6667f + gap;
-                BR_TextFit(tx, baseline, 14.6667f, brYellow, s->name, room, qtrue, FONT_SANS);
-                BR_Verified(tx + (nameW < room ? nameW : room) + gap, baseline, 14.6667f, clip);
-            } else {
-                BR_TextFit(tx, baseline, 14.6667f, brRowText, s->name, room, qtrue, FONT_SANS);
-            }
+            BR_TextFit(tx, baseline, 14.6667f, brRowText, s->name, room, qtrue, FONT_SANS);
         }
     }
 
@@ -2020,7 +1998,7 @@ void UI_Browser_Open(void) {
     }
     trap_Cvar_Set("ui_netSource", "2");
     trap_Cvar_Update(&ui_netSource);
-    UI_Browser_SetSource(brf.type == BR_TYPE_CLUB ? 0 : brf.type);
+    UI_Browser_SetSource(brf.type);
     if (trap_LAN_GetServerCount(AS_GLOBAL) <= 0) {
         BR_RequestNewList();
     } else {
@@ -2088,7 +2066,6 @@ static void BR_SetCheck(int check) {
 
 static void BR_ChooseOption(int option) {
     if (br.dropdown == BR_DROP_TYPE) {
-        option = brTypeOrder[option];
         if (option != brf.type) {
             brf.type = option;
             BR_SaveFilters();

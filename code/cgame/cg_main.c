@@ -294,6 +294,31 @@ vmCvar_t cg_crosshairHitColor;
 vmCvar_t cg_crosshairHitStyle;
 vmCvar_t cg_crosshairHitTime;
 vmCvar_t cg_crosshairPulse;
+vmCvar_t cg_crosshairStyle;
+vmCvar_t cg_crosshairShape;
+vmCvar_t cg_crosshairSides;
+vmCvar_t cg_crosshairScale;
+vmCvar_t cg_crosshairThickness;
+vmCvar_t cg_crosshairGap;
+vmCvar_t cg_crosshairLength;
+vmCvar_t cg_crosshairInnerAlpha;
+vmCvar_t cg_crosshairOuter;
+vmCvar_t cg_crosshairOuterThickness;
+vmCvar_t cg_crosshairOuterGap;
+vmCvar_t cg_crosshairOuterLength;
+vmCvar_t cg_crosshairOuterAlpha;
+vmCvar_t cg_crosshairDot;
+vmCvar_t cg_crosshairDotSize;
+vmCvar_t cg_crosshairDotAlpha;
+vmCvar_t cg_crosshairOutline;
+vmCvar_t cg_crosshairOutlineThickness;
+vmCvar_t cg_crosshairOutlineAlpha;
+vmCvar_t cg_crosshairOutlineRGB;
+vmCvar_t cg_crosshairRGB;
+vmCvar_t cg_crosshairUseRGB;
+vmCvar_t cg_crosshairDynamic;
+vmCvar_t cg_crosshairDynamicSize;
+vmCvar_t cg_crosshairPreset;
 vmCvar_t cg_damagePlum;
 vmCvar_t cg_damagePlumColorStyle;
 vmCvar_t cg_deadBodyColor;
@@ -707,6 +732,31 @@ static cvarTable_t cvarTable[] = {
     {&cg_crosshairHitStyle, "cg_crosshairHitStyle", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "8"},
     {&cg_crosshairHitTime, "cg_crosshairHitTime", "200.0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0.0", "1000.0"},
     {&cg_crosshairPulse, "cg_crosshairPulse", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
+    {&cg_crosshairStyle, "cg_crosshairStyle", "0", CVAR_CG_CROSSHAIR_FLAGS, "0", "1"},
+    {&cg_crosshairShape, "cg_crosshairShape", "1", CVAR_CG_CROSSHAIR_FLAGS, "0", "10"},
+    {&cg_crosshairSides, "cg_crosshairSides", "15", CVAR_CG_CROSSHAIR_FLAGS, "0", "15"},
+    {&cg_crosshairScale, "cg_crosshairScale", "1", CVAR_CG_CROSSHAIR_FLAGS, "0.25", "4"},
+    {&cg_crosshairThickness, "cg_crosshairThickness", "2", CVAR_CG_CROSSHAIR_FLAGS, "0.5", "16"},
+    {&cg_crosshairGap, "cg_crosshairGap", "4", CVAR_CG_CROSSHAIR_FLAGS, "0", "64"},
+    {&cg_crosshairLength, "cg_crosshairLength", "6", CVAR_CG_CROSSHAIR_FLAGS, "0", "64"},
+    {&cg_crosshairInnerAlpha, "cg_crosshairInnerAlpha", "1", CVAR_CG_CROSSHAIR_FLAGS, "0", "1"},
+    {&cg_crosshairOuter, "cg_crosshairOuter", "0", CVAR_CG_CROSSHAIR_FLAGS, "0", "1"},
+    {&cg_crosshairOuterThickness, "cg_crosshairOuterThickness", "1.5", CVAR_CG_CROSSHAIR_FLAGS, "0.5", "16"},
+    {&cg_crosshairOuterGap, "cg_crosshairOuterGap", "9", CVAR_CG_CROSSHAIR_FLAGS, "0", "64"},
+    {&cg_crosshairOuterLength, "cg_crosshairOuterLength", "3", CVAR_CG_CROSSHAIR_FLAGS, "0", "64"},
+    {&cg_crosshairOuterAlpha, "cg_crosshairOuterAlpha", "0.6", CVAR_CG_CROSSHAIR_FLAGS, "0", "1"},
+    {&cg_crosshairDot, "cg_crosshairDot", "0", CVAR_CG_CROSSHAIR_FLAGS, "0", "1"},
+    {&cg_crosshairDotSize, "cg_crosshairDotSize", "2", CVAR_CG_CROSSHAIR_FLAGS, "0.5", "16"},
+    {&cg_crosshairDotAlpha, "cg_crosshairDotAlpha", "1", CVAR_CG_CROSSHAIR_FLAGS, "0", "1"},
+    {&cg_crosshairOutline, "cg_crosshairOutline", "1", CVAR_CG_CROSSHAIR_FLAGS, "0", "1"},
+    {&cg_crosshairOutlineThickness, "cg_crosshairOutlineThickness", "1", CVAR_CG_CROSSHAIR_FLAGS, "0", "8"},
+    {&cg_crosshairOutlineAlpha, "cg_crosshairOutlineAlpha", "0.65", CVAR_CG_CROSSHAIR_FLAGS, "0", "1"},
+    {&cg_crosshairOutlineRGB, "cg_crosshairOutlineRGB", "0x000000FF", CVAR_CG_CROSSHAIR_FLAGS},
+    {&cg_crosshairRGB, "cg_crosshairRGB", "0xFFFFFFFF", CVAR_CG_CROSSHAIR_FLAGS},
+    {&cg_crosshairUseRGB, "cg_crosshairUseRGB", "0", CVAR_CG_CROSSHAIR_FLAGS, "0", "1"},
+    {&cg_crosshairDynamic, "cg_crosshairDynamic", "0", CVAR_CG_CROSSHAIR_FLAGS, "0", "3"},
+    {&cg_crosshairDynamicSize, "cg_crosshairDynamicSize", "6", CVAR_CG_CROSSHAIR_FLAGS, "0", "32"},
+    {&cg_crosshairPreset, "cg_crosshairPreset", "", CVAR_CG_CROSSHAIR_FLAGS},
     {&cg_damagePlum, "cg_damagePlum", "g mg sg gl rl lg rg pg bfg gh cg ng pl hmg", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
     {&cg_damagePlumColorStyle, "cg_damagePlumColorStyle", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "1", "3"},
     {&cg_deadBodyColor, "cg_deadBodyColor", "0x101010FF", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
@@ -2890,10 +2940,6 @@ static const char* CG_ScoreboardName(const char* name, int wide, int fit) {
     return va("%s", full);
 }
 
-static const char* CG_ClubName(const clientInfo_t* info, int wide, int fit) {
-    return CG_ScoreboardName(info->name, wide, fit);
-}
-
 static const char* CG_FeederItemTextStats(float feederID, int index, int column, qhandle_t* handle) {
     int scoreIndex = 0;
     int team = (feederID == FEEDER_REDTEAM_STATS) ? TEAM_RED : TEAM_BLUE;
@@ -2907,7 +2953,7 @@ static const char* CG_FeederItemTextStats(float feederID, int index, int column,
 
     switch (column) {
         case 0:
-            return CG_ClubName(info, 100, 92);
+            return CG_ScoreboardName(info->name, 100, 92);
         case 1:
             if (sp->score == -9999 || sp->score == -999) {
                 return "";
@@ -3069,15 +3115,15 @@ static const char* CG_FeederItemText(float feederID, int index, int column, qhan
                 switch (cgs.gametype) {
                     case GT_TEAM:
                     case GT_FREEZE:
-                        return CG_ClubName(info, 100, 92);
+                        return CG_ScoreboardName(info->name, 100, 92);
                     case GT_CA:
-                        return CG_ClubName(info, 70, 62);
+                        return CG_ScoreboardName(info->name, 70, 62);
                     case GT_CTF:
                     case GT_1FCTF:
                     case GT_HARVESTER:
                     case GT_DOMINATION:
                     case GT_AD:
-                        return CG_ClubName(info, 74, 66);
+                        return CG_ScoreboardName(info->name, 74, 66);
                     default:
                         break;
                 }

@@ -360,7 +360,6 @@ static int clNextMiss;
 void CL_ClearAvatars(void) {
     clNumAvatars = 0;
     Com_Memset(clAvatarMisses, 0, sizeof(clAvatarMisses));
-    CL_ClubClearShaders();
 }
 
 qhandle_t CL_SteamAvatarShader(uint64_t steamId) {
@@ -666,9 +665,6 @@ static intptr_t CL_CgameSystemCallsInner(intptr_t* args) {
 
         case CG_STEAM_AVATAR:
             return CL_SteamAvatarShader(((uint64_t)(unsigned int)args[2] << 32) | (unsigned int)args[1]);
-
-        case CG_CLUB_FLAG:
-            return CL_ClubFlag(((uint64_t)(unsigned int)args[2] << 32) | (unsigned int)args[1]);
 
         case CG_R_SHADERIMAGESIZE:
             return re.ShaderImageSize(args[1], VMA(2), VMA(3));

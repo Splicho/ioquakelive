@@ -22,6 +22,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "ui_hudview.h"
 #include "ui_settings.h"
 
+#include "../qcommon/crosshair.h"
+
 void Item_Paint(itemDef_t* item);
 
 qboolean Item_EnableShowViaCvar(itemDef_t* item, int flag);
@@ -1445,9 +1447,15 @@ static void HV_Line1(float x, float y, float w, float h) {
 static void HV_PreviewCrosshair(void) {
     int n = (int)HV_Cvar("cg_drawCrosshair");
     float size = HV_Cvar("cg_crosshairSize"), bright = HV_Cvar("cg_crosshairBrightness"), scale = hvW / 640.0f;
+    float cx = hvX + 0.5f * hvW + HV_Cvar("cg_crosshairX") * scale;
+    float cy = hvY + 0.5f * hvH + HV_Cvar("cg_crosshairY") * scale;
     vec4_t color;
     float w, h, x, y;
 
+    if ((int)HV_Cvar("cg_crosshairStyle") == CH_STYLE_CUSTOM) {
+        UI_CustomCrosshair_DrawPx(cx, cy, hvW / CH_REFERENCE_WIDTH);
+        return;
+    }
     if (n <= 0 || n % NUM_CROSSHAIRS == 0) {
         return;
     }
@@ -1461,8 +1469,8 @@ static void HV_PreviewCrosshair(void) {
     VectorScale(color, bright, color);
     color[3] = 1.0f;
     w = h = size * scale;
-    x = hvX + HV_Cvar("cg_crosshairX") * scale + 0.5f * (hvW - w);
-    y = hvY + HV_Cvar("cg_crosshairY") * scale + 0.5f * (hvH - h);
+    x = cx - 0.5f * w;
+    y = cy - 0.5f * h;
     trap_R_SetColor(color);
     trap_R_DrawStretchPic(x, y, w, h, 0, 0, 1, 1, uiInfo.uiDC.Assets.crosshairShader[n % NUM_CROSSHAIRS]);
     trap_R_SetColor(NULL);

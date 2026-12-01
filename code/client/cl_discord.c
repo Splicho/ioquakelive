@@ -37,8 +37,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #endif
 
 #define DISCORD_APP_ID "1568042335189868616"
-#define DISCORD_IMAGE "https://raw.githubusercontent.com/foressssst/ioquakelive/main/misc/ioquakelive.png"
-#define DISCORD_SITE "https://quakeclub.com"
+#define DISCORD_IMAGE "https://raw.githubusercontent.com/Splicho/ioquakelive/main/misc/ioquakelive.png"
+#define DISCORD_SITE "https://github.com/Splicho/ioquakelive/releases"
 #define DISCORD_RETRY_MSEC 20000
 #define DISCORD_GAP_MSEC 5000
 #define DISCORD_POLL_MSEC 100
@@ -411,7 +411,7 @@ static void Discord_Activity(char* json, int size) {
         Q_strcat(json, size, va(",\"party\":{\"id\":\"ioql-%08x\",\"size\":[%i,%i]}",
                                 Discord_Hash(where), players, maxPlayers));
     }
-    Q_strcat(json, size, ",\"buttons\":[{\"label\":\"quakeclub.com\",\"url\":\"" DISCORD_SITE "\"}]");
+    Q_strcat(json, size, ",\"buttons\":[{\"label\":\"ioquakelive on GitHub\",\"url\":\"" DISCORD_SITE "\"}]");
 }
 
 static int Discord_Pid(void) {

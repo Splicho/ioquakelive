@@ -115,6 +115,53 @@ static const cvarHelp_t cvarHelp[] = {
                              HV("8") "Pulses and takes " HC("cg_crosshairHitColor")},
     {"cg_crosshairHitColor", "crosshair colour after a hit, from the " HC("cg_crosshairColor") " palette"},
     {"cg_crosshairHitTime", "milliseconds the crosshair hit effect lasts"},
+    {"cg_crosshairStyle", "which crosshair is drawn\n"
+                          HV("0") "One of the stock crosshairs, see " HC("cg_drawCrosshair") "\n"
+                          HV("1") "The custom crosshair built by the cg_crosshair* settings below"},
+    {"cg_crosshairShape", "shape of the custom crosshair\n"
+                          HV("0") "None\n"
+                          HV("1") "Cross\n"
+                          HV("2") "Dot\n"
+                          HV("3") "X\n"
+                          HV("4") "Circle\n"
+                          HV("5") "Square\n"
+                          HV("6") "Diamond\n"
+                          HV("7") "Triangle\n"
+                          HV("8") "Chevron\n"
+                          HV("9") "Asterisk\n"
+                          HV("10") "Brackets"},
+    {"cg_crosshairSides", "which parts of the custom crosshair are drawn, as a bit mask\n"
+                          HV("1") "Top\n"
+                          HV("2") "Right\n"
+                          HV("4") "Bottom\n"
+                          HV("8") "Left\n"
+                          "15 is all sides, 14 is a T-style cross without the top line"},
+    {"cg_crosshairScale", "scales the whole custom crosshair"},
+    {"cg_crosshairThickness", "thickness of the custom crosshair's inner lines, in pixels at 1920 wide"},
+    {"cg_crosshairGap", "space between the centre and the inner lines"},
+    {"cg_crosshairLength", "length of the inner lines"},
+    {"cg_crosshairInnerAlpha", "opacity of the inner lines"},
+    {"cg_crosshairOuter", "draws a second set of lines further out"},
+    {"cg_crosshairOuterThickness", "thickness of the outer lines"},
+    {"cg_crosshairOuterGap", "space between the centre and the outer lines"},
+    {"cg_crosshairOuterLength", "length of the outer lines"},
+    {"cg_crosshairOuterAlpha", "opacity of the outer lines"},
+    {"cg_crosshairDot", "draws a dot in the middle of the crosshair"},
+    {"cg_crosshairDotSize", "size of the centre dot"},
+    {"cg_crosshairDotAlpha", "opacity of the centre dot"},
+    {"cg_crosshairOutline", "draws a dark outline under the crosshair so it stays readable"},
+    {"cg_crosshairOutlineThickness", "how far the outline sticks out of the crosshair"},
+    {"cg_crosshairOutlineAlpha", "opacity of the outline"},
+    {"cg_crosshairOutlineRGB", "colour of the outline, as 0xRRGGBBFF"},
+    {"cg_crosshairRGB", "colour of the crosshair when " HC("cg_crosshairUseRGB") " is 1, as 0xRRGGBBFF"},
+    {"cg_crosshairUseRGB", "uses " HC("cg_crosshairRGB") " instead of the " HC("cg_crosshairColor") " palette"},
+    {"cg_crosshairDynamic", "opens the crosshair up while you move, fire, or both\n"
+                            HV("0") "Static\n"
+                            HV("1") "Movement\n"
+                            HV("2") "Firing\n"
+                            HV("3") "Movement and firing"},
+    {"cg_crosshairDynamicSize", "how far the crosshair opens up, see " HC("cg_crosshairDynamic")},
+    {"cg_crosshairPreset", "loads a ready made custom crosshair, from the Crosshair settings tab"},
     {"cg_enemyCrosshairNames", "shows an enemy's name under the crosshair"},
     {"cg_enemyCrosshairNamesOpacity", "opacity of an enemy's name under the crosshair"},
     {"cg_teammateCrosshairNames", "shows a teammate's name under the crosshair, when " HC("cg_teammateNames") " is 0"},
@@ -763,8 +810,8 @@ static const cvarHelp_t cvarHelp[] = {
     {"cl_anglespeedkey", "turning speed factor while +speed is held"},
     {"cl_allowDownload", "downloads missing files from servers that offer them"},
     {"cl_followRedirect", "when a full server names another one with room, connect there by yourself"},
-    {"cl_autoReconnect", "when a Quake Club server goes down, keep trying to connect again for a minute instead of going back to the menu; ESC cancels"},
-    {"cl_discordPresence", "1 shows in Discord what you are playing (mode, map, server and players) with a link to quakeclub.com, through the Discord app running on this computer; 0 shows nothing"},
+    {"cl_autoReconnect", "when the server goes down, keep trying to connect again for a minute instead of going back to the menu; ESC cancels"},
+    {"cl_discordPresence", "1 shows in Discord what you are playing (mode, map, server and players) with a link to the project page, through the Discord app running on this computer; 0 shows nothing"},
     {"cl_redirectButtons", "the buttons the connect screen shows while a full server offers another one (wait|go); set by the game"},
     {"cl_checkUpdates", "1 asks at startup whether a newer stable version is out and says so in the main menu; 0 never asks"},
     {"cl_updateStatus", "set by the game: latest if this is the newest stable version, available if there is a newer one"},

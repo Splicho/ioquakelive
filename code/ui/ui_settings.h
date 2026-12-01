@@ -27,6 +27,7 @@ typedef enum {
     ST_TAB_GAMEPAD,
     ST_TAB_BASIC,
     ST_TAB_GAME,
+    ST_TAB_CROSSHAIR,
     ST_TAB_HUD,
     ST_TAB_TEAM,
     ST_TAB_WEAPONS,
@@ -50,6 +51,7 @@ typedef enum {
     ST_MODEL,
     ST_MODELSKIN,
     ST_CROSSHAIR,
+    ST_CROSSHAIRPREVIEW,
     ST_BIND
 } stWidget_t;
 
@@ -74,5 +76,9 @@ int UI_SettingsCount(void);
 const stCvar_t* UI_SettingsAt(int i);
 const stCvar_t* UI_SettingsCvar(const char* cvar);
 const vec4_t* UI_CrosshairPalette(void);
+
+/* custom crosshair drawing, shared with the HUD editor preview */
+void UI_CustomCrosshair_DrawSM(float cx, float cy, float unitScale, const float* clip);
+void UI_CustomCrosshair_DrawPx(float cx, float cy, float unitScale);
 
 #endif

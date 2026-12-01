@@ -1557,6 +1557,7 @@ extern itemInfo_t cg_items[MAX_ITEMS];
 extern markPoly_t cg_markPolys[MAX_MARK_POLYS];
 
 #define CVAR_CG_RANGE 0x1000
+#define CVAR_CG_CROSSHAIR_FLAGS (CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE)
 
 extern vmCvar_t cg_centertime;
 extern vmCvar_t cg_swingSpeed;
@@ -1594,6 +1595,31 @@ extern vmCvar_t cg_crosshairPulse;
 extern vmCvar_t cg_crosshairHitStyle;
 extern vmCvar_t cg_crosshairHitColor;
 extern vmCvar_t cg_crosshairHitTime;
+extern vmCvar_t cg_crosshairStyle;
+extern vmCvar_t cg_crosshairShape;
+extern vmCvar_t cg_crosshairSides;
+extern vmCvar_t cg_crosshairScale;
+extern vmCvar_t cg_crosshairThickness;
+extern vmCvar_t cg_crosshairGap;
+extern vmCvar_t cg_crosshairLength;
+extern vmCvar_t cg_crosshairInnerAlpha;
+extern vmCvar_t cg_crosshairOuter;
+extern vmCvar_t cg_crosshairOuterThickness;
+extern vmCvar_t cg_crosshairOuterGap;
+extern vmCvar_t cg_crosshairOuterLength;
+extern vmCvar_t cg_crosshairOuterAlpha;
+extern vmCvar_t cg_crosshairDot;
+extern vmCvar_t cg_crosshairDotSize;
+extern vmCvar_t cg_crosshairDotAlpha;
+extern vmCvar_t cg_crosshairOutline;
+extern vmCvar_t cg_crosshairOutlineThickness;
+extern vmCvar_t cg_crosshairOutlineAlpha;
+extern vmCvar_t cg_crosshairOutlineRGB;
+extern vmCvar_t cg_crosshairRGB;
+extern vmCvar_t cg_crosshairUseRGB;
+extern vmCvar_t cg_crosshairDynamic;
+extern vmCvar_t cg_crosshairDynamicSize;
+extern vmCvar_t cg_crosshairPreset;
 extern vmCvar_t cg_drawStatus;
 extern vmCvar_t cg_draw2D;
 extern vmCvar_t cg_drawDemoHUD;
@@ -2087,7 +2113,6 @@ void CG_PredictPlayerState(void);
 void CG_LoadDeferredPlayers(void);
 void CG_LoadAvatars(void);
 qhandle_t CG_PlayerAvatar(const clientInfo_t* ci);
-qhandle_t CG_ClubFlag(const clientInfo_t* ci);
 void CG_ReloadOtherClients(void);
 void CG_SetEndScoreboardMenu(void);
 
@@ -2415,7 +2440,6 @@ void trap_R_Font_DrawString(int x, int y, const char* text, int fontIndex, float
 void trap_R_Font_TextExtents(const char* text, int start, int fontIndex, float scale, int limit, float* extents);
 qboolean trap_WebImageLink(const char* url);
 qhandle_t trap_SteamAvatar(uint64_t steamId);
-qhandle_t trap_ClubFlag(uint64_t steamId);
 void trap_ConsoleAvatar(uint64_t steamId, const char* icon);
 void trap_R_GetGlyphInfo(int fontIndex, int charValue, glyphInfo_t* glyph);
 void trap_IME_SetCompositionFont(int fontIndex, float scale);

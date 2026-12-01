@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "cg_local.h"
 
 #include "../ui/ui_shared.h"
+#include "../qcommon/crosshair.h"
 
 extern displayContextDef_t cgDC;
 menuDef_t* menuScoreboard = NULL;
@@ -1826,18 +1827,22 @@ static const float* CG_CrosshairPaletteColor(int value) {
 	return cg_crosshairPalette[value - 1];
 }
 
-static void CG_CrosshairHitEffect(float* w, float* h) {
+static float CG_CrosshairHitFactor(const float** colorOverride) {
 	static const vec4_t typeColors[4] = {
 		{0.25f, 0.5f, 1.0f, 1.0f}, {1.0f, 1.0f, 0.0f, 1.0f}, {1.0f, 0.5f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f},
 	};
 	int style = cg_crosshairHitStyle.integer;
 	int type = cg.crosshairHitType;
-	float elapsed = (float)(cg.time - cg.crosshairHitTime);
-	float t, grow = 0.0f;
+	float elapsed, t, grow = 0.0f;
 	int colorBy = 0;
 
-	if (style < 1 || style > 8 || elapsed <= 0.0f || elapsed >= cg_crosshairHitTime.value) {
-		return;
+	*colorOverride = NULL;
+	if (style < 1 || style > 8) {
+		return 1.0f;
+	}
+	elapsed = (float)(cg.time - cg.crosshairHitTime);
+	if (elapsed <= 0.0f || elapsed >= cg_crosshairHitTime.value) {
+		return 1.0f;
 	}
 	t = elapsed / cg_crosshairHitTime.value;
 
@@ -1852,15 +1857,184 @@ static void CG_CrosshairHitEffect(float* w, float* h) {
 	case 8: grow = 1.0f; colorBy = 2; break;
 	}
 
-	if (grow != 0.0f) {
-		*w *= 1.0f + grow * t;
-		*h *= 1.0f + grow * t;
-	}
 	if (colorBy == 1) {
-		trap_R_SetColor(typeColors[(type >= 2 && type <= 4) ? type - 1 : 0]);
+		*colorOverride = typeColors[(type >= 2 && type <= 4) ? type - 1 : 0];
 	} else if (colorBy == 2) {
-		trap_R_SetColor(CG_CrosshairPaletteColor(cg_crosshairHitColor.integer));
+		*colorOverride = CG_CrosshairPaletteColor(cg_crosshairHitColor.integer);
 	}
+	return 1.0f + grow * t;
+}
+
+static void CG_CrosshairHitEffect(float* w, float* h) {
+	const float* override;
+	float factor = CG_CrosshairHitFactor(&override);
+
+	*w *= factor;
+	*h *= factor;
+	if (override) {
+		trap_R_SetColor(override);
+	}
+}
+
+/* -------------------------------------------------------------------------
+   Custom crosshair builder
+   ------------------------------------------------------------------------- */
+
+static chGeometry_t cg_crosshairGeometry;
+
+static void CG_CrosshairValues(float* v) {
+	v[CHV_STYLE] = (float)cg_crosshairStyle.integer;
+	v[CHV_SHAPE] = (float)cg_crosshairShape.integer;
+	v[CHV_SIDES] = (float)cg_crosshairSides.integer;
+	v[CHV_SCALE] = cg_crosshairScale.value;
+	v[CHV_THICKNESS] = cg_crosshairThickness.value;
+	v[CHV_GAP] = cg_crosshairGap.value;
+	v[CHV_LENGTH] = cg_crosshairLength.value;
+	v[CHV_ALPHA] = cg_crosshairInnerAlpha.value;
+	v[CHV_OUTER] = (float)cg_crosshairOuter.integer;
+	v[CHV_OUTER_THICKNESS] = cg_crosshairOuterThickness.value;
+	v[CHV_OUTER_GAP] = cg_crosshairOuterGap.value;
+	v[CHV_OUTER_LENGTH] = cg_crosshairOuterLength.value;
+	v[CHV_OUTER_ALPHA] = cg_crosshairOuterAlpha.value;
+	v[CHV_DOT] = (float)cg_crosshairDot.integer;
+	v[CHV_DOT_SIZE] = cg_crosshairDotSize.value;
+	v[CHV_DOT_ALPHA] = cg_crosshairDotAlpha.value;
+	v[CHV_OUTLINE] = (float)cg_crosshairOutline.integer;
+	v[CHV_OUTLINE_THICKNESS] = cg_crosshairOutlineThickness.value;
+	v[CHV_OUTLINE_ALPHA] = cg_crosshairOutlineAlpha.value;
+	v[CHV_USE_RGB] = (float)cg_crosshairUseRGB.integer;
+	v[CHV_DYNAMIC] = (float)cg_crosshairDynamic.integer;
+	v[CHV_DYNAMIC_SIZE] = cg_crosshairDynamicSize.value;
+}
+
+static qboolean CG_CrosshairShown(void) {
+	if (cg_crosshairStyle.integer == CH_STYLE_CUSTOM) {
+		return cg_crosshairShape.integer > CH_SHAPE_NONE && cg_crosshairShape.integer < CH_NUM_SHAPES;
+	}
+	return cg_drawCrosshair.integer > 0 && cg_drawCrosshair.integer % NUM_CROSSHAIRS != 0;
+}
+
+static void CG_CrosshairBaseColor(vec4_t color) {
+	if (cg_crosshairUseRGB.integer) {
+		char text[64];
+		float rgb[3];
+
+		trap_Cvar_VariableStringBuffer("cg_crosshairRGB", text, sizeof(text));
+		CH_ParseRGB(text, rgb);
+		color[0] = rgb[0];
+		color[1] = rgb[1];
+		color[2] = rgb[2];
+	} else if (cg_crosshairHealth.integer && cg.snap) {
+		CG_ColorForHealth(color);
+	} else {
+		Vector4Copy(CG_CrosshairPaletteColor(cg_crosshairColor.integer), color);
+	}
+	VectorScale(color, cg_crosshairBrightness.value, color);
+	color[3] = 1.0f;
+}
+
+/* extra gap the dynamic styles add, in crosshair units */
+static float CG_CrosshairDynamicGap(void) {
+	int mode = cg_crosshairDynamic.integer;
+	float maxGap = cg_crosshairDynamicSize.value, gap = 0.0f;
+
+	if (mode & CH_DYNAMIC_MOVEMENT) {
+		float speed = VectorLength(cg.predictedPlayerState.velocity) / 320.0f;
+
+		if (speed > 1.0f) {
+			speed = 1.0f;
+		}
+		gap += maxGap * speed;
+	}
+	if ((mode & CH_DYNAMIC_FIRING) && cg.predictedPlayerState.weaponstate == WEAPON_FIRING) {
+		gap += maxGap;
+	}
+	return gap;
+}
+
+static void CG_DrawCustomCrosshair(void) {
+	float v[CHV_COUNT];
+	float alpha[CH_NUM_PASSES];
+	chStyle_t style;
+	vec4_t color;
+	const float* override = NULL;
+	float factor, unitScale, offsetScale, cx, cy, f;
+	int pass, i;
+
+	CG_CrosshairValues(v);
+	CH_StyleFromValues(v, &style);
+	if (style.shape <= CH_SHAPE_NONE) {
+		return;
+	}
+	CG_CrosshairBaseColor(color);
+
+	{
+		char text[64];
+
+		trap_Cvar_VariableStringBuffer("cg_crosshairOutlineRGB", text, sizeof(text));
+		CH_ParseRGB(text, style.outlineColor);
+	}
+	style.extraGap = CG_CrosshairDynamicGap();
+
+	factor = CG_CrosshairHitFactor(&override);
+	if (cg.itemPickupBlendTime > cg.crosshairHitTime) {
+		f = (float)(cg.time - cg.itemPickupBlendTime);
+		if (cg_crosshairPulse.integer && f > 0.0f && f < ITEM_BLOB_TIME) {
+			factor *= 1.0f + f / ITEM_BLOB_TIME;
+		}
+	}
+	if (factor != 1.0f) {
+		style.thickness *= factor;
+		style.gap *= factor;
+		style.length *= factor;
+		style.dotSize *= factor;
+		style.outerThickness *= factor;
+		style.outerGap *= factor;
+		style.outerLength *= factor;
+	}
+
+	unitScale = (float)cgs.glconfig.vidWidth / CH_REFERENCE_WIDTH * CH_Clamp(v[CHV_SCALE], 0.05f, 8.0f);
+	offsetScale = (float)cgs.glconfig.vidWidth / 640.0f;
+	cx = cg.refdef.x + cg.refdef.width * 0.5f + cg_crosshairX.integer * offsetScale;
+	cy = cg.refdef.y + cg.refdef.height * 0.5f + cg_crosshairY.integer * offsetScale;
+	cx = (float)floor(cx) + 0.5f;
+	cy = (float)floor(cy) + 0.5f;
+	CH_Build(&style, unitScale, 1.0f, cx, cy, &cg_crosshairGeometry);
+
+	alpha[CH_PASS_OUTLINE] = style.outlineAlpha;
+	alpha[CH_PASS_INNER] = style.alpha;
+	alpha[CH_PASS_OUTER] = style.outerAlpha;
+	alpha[CH_PASS_DOT] = style.dotAlpha;
+
+	for (pass = 0; pass < CH_NUM_PASSES; pass++) {
+		vec4_t c;
+		int n = cg_crosshairGeometry.count[pass];
+
+		if (!n || alpha[pass] <= 0.0f) {
+			continue;
+		}
+		if (pass == CH_PASS_OUTLINE) {
+			c[0] = style.outlineColor[0];
+			c[1] = style.outlineColor[1];
+			c[2] = style.outlineColor[2];
+			c[3] = 1.0f;
+		} else if (override) {
+			Vector4Copy(override, c);
+		} else {
+			Vector4Copy(color, c);
+		}
+		c[3] *= alpha[pass];
+		if (c[3] <= 0.0f) {
+			continue;
+		}
+		trap_R_SetColor(c);
+		for (i = 0; i < n; i++) {
+			const float* r = cg_crosshairGeometry.rect[pass][i];
+
+			trap_R_DrawStretchPic(r[0], r[1], r[2], r[3], 0, 0, 0, 0, cgs.media.whiteShader);
+		}
+	}
+	trap_R_SetColor(NULL);
 }
 
 static void CG_DrawCrosshair(void) {
@@ -1868,7 +2042,14 @@ static void CG_DrawCrosshair(void) {
 	float w, h, x, y, scale, f;
 	int n = cg_drawCrosshair.integer;
 
-	if (n <= 0 || n % NUM_CROSSHAIRS == 0 || cg.renderingThirdPerson) {
+	if (cg.renderingThirdPerson) {
+		return;
+	}
+	if (cg_crosshairStyle.integer == CH_STYLE_CUSTOM) {
+		CG_DrawCustomCrosshair();
+		return;
+	}
+	if (n <= 0 || n % NUM_CROSSHAIRS == 0) {
 		return;
 	}
 
@@ -1930,6 +2111,11 @@ static void CG_DrawCrosshair3D(void) {
 	float stereoSep, zProj, maxdist, xmax;
 	char rendererinfos[128];
 	refEntity_t ent;
+
+	if (cg_crosshairStyle.integer == CH_STYLE_CUSTOM) {
+		/* the custom crosshair is 2D only, there is no shader to place in 3D */
+		return;
+	}
 
 	if (!cg_drawCrosshair.integer) {
 		return;
@@ -2071,7 +2257,7 @@ static void CG_DrawCrosshairNames(void) {
 	float size, y;
 	char text[16];
 
-	if (!cg_drawCrosshair.integer) {
+	if (!CG_CrosshairShown()) {
 		return;
 	}
 	if (cg.renderingThirdPerson) {
