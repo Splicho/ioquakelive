@@ -760,6 +760,16 @@ int CG_WeaponForShortName(const char* name) {
     return 0;
 }
 
+/*
+    Extra lightning gun beams, from the OSP lightning shafts. The shaders are
+    optional: each one is only used if its shader script and textures are
+    present in the game path, otherwise the built-in beam is drawn instead.
+*/
+static const char* const cg_ospLightningShaders[NUM_OSP_LIGHTNING_STYLES] = {
+    "lightningBoltNew",  "lightningBolt",    "lightningBoltNew2", "lightningBoltNew3",
+    "lightningBoltNew4", "lightningBoltNew5", "lightningBoltNew6", "lightningBoltNew7",
+};
+
 void CG_RegisterWeapon(int weaponNum) {
     weaponInfo_t* weaponInfo;
     gitem_t *item, *ammo;
@@ -853,6 +863,16 @@ void CG_RegisterWeapon(int weaponNum) {
             }
             for (i = 0; i < NUM_LIGHTNING_STYLES; i++) {
                 cgs.media.lightningFadedShader[i] = trap_R_RegisterShader(va("lightningBolt%iFaded", i + 1));
+            }
+            for (i = 0; i < NUM_OSP_LIGHTNING_STYLES; i++) {
+                cgs.media.lightningShader[NUM_LIGHTNING_STYLES + i] =
+                    trap_R_RegisterShader(cg_ospLightningShaders[i]);
+                cgs.media.lightningFadedShader[NUM_LIGHTNING_STYLES + i] = 0;
+                if (!cgs.media.lightningShader[NUM_LIGHTNING_STYLES + i] &&
+                    trap_Cvar_VariableValue("developer") > 0.0f) {
+                    CG_Printf("OSP lightning shader %s not found, style %i will use the default beam\n",
+                              cg_ospLightningShaders[i], NUM_LIGHTNING_STYLES + i + 7);
+                }
             }
 
             cgs.media.lightningExplosionModel = trap_R_RegisterModel("models/weaphits/crackle.md3");
@@ -1204,6 +1224,12 @@ static void CG_LightningBolt(centity_t* cent, vec3_t origin) {
     if (cg_lightningStyle.integer == 6) {
         // Transparent only hides your own beam; use the thin shaft for everyone else.
         style = (cent->currentState.number == cg.clientNum) ? 0 : 3;
+    } else if (cg_lightningStyle.integer > 6) {
+        int osp = NUM_LIGHTNING_STYLES + cg_lightningStyle.integer - 7;
+
+        if (osp < NUM_LIGHTNING_SHADERS && cgs.media.lightningShader[osp]) {
+            style = osp;
+        }
     }
     beam.customShader = cgs.media.lightningShader[style];
 

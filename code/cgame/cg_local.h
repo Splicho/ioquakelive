@@ -71,6 +71,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #define NUM_CROSSHAIRS 30
 
+/* extra lightning gun beams: OSP lightning shaft shaders, after the built-in ones */
+#define NUM_OSP_LIGHTNING_STYLES 8
+#define NUM_LIGHTNING_SHADERS (NUM_LIGHTNING_STYLES + NUM_OSP_LIGHTNING_STYLES)
+
 #define TEAM_OVERLAY_MAXNAME_WIDTH 12
 #define TEAM_OVERLAY_MAXLOCATION_WIDTH 16
 
@@ -779,7 +783,6 @@ typedef struct {
     int itemPickupBlendTime;
     int crosshairHitTime;
     int crosshairHitType;
-    int hitBeepCombo;
 
     int obitSlideStart;
     int obitSlideKey;
@@ -996,8 +999,8 @@ typedef struct {
     qhandle_t railRingsBlackShader;
     qhandle_t railCoreBlackShader;
 
-    qhandle_t lightningShader[5];
-    qhandle_t lightningFadedShader[5];
+    qhandle_t lightningShader[NUM_LIGHTNING_SHADERS];
+    qhandle_t lightningFadedShader[NUM_LIGHTNING_SHADERS];
 
     qhandle_t grapplingChainShader;
 
@@ -1242,7 +1245,8 @@ typedef struct {
     sfxHandle_t talkSound;
     sfxHandle_t landSound;
     sfxHandle_t hitSounds[4];
-    sfxHandle_t hitBeepSounds[3];
+    sfxHandle_t ospHitSounds[3][4];   /* OSP hit beeps: classic, QC and QC damage sets */
+    sfxHandle_t gotDamageSounds[4];   /* OSP Quake Champions damage taken sounds */
     sfxHandle_t killBeepSounds[16];
     sfxHandle_t watrInSound;
     sfxHandle_t watrOutSound;
@@ -1765,6 +1769,8 @@ extern vmCvar_t cg_kickScale;
 
 extern vmCvar_t cg_damagePlum;
 extern vmCvar_t cg_damagePlumColorStyle;
+extern vmCvar_t cg_damagePlumStack;
+extern vmCvar_t cg_damagePlumStackTime;
 extern vmCvar_t cg_armorTiered;
 extern vmCvar_t cg_announcer;
 extern vmCvar_t cg_autoHop;
@@ -1790,6 +1796,9 @@ extern vmCvar_t cg_forceTeamSkin;
 extern vmCvar_t cg_forceBlueTeamModel;
 extern vmCvar_t cg_forceRedTeamModel;
 extern vmCvar_t cg_hitBeep;
+extern vmCvar_t cg_damageSound;
+extern vmCvar_t cg_stackHitSounds;
+extern vmCvar_t cg_stackHitSoundsTimeout;
 extern vmCvar_t cg_voiceChatIndicator;
 extern vmCvar_t cg_killBeep;
 extern vmCvar_t cg_lightningImpactCap;
@@ -2293,6 +2302,7 @@ void CG_VoiceChatListForClient(int clientNum);
 
 void CG_Respawn(void);
 void CG_TransitionPlayerState(playerState_t* ps, playerState_t* ops);
+void CG_OSP_HitBeepDamage(int damage);
 void CG_PushReward(sfxHandle_t sfx, qhandle_t shader, int rewardCount);
 
 float CG_CpmaEaseOut(float x);

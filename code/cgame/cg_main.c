@@ -321,6 +321,8 @@ vmCvar_t cg_crosshairDynamicSize;
 vmCvar_t cg_crosshairPreset;
 vmCvar_t cg_damagePlum;
 vmCvar_t cg_damagePlumColorStyle;
+vmCvar_t cg_damagePlumStack;
+vmCvar_t cg_damagePlumStackTime;
 vmCvar_t cg_deadBodyColor;
 vmCvar_t cg_deadBodyDarken;
 vmCvar_t cg_drawCrosshairTeamHealth;
@@ -340,6 +342,9 @@ vmCvar_t cg_flagStyle;
 vmCvar_t cg_forceEnemyModel;
 vmCvar_t cg_forceTeamModel;
 vmCvar_t cg_hitBeep;
+vmCvar_t cg_damageSound;
+vmCvar_t cg_stackHitSounds;
+vmCvar_t cg_stackHitSoundsTimeout;
 vmCvar_t cg_impactSparks;
 vmCvar_t cg_impactSparksLifetime;
 vmCvar_t cg_impactSparksSize;
@@ -714,7 +719,7 @@ static cvarTable_t cvarTable[] = {
     {&cg_bigFont, "ui_bigFont", "0.4", CVAR_ROM},
 
     {&cg_trueLightning, "cg_trueLightning", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
-    {&cg_lightningStyle, "cg_lightningStyle", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "1", "6"},
+    {&cg_lightningStyle, "cg_lightningStyle", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "1", "14"},
     {&cg_screenDamage, "cg_screenDamage", "0x700000C8", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
     {&cg_kickScale, "cg_kickScale", "0.25", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
 
@@ -759,6 +764,9 @@ static cvarTable_t cvarTable[] = {
     {&cg_crosshairPreset, "cg_crosshairPreset", "", CVAR_CG_CROSSHAIR_FLAGS},
     {&cg_damagePlum, "cg_damagePlum", "g mg sg gl rl lg rg pg bfg gh cg ng pl hmg", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
     {&cg_damagePlumColorStyle, "cg_damagePlumColorStyle", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "1", "3"},
+    {&cg_damagePlumStack, "cg_damagePlumStack", "0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
+    {&cg_damagePlumStackTime, "cg_damagePlumStackTime", "750", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0",
+     "2000"},
     {&cg_deadBodyColor, "cg_deadBodyColor", "0x101010FF", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
     {&cg_deadBodyDarken, "cg_deadBodyDarken", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
     {&cg_drawCrosshairTeamHealth, "cg_drawCrosshairTeamHealth", "2", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "2"},
@@ -777,7 +785,11 @@ static cvarTable_t cvarTable[] = {
     {&cg_flagStyle, "cg_flagStyle", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "1", "2"},
     {&cg_forceEnemyModel, "cg_forceEnemyModel", "", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
     {&cg_forceTeamModel, "cg_forceTeamModel", "", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
-    {&cg_hitBeep, "cg_hitBeep", "4", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "4"},
+    {&cg_hitBeep, "cg_hitBeep", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "7"},
+    {&cg_damageSound, "cg_damageSound", "0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_ARCHIVE, "0", "1"},
+    {&cg_stackHitSounds, "cg_stackHitSounds", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_ARCHIVE, "0", "1"},
+    {&cg_stackHitSoundsTimeout, "cg_stackHitSoundsTimeout", "500", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_ARCHIVE, "0",
+     "2000"},
     {&cg_impactSparks, "cg_impactSparks", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
     {&cg_impactSparksLifetime, "cg_impactSparksLifetime", "250", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1000"},
     {&cg_impactSparksSize, "cg_impactSparksSize", "8", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "2", "16"},
@@ -1625,9 +1637,28 @@ static void CG_RegisterSounds(void) {
     cgs.media.hitSounds[1] = trap_S_RegisterSound("sound/feedback/hit1.ogg", qfalse);
     cgs.media.hitSounds[2] = trap_S_RegisterSound("sound/feedback/hit2.ogg", qfalse);
     cgs.media.hitSounds[3] = trap_S_RegisterSound("sound/feedback/hit3.ogg", qfalse);
-    cgs.media.hitBeepSounds[0] = trap_S_RegisterSound("sound/feedback/hitbeep3.wav", qfalse);
-    cgs.media.hitBeepSounds[1] = trap_S_RegisterSound("sound/feedback/hitbeep4.wav", qfalse);
-    cgs.media.hitBeepSounds[2] = trap_S_RegisterSound("sound/feedback/hitbeep5.wav", qfalse);
+    {
+        /* OSP hit beeps, picked by the damage of the hit: classic, QC and the QC damage set */
+        static const char* const ospHitSets[3][4] = {
+            {"sound/feedback/hit25.wav", "sound/feedback/hit50.wav", "sound/feedback/hit75.wav",
+             "sound/feedback/hit100.wav"},
+            {"sound/feedback/hit25QC.wav", "sound/feedback/hit50QC.wav", "sound/feedback/hit75QC.wav",
+             "sound/feedback/hit100QC.wav"},
+            {"sound/feedback/damage_qc25.wav", "sound/feedback/damage_qc50.wav",
+             "sound/feedback/damage_qc75.wav", "sound/feedback/damage_qc100.wav"},
+        };
+        int s, d;
+
+        for (s = 0; s < 3; s++) {
+            for (d = 0; d < 4; d++) {
+                cgs.media.ospHitSounds[s][d] = trap_S_RegisterSound(ospHitSets[s][d], qfalse);
+            }
+        }
+        /* the damage_qc set doubles as the damage taken sound */
+        for (d = 0; d < 4; d++) {
+            cgs.media.gotDamageSounds[d] = cgs.media.ospHitSounds[2][d];
+        }
+    }
     cgs.media.killBeepSounds[0] = trap_S_RegisterSound("sound/feedback/impact1.ogg", qfalse);
     cgs.media.killBeepSounds[1] = trap_S_RegisterSound("sound/feedback/impact2.ogg", qfalse);
     cgs.media.killBeepSounds[2] = trap_S_RegisterSound("sound/feedback/impact3.ogg", qfalse);

@@ -223,6 +223,10 @@ static const cvarHelp_t cvarHelp[] = {
                                 HV("1") "One colour that fades\n"
                                 HV("2") "By damage\n"
                                 HV("3") "By weapon"},
+    {"cg_damagePlumStack", "add up the damage numbers of hits that land close together, so sustained\n"
+                           "fire shows one growing number; a shot that hit several players at once keeps\n"
+                           "separate numbers"},
+    {"cg_damagePlumStackTime", "how long " HC("cg_damagePlumStack") " keeps adding up damage, in milliseconds"},
     {"cg_levelTimerDirection", "the match clock\n"
                                HV("0") "Counts up\n"
                                HV("1") "Counts down when there is a time limit"},
@@ -325,9 +329,19 @@ static const cvarHelp_t cvarHelp[] = {
     {"cg_hitBeep", "sound when you hit someone\n"
                    HV("0") "Off\n"
                    HV("1") "One pitch\n"
-                   HV("2") "Ascending streak: four hit5, five hit4, then hit3; resets when aim breaks\n"
-                   HV("3") "Descending streak: four hit3, five hit4, then hit5; resets when aim breaks\n"
-                   HV("4") "Quake Champions: same descending streak as mode 3"},
+                   HV("2") "OSP: hit25, hit50, hit75 or hit100 by damage, lower pitch with more damage\n"
+                   HV("3") "OSP: the same sounds, higher pitch with more damage\n"
+                   HV("4") "QC: hit25QC, hit50QC, hit75QC or hit100QC, lower pitch with more damage\n"
+                   HV("5") "QC: the same sounds, higher pitch with more damage\n"
+                   HV("6") "QC-2: damage_qc25, 50, 75 or 100, lower pitch with more damage\n"
+                   HV("7") "QC-2: the same sounds, higher pitch with more damage\n"
+                   "The OSP and QC styles need the damage of the hit, which the server sends with "
+                   HC("cg_damagePlum") " on;\n" HC("cg_stackHitSounds") " adds up quick hits so the sound climbs."},
+    {"cg_damageSound", "OSP Quake Champions damage_qc25, 50, 75 or 100 sounds when you take damage,\n"
+                       "picked by how much damage you took"},
+    {"cg_stackHitSounds", "add up the damage of hits that land within " HC("cg_stackHitSoundsTimeout") " milliseconds,\n"
+                          "so the OSP hit beep styles climb while you keep hitting"},
+    {"cg_stackHitSoundsTimeout", "how long the OSP hit beep styles keep adding up damage, in milliseconds"},
     {"cg_killBeep", "sound when you frag someone\n"
                     HV("0") "Off\n"
                     HV("1") "Ting\n"
@@ -413,7 +427,16 @@ static const cvarHelp_t cvarHelp[] = {
                           HV("3") "Team Arena\n"
                           HV("4") "Thin\n"
                           HV("5") "Wide\n"
-                          HV("6") "Transparent"},
+                          HV("6") "Transparent\n"
+                          HV("7") "OSP 1, lightning0 from the OSP lightning shafts\n"
+                          HV("8") "OSP 2, lightning1\n"
+                          HV("9") "OSP 3, lightning2\n"
+                          HV("10") "OSP 4, lightning3\n"
+                          HV("11") "OSP 5, lightning4\n"
+                          HV("12") "OSP 6, lightning5\n"
+                          HV("13") "OSP 7, lightning6\n"
+                          HV("14") "OSP 8, lightning7\n"
+                          "The OSP beams are only drawn when their shader and textures are installed."},
     {"cg_trueLightning", "how closely the lightning beam follows your aim: 1 exactly, 0 as the server sees it,\n"
                          "values in between mix the two"},
     {"cg_lightningImpact", "draws where the lightning beam hits"},

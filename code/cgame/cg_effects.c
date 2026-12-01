@@ -625,9 +625,46 @@ static const vec4_t cg_damagePlumWeaponColors[16] = {
 
 void CG_DamagePlum(int damage, int weapon, vec3_t org) {
     floatingEffect_t* fx;
+    int i, stackTime;
+    qboolean multiHit;
 
     if (weapon < 0 || weapon >= 16 || !(BG_ParseWeaponStringtoFlag(cg_damagePlum.string) & (1 << weapon))) {
         return;
+    }
+
+    /*
+        OSP style: add up the numbers of hits that land close together, so sustained
+        fire shows one growing number. A shot that hit several players in the same
+        frame keeps its separate numbers.
+    */
+    if (cg_damagePlumStack.integer) {
+        stackTime = cg_damagePlumStackTime.integer;
+        if (stackTime <= 0) {
+            stackTime = 750;
+        }
+
+        multiHit = qfalse;
+        for (i = 0; i < MAX_FLOATING_EFFECTS; i++) {
+            fx = &cg_floatingEffects[i];
+            if (fx->active && fx->type == FE_DAMAGE_NUMBER && fx->spawnTime == cg.time) {
+                multiHit = qtrue;
+                break;
+            }
+        }
+
+        if (!multiHit) {
+            for (i = 0; i < MAX_FLOATING_EFFECTS; i++) {
+                fx = &cg_floatingEffects[i];
+                if (!fx->active || fx->type != FE_DAMAGE_NUMBER) {
+                    continue;
+                }
+                if (cg.time - fx->spawnTime > stackTime) {
+                    continue;
+                }
+                damage += atoi(fx->text);
+                fx->active = 0;
+            }
+        }
     }
 
     fx = CG_AllocFloatingEffect();
