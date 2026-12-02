@@ -785,7 +785,7 @@ static cvarTable_t cvarTable[] = {
     {&cg_flagStyle, "cg_flagStyle", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "1", "2"},
     {&cg_forceEnemyModel, "cg_forceEnemyModel", "", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
     {&cg_forceTeamModel, "cg_forceTeamModel", "", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
-    {&cg_hitBeep, "cg_hitBeep", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "7"},
+    {&cg_hitBeep, "cg_hitBeep", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "10"},
     {&cg_damageSound, "cg_damageSound", "0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_ARCHIVE, "0", "1"},
     {&cg_stackHitSounds, "cg_stackHitSounds", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_ARCHIVE, "0", "1"},
     {&cg_stackHitSoundsTimeout, "cg_stackHitSoundsTimeout", "500", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_ARCHIVE, "0",

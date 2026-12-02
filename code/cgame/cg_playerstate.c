@@ -259,8 +259,24 @@ static int cg_ospStackedDamage;
 static int cg_ospLastHitTime;
 
 static sfxHandle_t CG_HitBeepSound(const playerState_t* ps) {
-    (void)ps;
-    return cgs.media.hitSounds[1];
+    int tier = ps->generic1 >> 6;
+
+    if (cg_hitBeep.integer == 1) {
+        return cgs.media.hitSounds[1];
+    }
+    if (cg_hitBeep.integer == 3) {
+        tier = 3 - tier;
+    }
+    switch (tier) {
+        case 1:
+            return cgs.media.hitSounds[1];
+        case 2:
+            return cgs.media.hitSounds[2];
+        case 3:
+            return cgs.media.hitSounds[3];
+        default:
+            return cgs.media.hitSounds[0];
+    }
 }
 
 static void CG_CheckHitSounds(const playerState_t* ps, const playerState_t* ops) {
@@ -270,17 +286,21 @@ static void CG_CheckHitSounds(const playerState_t* ps, const playerState_t* ops)
             cg_ospKillHitTime = cg.time;
             trap_S_StartLocalSoundVolume(cgs.media.killBeepSounds[cg_killBeep.integer - 1],
                                          CHAN_LOCAL_SOUND, s_killBeepVolume.value);
-        } else if (cg_hitBeep.integer == 1) {
+        } else if (cg_hitBeep.integer == 10) {
+            /* QC-2 at one pitch: always the base damage_qc sound */
+            trap_S_StartLocalSound(cgs.media.ospHitSounds[2][0], CHAN_LOCAL_SOUND);
+        } else if (cg_hitBeep.integer >= 4) {
+            /* the OSP and QC modes play from the damage event, which knows the damage of the hit */
+        } else if (cg_hitBeep.integer) {
             trap_S_StartLocalSound(CG_HitBeepSound(ps), CHAN_LOCAL_SOUND);
         }
-        /* the OSP modes play from the damage event, which knows the damage of the hit */
     } else if (ps->persistant[PERS_HITS] < ops->persistant[PERS_HITS] && cg_hitBeep.integer) {
         trap_S_StartLocalSound(cgs.media.hitTeamSound, CHAN_LOCAL_SOUND);
     }
 }
 
 /*
-    OSP hit beeps: modes 2..7 pick one of the four hit25/50/75/100 sounds from the
+    OSP hit beeps: modes 4..9 pick one of the four hit25/50/75/100 sounds from the
     damage of the hit, the way OSP's cg_hitSounds 1 and 2 do. Called from the
     damage plum event, which carries the damage the server applied.
 
@@ -291,7 +311,7 @@ void CG_OSP_HitBeepDamage(int damage) {
     int set, bracket, deltaTime;
     sfxHandle_t sfx;
 
-    if (cg_hitBeep.integer < 2 || cg_hitBeep.integer > 7 || damage <= 0) {
+    if (cg_hitBeep.integer < 4 || cg_hitBeep.integer > 9 || damage <= 0) {
         return;
     }
     if (cg.time == cg_ospKillHitTime) {
@@ -307,7 +327,7 @@ void CG_OSP_HitBeepDamage(int damage) {
     cg_ospLastHitTime = cg.time;
     damage = cg_ospStackedDamage;
 
-    set = (cg_hitBeep.integer >= 6) ? 2 : (cg_hitBeep.integer >= 4) ? 1 : 0;
+    set = (cg_hitBeep.integer >= 8) ? 2 : (cg_hitBeep.integer >= 6) ? 1 : 0;
     if (damage > 75) {
         bracket = 3;
     } else if (damage > 50) {

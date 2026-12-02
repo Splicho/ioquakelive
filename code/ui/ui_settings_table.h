@@ -45,8 +45,9 @@ static const stOption_t stOpts_r_texturemode[] = {{"Nearest", "GL_NEAREST_MIPMAP
 static const stOption_t stOpts_r_picmip[] = {{"Low", "8"}, {"Medium", "2"}, {"High", "0"}};
 static const stOption_t stOpts_r_enablebloom[] = {{"Off", "0"}, {"On (One Pass)", "1"}, {"On (Two Passes)", "2"}};
 static const stOption_t stOpts_cg_announcer[] = {{"Default", "1"}, {"Vadrigar", "2"}, {"Daemia", "3"}, {"Classic", "4"}};
-static const stOption_t stOpts_cg_hitbeep[] = {{"None", "0"}, {"Single Pitch", "1"}, {"OSP (Pitch Down)", "2"}, {"OSP (Pitch Up)", "3"},
-                                                  {"QC (Pitch Down)", "4"}, {"QC (Pitch Up)", "5"}, {"QC-2 (Pitch Down)", "6"}, {"QC-2 (Pitch Up)", "7"}};
+static const stOption_t stOpts_cg_hitbeep[] = {{"None", "0"}, {"Single Pitch", "1"}, {"Ascending", "2"}, {"Descending", "3"},
+                                                  {"OSP (Pitch Down)", "4"}, {"OSP (Pitch Up)", "5"}, {"QC (Pitch Down)", "6"}, {"QC (Pitch Up)", "7"},
+                                                  {"QC-2 (Pitch Down)", "8"}, {"QC-2 (Pitch Up)", "9"}, {"QC-2 (Single Pitch)", "10"}};
 static const stOption_t stOpts_cg_killbeep[] = {{"None", "0"}, {"Ting", "1"}, {"Tink", "2"}, {"Dramatic", "3"}, {"Voosh", "4"}, {"Drum", "5"}, {"Bang", "6"}, {"Ding", "7"}, {"Cha-Ching!", "8"}, {"Tonal D", "9"}, {"Tonal E", "10"}, {"Tonal F#", "11"}, {"Tonal G", "12"}, {"Cork Pop", "13"}, {"Cash Register", "14"}, {"Grapple", "15"}, {"Quake Champions", "16"}};
 static const stOption_t stOpts_cg_voicechatindicator[] = {{"Off", "0"}, {"Right", "1"}, {"Left", "2"}};
 static const stOption_t stOpts_cg_specnames[] = {{"None", "0"}, {"Targeted", "1"}, {"Always On", "2"}};
@@ -380,7 +381,7 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_SOUND, "Mute in Background", "s_mutebackground", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, NULL, 0},
     {ST_TAB_SOUND, "Announcer Voice", "cg_announcer", ST_SELECT, 1.0f, 4.0f, 0.0f, stOpts_cg_announcer, 4, NULL, 1},
     {ST_TAB_SOUND, "Ambient Sound", "s_ambient", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Play ambient map sounds.", 1},
-    {ST_TAB_SOUND, "Hit Beep Style", "cg_hitbeep", ST_SELECT, 0.0f, 7.0f, 0.0f, stOpts_cg_hitbeep, 8, "Sound played when obtaining a hit on an enemy player. The OSP and QC styles change with the accumulated damage of your hits.", 1},
+    {ST_TAB_SOUND, "Hit Beep Style", "cg_hitbeep", ST_SELECT, 0.0f, 10.0f, 0.0f, stOpts_cg_hitbeep, 11, "Sound played when obtaining a hit on an enemy player. Ascending and Descending use the three Quake Live hit beeps; the OSP and QC styles follow the damage of your hits.", 1},
     {ST_TAB_SOUND, "Damage Sound", "cg_damagesound", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "OSP Quake Champions sound when you take damage, louder and longer with more damage.", 0},
     {ST_TAB_SOUND, "Stack Hit Sounds", "cg_stackhitsounds", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Add up the damage of quick hits so the OSP hit beep climbs while you keep hitting.", 1},
     {ST_TAB_SOUND, "Stack Hit Sounds Timeout", "cg_stackhitsoundstimeout", ST_RANGE, 0.0f, 2000.0f, 50.0f, NULL, 0, "Hits closer together than this many milliseconds are added up.", 0},
