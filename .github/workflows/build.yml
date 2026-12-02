@@ -578,7 +578,7 @@ jobs:
   prerelease:
     name: Create Pre-release
     needs: [package]
-    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'prerelease:')
+    if: always() && github.event_name == 'push' && startsWith(github.event.head_commit.message, 'prerelease:') && needs.package.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -621,7 +621,7 @@ jobs:
   release:
     name: Create Release
     needs: [package]
-    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release:')
+    if: always() && github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release:') && needs.package.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
