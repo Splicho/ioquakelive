@@ -86,6 +86,7 @@ jobs:
   macos-compile:
     name: macOS (compile + sign dylibs)
     if: (github.event_name == 'workflow_dispatch' && !inputs.windows_only) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release:')) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'prerelease:'))
+    continue-on-error: true
     runs-on: macos-15
     steps:
     - uses: actions/checkout@v4
@@ -457,7 +458,14 @@ jobs:
 
   package:
     name: Package release artifacts
-    if: (github.event_name == 'workflow_dispatch' && !inputs.windows_only) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release:')) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'prerelease:'))
+    # Run whenever Linux and Windows built, even if the macOS runner never showed up:
+    # the macOS jobs are optional and their artifacts are simply missing from the zips.
+    if: |
+      always() &&
+      ((github.event_name == 'workflow_dispatch' && !inputs.windows_only) ||
+       (github.event_name == 'push' && (startsWith(github.event.head_commit.message, 'release:') ||
+                                        startsWith(github.event.head_commit.message, 'prerelease:')))) &&
+      needs.linux.result == 'success' && needs.windows.result == 'success'
     needs: [linux, windows, macos-bundle]
     runs-on: ubuntu-latest
     steps:
