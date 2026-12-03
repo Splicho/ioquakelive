@@ -693,6 +693,7 @@ typedef struct {
     int loadingStage;
 
     int scoresRequestTime;
+    int scoreRefresh;
     int numScores;
     int selectedScore;
     int teamScores[2];
@@ -734,6 +735,7 @@ typedef struct {
 
     int attackerTime;
     int voiceTime;
+    int weaponAvailability;   /* weapons this map hands out, from CS_ITEMS */
 
     qboolean reloadOtherClients;
     int reloadFollowing;

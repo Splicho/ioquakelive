@@ -30,14 +30,23 @@ typedef enum {
 typedef struct {
     const char* id;
     const char* name;
+    int weapon;
 } stWeapon_t;
 
 static const stWeapon_t stWeapons[] = {
-    {"gauntlet", "Gauntlet"},       {"machinegun", "Machinegun"}, {"shotgun", "Shotgun"},
-    {"grenade", "Grenade Launcher"}, {"rocket", "Rocket Launcher"}, {"lightning", "Lightning Gun"},
-    {"railgun", "Railgun"},         {"plasma", "Plasma Gun"},     {"hmg", "HMG"},
-    {"bfg", "BFG"},                 {"nailgun", "Nailgun"},       {"proxmine", "Proximity Mines"},
-    {"chaingun", "Chaingun"},
+    {"gauntlet", "Gauntlet", WP_GAUNTLET},
+    {"machinegun", "Machinegun", WP_MACHINEGUN},
+    {"shotgun", "Shotgun", WP_SHOTGUN},
+    {"grenade", "Grenade Launcher", WP_GRENADE_LAUNCHER},
+    {"rocket", "Rocket Launcher", WP_ROCKET_LAUNCHER},
+    {"lightning", "Lightning Gun", WP_LIGHTNING},
+    {"railgun", "Railgun", WP_RAILGUN},
+    {"plasma", "Plasma Gun", WP_PLASMAGUN},
+    {"hmg", "HMG", WP_HMG},
+    {"bfg", "BFG", WP_BFG},
+    {"nailgun", "Nailgun", WP_NAILGUN},
+    {"proxmine", "Proximity Mines", WP_PROX_LAUNCHER},
+    {"chaingun", "Chaingun", WP_CHAINGUN},
 };
 #define ST_NUM_WEAPONS ((int)ARRAY_LEN(stWeapons))
 
@@ -386,26 +395,39 @@ static float ST_DrawBasic(float x0, float y0, float innerW, qboolean draw, const
     float rowH = ST_Max(ST_ICON, strut) + ST_LINE - strut;
     float textTop = (float)((SM_Px(rowH) - SM_Px(ST_LINE)) / 2) / smScale;
     float y = y0 + ST_CARD_H + ST_BLOCK_GAP;
-    float weaponsH = SM_TITLE_H + ST_LINE + ST_NUM_WEAPONS * rowH + ST_BLOCK_GAP;
+    float weaponsH;
     float modsW, modsH, mx, my, tableW, tableTop, bx;
     int i, c, mods = 0;
+    int visible[ST_NUM_WEAPONS];
+    int numVisible = 0;
+    int availability = (int)trap_Cvar_VariableValue("cg_weaponAvailability");
 
     for (i = 0; i < ST_NUM_WEAPONS; i++) {
-        Q_strncpyz(cells[0][i], stWeapons[i].name, sizeof(cells[0][i]));
+        if (availability > 0 && !(availability & (1 << stWeapons[i].weapon))) {
+            continue;
+        }
+        visible[numVisible++] = i;
+    }
+    weaponsH = SM_TITLE_H + ST_LINE + numVisible * rowH + ST_BLOCK_GAP;
+
+    for (i = 0; i < numVisible; i++) {
+        int w = visible[i];
+
+        Q_strncpyz(cells[0][i], stWeapons[w].name, sizeof(cells[0][i]));
         cells[1][i][0] = '\0';
-        ST_Print(&st.data, va("kill_%s", stWeapons[i].id), cells[2][i], sizeof(cells[2][i]));
-        ST_Print(&st.data, va("mod_%s", stWeapons[i].id), cells[3][i], sizeof(cells[3][i]));
-        ST_Print(&st.data, va("hits_%s", stWeapons[i].id), cells[4][i], sizeof(cells[4][i]));
-        ST_Print(&st.data, va("shots_%s", stWeapons[i].id), cells[5][i], sizeof(cells[5][i]));
-        if (strcmp(stWeapons[i].id, "gauntlet")) {
-            ST_Accuracy(&st.data, stWeapons[i].id, cells[6][i], sizeof(cells[6][i]));
+        ST_Print(&st.data, va("kill_%s", stWeapons[w].id), cells[2][i], sizeof(cells[2][i]));
+        ST_Print(&st.data, va("mod_%s", stWeapons[w].id), cells[3][i], sizeof(cells[3][i]));
+        ST_Print(&st.data, va("hits_%s", stWeapons[w].id), cells[4][i], sizeof(cells[4][i]));
+        ST_Print(&st.data, va("shots_%s", stWeapons[w].id), cells[5][i], sizeof(cells[5][i]));
+        if (strcmp(stWeapons[w].id, "gauntlet")) {
+            ST_Accuracy(&st.data, stWeapons[w].id, cells[6][i], sizeof(cells[6][i]));
         } else {
             cells[6][i][0] = '\0';
         }
     }
     tableW = 0;
     for (c = 0; c < 7; c++) {
-        colW[c] = c == 1 ? ST_ICON + 2 * ST_CELL_PAD : ST_ColumnWidth(c, heads[c], cells[c], ST_NUM_WEAPONS);
+        colW[c] = c == 1 ? ST_ICON + 2 * ST_CELL_PAD : ST_ColumnWidth(c, heads[c], cells[c], numVisible);
         tableW += colW[c];
     }
     for (i = 0; i < ST_NUM_MODS; i++) {
@@ -445,7 +467,7 @@ static float ST_DrawBasic(float x0, float y0, float innerW, qboolean draw, const
         }
         bx += colW[c];
     }
-    for (i = 0; i < ST_NUM_WEAPONS; i++) {
+    for (i = 0; i < numVisible; i++) {
         float ry = tableTop + ST_LINE + i * rowH;
         float baseline = SM_Baseline(FONT_SANS, 15, ry + textTop, ST_LINE);
 
@@ -454,7 +476,7 @@ static float ST_DrawBasic(float x0, float y0, float innerW, qboolean draw, const
             float right = bx + colW[c] - (c == 6 ? 0 : ST_CELL_PAD);
 
             if (c == 1) {
-                SM_Pic(bx + ST_CELL_PAD, ry + ST_Max(0, strut - ST_ICON), ST_ICON, ST_ICON, st.weapon[i], clip);
+                SM_Pic(bx + ST_CELL_PAD, ry + ST_Max(0, strut - ST_ICON), ST_ICON, ST_ICON, st.weapon[visible[i]], clip);
             } else if (cells[c][i][0] && SM_TextInside(baseline, 15, clip)) {
                 SM_Text(right - SM_Advance(FONT_SANS, 15, cells[c][i], -1), baseline, FONT_SANS, 15, smText,
                         cells[c][i], -1, qfalse);

@@ -471,10 +471,14 @@ void ClanArenaScoreboardMessage(gentity_t *ent) {
     char string[1024];
     int stringlength;
     int i, j;
+    int count;
+    qboolean first;
     gclient_t *cl;
 
     string[0] = 0;
     stringlength = 0;
+    count = 0;
+    first = qtrue;
 
     for (i = 0; i < level.numConnectedClients; i++) {
         int ping, accuracy, perfect, bestWeapon, bestWeaponAccuracy;
@@ -522,14 +526,35 @@ void ClanArenaScoreboardMessage(gentity_t *ent) {
                     cl->ps.persistant[PERS_GAUNTLET_FRAG_COUNT] + c->gauntlet,
                     perfect, alive);
         j = strlen(entry);
+        /*
+            A full 12v12 does not fit in one command: send the rest in the
+            scores_ca_ext messages the client already parses, or the last players
+            and their alive arrows fall off the scoreboard.
+        */
         if (stringlength + j > SCORES_LIST_ROOM) {
-            break;
+            if (first) {
+                trap_SendServerCommand(ent - g_entities,
+                    va("scores_ca %i %i %i%s", count,
+                       level.teamScores[TEAM_RED], level.teamScores[TEAM_BLUE], string));
+                first = qfalse;
+            } else {
+                trap_SendServerCommand(ent - g_entities, va("scores_ca_ext%s", string));
+            }
+
+            string[0] = 0;
+            stringlength = 0;
+            count = 0;
         }
         strcpy(string + stringlength, entry);
         stringlength += j;
+        count++;
     }
 
-    trap_SendServerCommand(ent - g_entities,
-        va("scores_ca %i %i %i%s", i,
-           level.teamScores[TEAM_RED], level.teamScores[TEAM_BLUE], string));
+    if (first) {
+        trap_SendServerCommand(ent - g_entities,
+            va("scores_ca %i %i %i%s", count,
+               level.teamScores[TEAM_RED], level.teamScores[TEAM_BLUE], string));
+    } else if (count) {
+        trap_SendServerCommand(ent - g_entities, va("scores_ca_ext%s", string));
+    }
 }

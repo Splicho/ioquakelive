@@ -2735,6 +2735,16 @@ static qboolean CG_DrawScoreboard(void) {
 	}
 
 	if (showing) {
+		/*
+			Keep the board current while it is open: the alive arrows are part of the
+			score data, so a board fetched once goes stale as players die and respawn.
+		*/
+		if (cg.scoresRequestTime + 1000 < cg.time) {
+			cg.scoresRequestTime = cg.time;
+			cg.scoreRefresh = cg.time;
+			trap_SendClientCommand("score");
+		}
+
 		if (pmType == PM_INTERMISSION) {
 			menu = menuEndScoreboard;
 			for (i = 0; i < (int)ARRAY_LEN(cg_inGameScoreboards); i++) {

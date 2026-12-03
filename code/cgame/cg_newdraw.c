@@ -3114,6 +3114,22 @@ static void CG_DrawPlayerObit(rectDef_t *rect, float scale) {
     }
 }
 
+/*
+    Weapons the accuracy panel may list: the ones the map hands out plus the ones
+    the player carries. When nothing is known yet, show everything.
+*/
+static qboolean CG_WeaponAvailable(int weapon) {
+    int availability = cg.weaponAvailability;
+
+    if (cg.snap) {
+        availability |= cg.snap->ps.stats[STAT_WEAPONS];
+    }
+    if (!availability) {
+        return qtrue;
+    }
+    return (availability & (1 << weapon)) != 0;
+}
+
 static void CG_DrawWeaponVertical(rectDef_t *rect, vec4_t color) {
     int i;
     int count = 0;
@@ -3124,6 +3140,10 @@ static void CG_DrawWeaponVertical(rectDef_t *rect, vec4_t color) {
         qhandle_t icon;
 
         if (i == WP_BFG) {
+            continue;
+        }
+
+        if (!CG_WeaponAvailable(i)) {
             continue;
         }
 
@@ -3147,6 +3167,10 @@ static void CG_DrawAccuracyVertical(rectDef_t *rect, float scale, vec4_t color, 
 
     for (i = WP_MACHINEGUN; i < WP_NUM_WEAPONS; i++) {
         if (i == WP_BFG) {
+            continue;
+        }
+
+        if (!CG_WeaponAvailable(i)) {
             continue;
         }
 

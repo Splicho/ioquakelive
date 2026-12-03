@@ -861,7 +861,7 @@ static cvarTable_t cvarTable[] = {
     {&cg_teamChatBeep, "cg_teamChatBeep", "0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
     {&cg_gametype, "cg_gametype", "0", CVAR_ROM},
     {&cg_svFps, "sv_fps", "40", CVAR_ROM},
-    {&cg_comMaxfps, "com_maxfps", "250", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "250"},
+    {&cg_comMaxfps, "com_maxfps", "250", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1000"},
 
     {&cg_announcerLastStandingVO, "cg_announcerLastStandingVO", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
     {&cg_announcerLeadsVO, "cg_announcerLeadsVO", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
@@ -2254,8 +2254,12 @@ static void CG_RegisterGraphics(void) {
 
     Q_strncpyz(items, CG_ConfigString(CS_ITEMS), sizeof(items));
 
+    cg.weaponAvailability = 0;
     for (i = 1; i < bg_numItems; i++) {
         if (items[i] == '1') {
+            if (bg_itemlist[i].giType == IT_WEAPON) {
+                cg.weaponAvailability |= 1 << bg_itemlist[i].giTag;
+            }
             CG_LoadingItem(i);
             CG_RegisterItemVisuals(i);
         }
@@ -2803,6 +2807,13 @@ extern menuDef_t* menuEndScoreboard;
 
 void CG_SetScoreboardSelection(void) {
     if (!cg.snap) {
+        return;
+    }
+    if (cg.scoreRefresh && cg.time - cg.scoreRefresh >= 0 && cg.time - cg.scoreRefresh < 500) {
+        /*
+            A refresh of the open scoreboard must not move the feeder selection,
+            or the list would jump back to us while it is being read.
+        */
         return;
     }
     CG_SetScoreSelection(cg.snap->ps.pm_type == PM_INTERMISSION ? menuEndScoreboard : menuScoreboard);
@@ -3600,4 +3611,5 @@ void CG_Init(int serverMessageNum, int serverCommandSequence, int clientNum) {
 
 void CG_Shutdown(void) {
     CG_FX_LogClose();
+    trap_Cvar_Set("cg_weaponAvailability", "0");
 }
