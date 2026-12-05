@@ -469,8 +469,11 @@ static void ST_ResetCrosshair(void) {
     int i;
 
     for (i = 0; i < (int)ARRAY_LEN(names); i++) {
-        trap_Cmd_ExecuteText(EXEC_APPEND, va("reset %s\n", names[i]));
+        trap_Cvar_Reset(names[i]);
     }
+
+    /* the reset only reaches the cvars, so pull the new values back into the page */
+    ST_ReadAll();
 }
 
 static void ST_DoTabAction(int tab) {
@@ -2402,7 +2405,8 @@ static void ST_Click(void) {
             break;
         case ST_HIT_RESET:
             if (stCvars[index].cvar) {
-                trap_Cmd_ExecuteText(EXEC_APPEND, va("reset %s\n", stCvars[index].cvar));
+                trap_Cvar_Reset(stCvars[index].cvar);
+                ST_Read(index);
             }
             break;
         case ST_HIT_RGB:

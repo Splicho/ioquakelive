@@ -33,6 +33,8 @@ cvar_t* r_bloomSceneIntensity;
 cvar_t* r_bloomSceneSaturation;
 cvar_t* r_colorCorrectActive;
 cvar_t* r_contrast;
+cvar_t* r_colorBlind;
+cvar_t* r_colorBlindStrength;
 cvar_t* r_enableBloom;
 cvar_t* r_enableColorCorrect;
 cvar_t* r_enablePostProcess;
@@ -53,6 +55,9 @@ void R_QLPostRegister(void) {
     r_bloomSceneSaturation = ri.Cvar_GetRange("r_bloomSceneSaturation", "1.0", "0.0", "10.0", CVAR_ARCHIVE | CVAR_REPLICATE | CVAR_USERSAVE);
     r_colorCorrectActive = ri.Cvar_Get("r_colorCorrectActive", "0", CVAR_ROM | CVAR_TEMP);
     r_contrast = ri.Cvar_Get("r_contrast", "1.0", CVAR_ARCHIVE | CVAR_USERSAVE);
+    r_colorBlind = ri.Cvar_GetRange("r_colorBlind", "0", "0", "3", CVAR_ARCHIVE | CVAR_USERSAVE);
+    r_colorBlindStrength =
+        ri.Cvar_GetRange("r_colorBlindStrength", "100", "0", "100", CVAR_ARCHIVE | CVAR_USERSAVE);
     r_enableBloom = ri.Cvar_Get("r_enableBloom", "1", CVAR_ARCHIVE | CVAR_LATCH | CVAR_USERSAVE);
     r_enableColorCorrect = ri.Cvar_Get("r_enableColorCorrect", "1", CVAR_ARCHIVE | CVAR_LATCH | CVAR_USERSAVE);
     r_enablePostProcess = ri.Cvar_Get("r_enablePostProcess", "1", CVAR_ARCHIVE | CVAR_LATCH | CVAR_USERSAVE);
@@ -239,6 +244,40 @@ const void* RB_Bloom(const void* data) {
     return (const void*)(cmd + 1);
 }
 
+/*
+    Daltonisation matrices (LMS based, error shifted to the channels the eye can
+    still tell apart) for protanopia, deuteranopia and tritanopia. The strength
+    cvar blends between the identity and the full correction.
+*/
+static const float colorBlindMatrices[3][3][3] = {
+    {{1.00000f, 0.00000f, 0.00000f}, {0.50895f, 0.49105f, 0.00000f}, {0.61733f, -0.61732f, 1.00000f}},
+    {{1.00000f, 0.00000f, 0.00000f}, {0.20232f, 0.79767f, 0.00000f}, {0.51741f, -0.51741f, 1.00000f}},
+    {{3.61435f, -2.61438f, 0.00000f}, {-0.49326f, 1.49326f, 0.00000f}, {3.01087f, -3.01091f, 1.00000f}},
+};
+
+static void R_ColorBlindRows(vec3_t rows[3]) {
+    float strength;
+    int mode, i, j;
+
+    mode = r_colorBlind->integer;
+    strength = r_colorBlindStrength->value / 100.0f;
+
+    if (mode < 1 || mode > 3) {
+        mode = 0;
+        strength = 0.0f;
+    } else if (strength < 0.0f) {
+        strength = 0.0f;
+    } else if (strength > 1.0f) {
+        strength = 1.0f;
+    }
+
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j < 3; j++) {
+            rows[i][j] = (i == j ? 1.0f : 0.0f) + strength * (colorBlindMatrices[mode - 1][i][j] - (i == j ? 1.0f : 0.0f));
+        }
+    }
+}
+
 qboolean RB_ColorCorrect(FBO_t* dst) {
     FBO_t* srcFbo;
     vec4_t color;
@@ -257,6 +296,8 @@ qboolean RB_ColorCorrect(FBO_t* dst) {
     color[1] = MAX(2.0f * r_overBrightBits->integer, 1.0f);
     color[2] = web_browserActive->integer ? 1.0f : r_contrast->value;
     color[3] = 1.0f;
+
+    R_ColorBlindRows(tr.colorBlindRows);
 
     FBO_Blit(srcFbo, NULL, NULL, dst, NULL, &tr.qlColorCorrectShader[(color[0] != 1.0f) | ((color[2] != 1.0f) << 1)], color, 0);
 

@@ -44,6 +44,7 @@ static const stOption_t stOpts_r_overbrightbits[] = {{"Low", "1"}, {"Medium", "2
 static const stOption_t stOpts_r_texturemode[] = {{"Nearest", "GL_NEAREST_MIPMAP_NEAREST"}, {"Bilinear", "GL_LINEAR_MIPMAP_NEAREST"}, {"Trilinear", "GL_LINEAR_MIPMAP_LINEAR"}};
 static const stOption_t stOpts_r_picmip[] = {{"Low", "8"}, {"Medium", "2"}, {"High", "0"}};
 static const stOption_t stOpts_r_enablebloom[] = {{"Off", "0"}, {"On (One Pass)", "1"}, {"On (Two Passes)", "2"}};
+static const stOption_t stOpts_r_colorblind[] = {{"Off", "0"}, {"Protanopia", "1"}, {"Deuteranopia", "2"}, {"Tritanopia", "3"}};
 static const stOption_t stOpts_cg_announcer[] = {{"Default", "1"}, {"Vadrigar", "2"}, {"Daemia", "3"}, {"Classic", "4"}};
 static const stOption_t stOpts_cg_hitbeep[] = {{"None", "0"}, {"Single Pitch", "1"}, {"Ascending", "2"}, {"Descending", "3"},
                                                   {"OSP (Pitch Down)", "4"}, {"OSP (Pitch Up)", "5"}, {"QC (Pitch Down)", "6"}, {"QC (Pitch Up)", "7"},
@@ -338,6 +339,8 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_VIDEO, "Play Fullscreen", "r_fullscreen", ST_SELECT, 0.0f, 0.0f, 0.0f, stOpts_r_fullscreen, 3, "Play QUAKE LIVE windowed, fullscreen, or borderless fullscreen, which alt-tabs instantly and never changes the screen mode.", 0},
     {ST_TAB_VIDEO, "Vertical Sync", "r_swapinterval", ST_BOOL, 0.0f, 0.0f, 0.0f, NULL, 0, "Enable VSYNC to eliminate screen tearing. (Restricts the game to 60 FPS)", 0},
     {ST_TAB_VIDEO, "Brightness", "r_gamma", ST_RANGE, 0.5f, 3.0f, 0.1f, NULL, 0, NULL, 0},
+    {ST_TAB_VIDEO, "Colour Blind Mode", "r_colorblind", ST_SELECT, 0.0f, 3.0f, 0.0f, stOpts_r_colorblind, 4, "Recolours the whole screen for the selected colour vision deficiency. Supported by the OpenGL renderers.", 0},
+    {ST_TAB_VIDEO, "Colour Blind Strength", "r_colorblindstrength", ST_RANGE, 0.0f, 100.0f, 5.0f, NULL, 0, "How strongly the colour blind correction is applied.", 0},
     {ST_TAB_VIDEO, "Map Overbright Bits", "r_mapoverbrightbits", ST_SELECT, 0.0f, 0.0f, 0.0f, stOpts_r_mapoverbrightbits, 3, "Brightness of map textures.", 0},
     {ST_TAB_VIDEO, "Overbright Bits", "r_overbrightbits", ST_SELECT, 0.0f, 0.0f, 0.0f, stOpts_r_overbrightbits, 3, "Brightness of texture highlights.", 0},
     {ST_TAB_VIDEO, "Texture Filtering", "r_texturemode", ST_SELECT, 0.0f, 0.0f, 0.0f, stOpts_r_texturemode, 3, "Controls the texture interpolation by the graphics card.", 0},

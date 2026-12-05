@@ -33,6 +33,8 @@ cvar_t *r_bloomSceneIntensity;
 cvar_t *r_bloomSceneSaturation;
 cvar_t *r_colorCorrectActive;
 cvar_t *r_contrast;
+cvar_t *r_colorBlind;
+cvar_t *r_colorBlindStrength;
 cvar_t *r_enableBloom;
 cvar_t *r_enableColorCorrect;
 cvar_t *r_enablePostProcess;
@@ -55,6 +57,9 @@ typedef struct {
 	GLint levels;
 	GLint color;
 	GLint invTexRes;
+	GLint blind0;
+	GLint blind1;
+	GLint blind2;
 } qlPostProgram_t;
 
 static qlPostProgram_t qlPrograms[QLP_COUNT];
@@ -81,6 +86,9 @@ void R_QLPostRegister( void ) {
 	r_bloomSceneSaturation = ri.Cvar_GetRange( "r_bloomSceneSaturation", "1.0", "0.0", "10.0", CVAR_ARCHIVE | CVAR_REPLICATE | CVAR_USERSAVE );
 	r_colorCorrectActive = ri.Cvar_Get( "r_colorCorrectActive", "0", CVAR_ROM | CVAR_TEMP );
 	r_contrast = ri.Cvar_Get( "r_contrast", "1.0", CVAR_ARCHIVE | CVAR_USERSAVE );
+	r_colorBlind = ri.Cvar_GetRange( "r_colorBlind", "0", "0", "3", CVAR_ARCHIVE | CVAR_USERSAVE );
+	r_colorBlindStrength =
+		ri.Cvar_GetRange( "r_colorBlindStrength", "100", "0", "100", CVAR_ARCHIVE | CVAR_USERSAVE );
 	r_enableBloom = ri.Cvar_Get( "r_enableBloom", "1", CVAR_ARCHIVE | CVAR_LATCH | CVAR_USERSAVE );
 	r_enableColorCorrect = ri.Cvar_Get( "r_enableColorCorrect", "1", CVAR_ARCHIVE | CVAR_LATCH | CVAR_USERSAVE );
 	r_enablePostProcess = ri.Cvar_Get( "r_enablePostProcess", "1", CVAR_ARCHIVE | CVAR_LATCH | CVAR_USERSAVE );
@@ -103,13 +111,17 @@ static const char *qlPostVertex =
 static const char *qlColorCorrectFragment =
 	"uniform sampler2D u_TextureMap;\n"
 	"uniform vec4 u_Color;\n"
+	"uniform vec4 u_ColorBlind0;\n"
+	"uniform vec4 u_ColorBlind1;\n"
+	"uniform vec4 u_ColorBlind2;\n"
 	"varying vec2 var_TexCoords;\n"
 	"void main() {\n"
 	"	vec3 color = texture2D(u_TextureMap, var_TexCoords).rgb;\n"
 	"	color = pow(color, vec3(u_Color.x));\n"
 	"	color *= u_Color.y;\n"
 	"	color = mix(vec3(0.5), color, u_Color.z);\n"
-	"	gl_FragColor = vec4(color, 1.0);\n"
+	"	color = vec3(dot(u_ColorBlind0.xyz, color), dot(u_ColorBlind1.xyz, color), dot(u_ColorBlind2.xyz, color));\n"
+	"	gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);\n"
 	"}\n";
 
 static const char *qlBrightPassFragment =
@@ -226,6 +238,9 @@ static qboolean R_QLPostLink( qlPostProgram_t *p, const char *fragment, const ch
 	p->levels = qglGetUniformLocation( p->program, "u_LevelsMap" );
 	p->color = qglGetUniformLocation( p->program, "u_Color" );
 	p->invTexRes = qglGetUniformLocation( p->program, "u_InvTexRes" );
+	p->blind0 = qglGetUniformLocation( p->program, "u_ColorBlind0" );
+	p->blind1 = qglGetUniformLocation( p->program, "u_ColorBlind1" );
+	p->blind2 = qglGetUniformLocation( p->program, "u_ColorBlind2" );
 	return qtrue;
 }
 
@@ -387,6 +402,41 @@ static void R_QLPostQuad( int width, int height ) {
 	qglDrawArrays( GL_TRIANGLE_STRIP, 0, 4 );
 }
 
+/*
+	Daltonisation matrices (LMS based, error shifted to the channels the eye can
+	still tell apart) for protanopia, deuteranopia and tritanopia. The strength
+	cvar blends between the identity and the full correction.
+*/
+static const float colorBlindMatrices[3][3][3] = {
+	{ { 1.00000f, 0.00000f, 0.00000f }, { 0.50895f, 0.49105f, 0.00000f }, { 0.61733f, -0.61732f, 1.00000f } },
+	{ { 1.00000f, 0.00000f, 0.00000f }, { 0.20232f, 0.79767f, 0.00000f }, { 0.51741f, -0.51741f, 1.00000f } },
+	{ { 3.61435f, -2.61438f, 0.00000f }, { -0.49326f, 1.49326f, 0.00000f }, { 3.01087f, -3.01091f, 1.00000f } },
+};
+
+static void R_ColorBlindRows( vec3_t rows[3] ) {
+	float strength;
+	int mode, i, j;
+
+	mode = r_colorBlind->integer;
+	strength = r_colorBlindStrength->value / 100.0f;
+
+	if ( mode < 1 || mode > 3 ) {
+		mode = 0;
+		strength = 0.0f;
+	} else if ( strength < 0.0f ) {
+		strength = 0.0f;
+	} else if ( strength > 1.0f ) {
+		strength = 1.0f;
+	}
+
+	for ( i = 0; i < 3; i++ ) {
+		for ( j = 0; j < 3; j++ ) {
+			rows[i][j] = ( i == j ? 1.0f : 0.0f ) +
+				strength * ( colorBlindMatrices[mode - 1][i][j] - ( i == j ? 1.0f : 0.0f ) );
+		}
+	}
+}
+
 static void R_QLPostPass( qlProgram_t which, GLuint srcTexture, GLuint dstFbo, int dstWidth, int dstHeight,
 	const vec4_t color, const vec2_t invTexRes, GLuint levelsTexture ) {
 	const qlPostProgram_t *p = &qlPrograms[which];
@@ -416,6 +466,14 @@ static void R_QLPostPass( qlProgram_t which, GLuint srcTexture, GLuint dstFbo, i
 	}
 	if ( p->invTexRes >= 0 && invTexRes ) {
 		qglUniform2f( p->invTexRes, invTexRes[0], invTexRes[1] );
+	}
+	if ( p->blind0 >= 0 && p->blind1 >= 0 && p->blind2 >= 0 ) {
+		vec3_t rows[3];
+
+		R_ColorBlindRows( rows );
+		qglUniform4f( p->blind0, rows[0][0], rows[0][1], rows[0][2], 0.0f );
+		qglUniform4f( p->blind1, rows[1][0], rows[1][1], rows[1][2], 0.0f );
+		qglUniform4f( p->blind2, rows[2][0], rows[2][1], rows[2][2], 0.0f );
 	}
 
 	R_QLPostQuad( dstWidth, dstHeight );

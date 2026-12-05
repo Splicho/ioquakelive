@@ -1250,6 +1250,10 @@ static int UI_OwnerDrawWidth(int ownerDraw, float scale) {
 
 static void UI_DrawBotName(rectDef_t* rect, float scale, vec4_t color, int textStyle) {
     int value = uiInfo.botIndex;
+
+    if (value < 0 || value >= UI_GetNumBots()) {
+        value = 0;
+    }
     Text_Paint(rect->x, rect->y, scale, color, UI_GetBotNameByNumber(value), 0, 0, textStyle);
 }
 
@@ -2500,12 +2504,16 @@ static qboolean UI_BotName_HandleKey(int flags, float* special, int key) {
     if (select != 0) {
         int numBots = UI_GetNumBots();
 
+        if (numBots <= 0) {
+            return qfalse;
+        }
+
         uiInfo.botIndex += select;
 
-        if (uiInfo.botIndex >= numBots + 2) {
+        if (uiInfo.botIndex >= numBots) {
             uiInfo.botIndex = 0;
         } else if (uiInfo.botIndex < 0) {
-            uiInfo.botIndex = numBots + 1;
+            uiInfo.botIndex = numBots - 1;
         }
         return qtrue;
     }
@@ -3286,11 +3294,13 @@ static void UI_RunMenuScript(char** args) {
                 trap_Cmd_ExecuteText(EXEC_APPEND, va("callvote g_gametype %i\n", uiInfo.gameTypes[ui_netGameType.integer].gtEnum));
             }
         } else if (Q_stricmp(name, "addBot") == 0) {
-            if (trap_Cvar_VariableValue("g_gametype") >= GT_TEAM) {
-                trap_Cmd_ExecuteText(EXEC_APPEND, va("addbot %s %i %s\n", uiInfo.characterList[uiInfo.botIndex].base, uiInfo.skillIndex + 1, (uiInfo.redBlue == 0) ? "Red" : "Blue"));
-            } else {
-                trap_Cmd_ExecuteText(EXEC_APPEND, va("addbot %s %i %s\n", UI_GetBotNameByNumber(uiInfo.botIndex), uiInfo.skillIndex + 1, (uiInfo.redBlue == 0) ? "Red" : "Blue"));
+            const char* botName;
+
+            if (uiInfo.botIndex < 0 || uiInfo.botIndex >= UI_GetNumBots()) {
+                uiInfo.botIndex = 0;
             }
+            botName = UI_GetBotNameByNumber(uiInfo.botIndex);
+            trap_Cmd_ExecuteText(EXEC_APPEND, va("addbot %s %i %s\n", botName, uiInfo.skillIndex + 1, (uiInfo.redBlue == 0) ? "Red" : "Blue"));
         } else if (Q_stricmp(name, "orders") == 0) {
             const char* orders;
             if (String_Parse(args, &orders)) {

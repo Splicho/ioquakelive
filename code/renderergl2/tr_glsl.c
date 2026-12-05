@@ -157,6 +157,10 @@ static uniformInfo_t uniformsInfo[] =
         {"u_AlphaTest", GLSL_INT},
 
         {"u_BoneMatrix", GLSL_MAT16_BONEMATRIX},
+
+        {"u_ColorBlind0", GLSL_VEC3},
+        {"u_ColorBlind1", GLSL_VEC3},
+        {"u_ColorBlind2", GLSL_VEC3},
 };
 
 typedef enum {

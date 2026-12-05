@@ -2,6 +2,10 @@ uniform sampler2D u_TextureMap;
 
 uniform vec4      u_Color;
 
+uniform vec3      u_ColorBlind0;
+uniform vec3      u_ColorBlind1;
+uniform vec3      u_ColorBlind2;
+
 varying vec2      var_TexCoords;
 
 void main()
@@ -16,5 +20,7 @@ void main()
 	color = mix(vec3(0.5), color, u_Color.z);
 #endif
 
-	gl_FragColor = vec4(color, 1.0);
+	color = vec3(dot(u_ColorBlind0, color), dot(u_ColorBlind1, color), dot(u_ColorBlind2, color));
+
+	gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
 }

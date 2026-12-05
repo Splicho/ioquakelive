@@ -656,6 +656,10 @@ typedef enum {
 
     UNIFORM_BONEMATRIX,
 
+    UNIFORM_COLORBLIND0,
+    UNIFORM_COLORBLIND1,
+    UNIFORM_COLORBLIND2,
+
     UNIFORM_COUNT
 } uniform_t;
 
@@ -1435,6 +1439,9 @@ typedef struct {
     shaderProgram_t qlCombineShader[2];
     image_t* qlBloomImage[8];
     FBO_t* qlBloomFbo[8];
+
+    /* colour blind correction matrix rows, filled by RB_ColorCorrect */
+    vec3_t colorBlindRows[3];
 
     viewParms_t viewParms;
 

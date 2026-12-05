@@ -477,6 +477,9 @@ void FBO_BlitFromTexture(struct image_s* src, vec4_t inSrcTexCorners, vec2_t inS
     GLSL_SetUniformVec2(shaderProgram, UNIFORM_INVTEXRES, invTexRes);
     GLSL_SetUniformVec2(shaderProgram, UNIFORM_AUTOEXPOSUREMINMAX, tr.refdef.autoExposureMinMax);
     GLSL_SetUniformVec3(shaderProgram, UNIFORM_TONEMINAVGMAXLINEAR, tr.refdef.toneMinAvgMaxLinear);
+    GLSL_SetUniformVec3(shaderProgram, UNIFORM_COLORBLIND0, tr.colorBlindRows[0]);
+    GLSL_SetUniformVec3(shaderProgram, UNIFORM_COLORBLIND1, tr.colorBlindRows[1]);
+    GLSL_SetUniformVec3(shaderProgram, UNIFORM_COLORBLIND2, tr.colorBlindRows[2]);
 
     RB_InstantQuad2(quadVerts, texCoords);
 

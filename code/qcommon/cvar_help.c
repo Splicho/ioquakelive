@@ -935,6 +935,13 @@ static const cvarHelp_t cvarHelp[] = {
     {"r_swapInterval", "waits for vertical sync"},
     {"r_centerWindow", "centres the window on the screen"},
     {"r_gamma", "brightness"},
+    {"r_colorBlind", "recolours the whole screen for a colour vision deficiency\n"
+                     HV("0") "Off\n"
+                     HV("1") "Protanopia\n"
+                     HV("2") "Deuteranopia\n"
+                     HV("3") "Tritanopia\n"
+                     "Applied by the OpenGL renderers' post-processing pass."},
+    {"r_colorBlindStrength", "how strongly " HC("r_colorBlind") " is applied, 0 to 100"},
     {"r_ignorehwgamma", "doesn't use the video card's gamma"},
     {"r_overBrightBits", "overbright bits of the screen; more is brighter"},
     {"r_mapOverBrightBits", "brightness of the maps' lighting"},
