@@ -137,6 +137,6 @@ This project also builds on the work of other developers and open-source project
 - [ioquake3](https://github.com/ioquake/ioq3)
 - [Quake3e](https://github.com/ec-/Quake3e)
 - [CPMA](https://playmorepromode.com/)
-- [OSP-BE](https://github.com/scoqx/OSP2-BE)
+- [OSP2-BE](https://github.com/scoqx/OSP2-BE)
 
 Quake Live and its assets belong to id Software. The source code of this project is distributed under the GPL v2 license.
