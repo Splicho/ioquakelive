@@ -42,6 +42,7 @@ const char* Steam_ServerListName(int index);
 qboolean Steam_RequestServerDetails(unsigned int ip, unsigned short port);
 int Steam_ServerDetails(char* rules, int rulesSize, char* players, int playersSize);
 qboolean Steam_ServerDetailsInfo(char* info, int infoSize);
+int Steam_ServerDetailsLatest(unsigned int* ip, unsigned short* port, int* ping, char* info, int infoSize);
 qboolean Steam_SetFavorite(unsigned int ip, unsigned short port, qboolean favorite);
 
 qboolean Steam_WorkshopUGC(void);

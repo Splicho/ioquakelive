@@ -532,6 +532,13 @@ static void BR_Collect(void) {
     }
     qsort(brTagList, brNumTagList, sizeof(brTagList[0]), BR_TagCompare);
 
+    for (i = 0; br.hasSelected && i < brNumServers; i++) {
+        if (!strcmp(brServers[i].address, br.selected.address)) {
+            br.selected = brServers[i];
+            break;
+        }
+    }
+
     brNumOrder = 0;
     for (i = 0; i < brNumServers; i++) {
         if (!BR_Filtered(&brServers[i])) {
@@ -608,7 +615,10 @@ static void BR_ApplyDetails(brServer_t* s, const char* info) {
     Q_strncpyz(s->name, Info_ValueForKey(info, "hostname"), sizeof(s->name));
     Q_strncpyz(s->map, Info_ValueForKey(info, "mapname"), sizeof(s->map));
     Q_strncpyz(s->gametype, Info_ValueForKey(info, "gamedesc"), sizeof(s->gametype));
-    s->players = atoi(Info_ValueForKey(info, "clients"));
+    s->players = atoi(Info_ValueForKey(info, "g_humanplayers"));
+    if (s->players < 0) {
+        s->players = 0;
+    }
     s->maxPlayers = atoi(Info_ValueForKey(info, "sv_maxclients"));
     s->ping = atoi(Info_ValueForKey(info, "ping"));
     s->password = (qboolean)(atoi(Info_ValueForKey(info, "g_needpass")) != 0);

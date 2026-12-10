@@ -5023,6 +5023,40 @@ void CL_VoiceFrame(void) {
     }
 }
 
+static void CL_SteamDetailsFrame(void) {
+    static int seen;
+    char info[MAX_INFO_STRING];
+    char name[sizeof(cls.globalServers[0].hostName)];
+    unsigned int ip = 0;
+    unsigned short port = 0;
+    int ping = 0;
+    int serial;
+    int j;
+    netadr_t adr;
+
+    serial = Steam_ServerDetailsLatest(&ip, &port, &ping, info, sizeof(info));
+    if (!serial || serial == seen) {
+        return;
+    }
+    seen = serial;
+
+    Com_Memset(&adr, 0, sizeof(adr));
+    adr.type = NA_IP;
+    adr.ip[0] = (byte)(ip >> 24);
+    adr.ip[1] = (byte)(ip >> 16);
+    adr.ip[2] = (byte)(ip >> 8);
+    adr.ip[3] = (byte)ip;
+    adr.port = BigShort(port);
+
+    for (j = 0; j < cls.numglobalservers; j++) {
+        if (NET_CompareAdr(cls.globalServers[j].adr, adr)) {
+            Q_strncpyz(name, cls.globalServers[j].hostName, sizeof(name));
+            CL_SetServerInfo(&cls.globalServers[j], info, ping);
+            Q_strncpyz(cls.globalServers[j].hostName, name, sizeof(name));
+        }
+    }
+}
+
 void CL_SteamServersFrame(void) {
     int count;
     int i;
@@ -5084,6 +5118,8 @@ void CL_SteamServersFrame(void) {
                        sizeof(cls.globalServers[0].hostName));
         }
     }
+
+    CL_SteamDetailsFrame();
 
     if (cl_steamServersPending && !Steam_ServerListRefreshing()) {
         cl_steamServersPending = qfalse;

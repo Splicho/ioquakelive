@@ -315,6 +315,7 @@ typedef struct {
     int playersQuery;
     int pingQuery;
     qboolean infoDone;
+    int infoSerial;
     steamServer_t info;
     int detailsState;
     qboolean playersDone;
@@ -2070,6 +2071,7 @@ static void STEAM_CB Steam_CB_PingResponded(STEAM_CB_SELF, const steamServerItem
     if (item) {
         Steam_CopyServer(&st.info, item);
         st.infoDone = qtrue;
+        st.infoSerial++;
     }
 }
 
@@ -2233,6 +2235,17 @@ qboolean Steam_ServerDetailsInfo(char* info, int infoSize) {
     Steam_ServerInfoString(&st.info, info, infoSize);
     Q_strcat(info, infoSize, va("\\ping\\%i", st.info.ping));
     return qtrue;
+}
+
+int Steam_ServerDetailsLatest(unsigned int* ip, unsigned short* port, int* ping, char* info, int infoSize) {
+    if (!st.infoDone) {
+        return 0;
+    }
+    *ip = st.info.ip;
+    *port = st.info.port;
+    *ping = st.info.ping;
+    Steam_ServerInfoString(&st.info, info, infoSize);
+    return st.infoSerial;
 }
 
 #define STEAM_ITEM_SUBSCRIBED 1
