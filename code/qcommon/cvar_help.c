@@ -349,7 +349,8 @@ static const cvarHelp_t cvarHelp[] = {
     {"cg_specDuelHealthArmor", "duel spectators: bars with both players' health and armor\n"
                                HV("0") "Off\n"
                                HV("1") "On\n"
-                               HV("2") "With the health and armor as numbers"},
+                               HV("2") "With the health and armor as numbers\n"
+                               HV("3") "Segmented (four equal sections per bar)"},
     {"cg_specDuelHealthColor", "tints the duel spectator bars by health"},
     {"cg_followKiller", "a spectator following a player switches to whoever killed them"},
     {"cg_followPowerup", "a spectator follows whoever picks up\n"

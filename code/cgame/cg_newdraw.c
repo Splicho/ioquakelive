@@ -2518,6 +2518,31 @@ static void CG_DrawDuelPlayerAvatar(rectDef_t *rect, int ownerDraw) {
     }
 }
 
+static void CG_DrawDuelSegmentedBar(float x, float y, float width, float height, float value, float trail, qboolean reversed,
+                                    const float* color, const float* trailColor) {
+    float gap, segment, step, fill, trailFill;
+    int i;
+
+    gap = width * 0.02f;
+    segment = (width - gap * 3.0f) / 4.0f;
+    step = segment + gap;
+    if (reversed) {
+        x += width - segment;
+        step = -step;
+    }
+
+    for (i = 0; i < 4; i++, x += step) {
+        fill = Com_Clamp(0.0f, segment, (value - i * 0.25f) * 4.0f * segment);
+        trailFill = Com_Clamp(0.0f, segment, (value + trail - i * 0.25f) * 4.0f * segment);
+        if (fill > 0.0f) {
+            CG_FillRect(reversed ? x + segment - fill : x, y, fill, height, color);
+        }
+        if (trailFill > fill) {
+            CG_FillRect(reversed ? x + segment - trailFill : x + fill, y, trailFill - fill, height, trailColor);
+        }
+    }
+}
+
 static void CG_DrawDuelHealthArmorBar(rectDef_t *rect, int ownerDraw) {
     static int lastHealth[2];
     static vec4_t barGold      = {1.0f, 0.8f, 0.2f, 1.0f};
@@ -2590,7 +2615,6 @@ static void CG_DrawDuelHealthArmorBar(rectDef_t *rect, int ownerDraw) {
     } else {
         healthColor = barGold;
     }
-    CG_FillRect(rect->x + (second ? 0.0f : width - barW), rect->y + 2, barW, 8, healthColor);
 
     if (recentHit) {
         df = (lastHealth[second] - health) / scale;
@@ -2600,11 +2624,20 @@ static void CG_DrawDuelHealthArmorBar(rectDef_t *rect, int ownerDraw) {
         if (df > hf) {
             df = hf;
         }
-        trailW = df * width;
-        CG_FillRect(rect->x + (second ? barW : (width - barW) - trailW), rect->y + 2, trailW, 8,
-                    cg_specDuelHealthColor.integer ? trailRedHalf : trailRed);
     } else {
         lastHealth[second] = health;
+    }
+
+    if (cg_specDuelHealthArmor.integer == 3) {
+        CG_DrawDuelSegmentedBar(rect->x, rect->y + 2, width, 8, hf, recentHit ? df : 0.0f, !second, healthColor,
+                                cg_specDuelHealthColor.integer ? trailRedHalf : trailRed);
+    } else {
+        CG_FillRect(rect->x + (second ? 0.0f : width - barW), rect->y + 2, barW, 8, healthColor);
+        if (recentHit) {
+            trailW = df * width;
+            CG_FillRect(rect->x + (second ? barW : (width - barW) - trailW), rect->y + 2, trailW, 8,
+                        cg_specDuelHealthColor.integer ? trailRedHalf : trailRed);
+        }
     }
 
     if (armor) {
@@ -2612,8 +2645,12 @@ static void CG_DrawDuelHealthArmorBar(rectDef_t *rect, int ownerDraw) {
         if (af < 0.0f) {
             af = 0.0f;
         }
-        armorW = (float)(af * handicapFrac) * width;
-        CG_FillRect(rect->x + (second ? 0.0f : width - armorW), rect->y + 10, armorW, 2, armorCyan);
+        if (cg_specDuelHealthArmor.integer == 3) {
+            CG_DrawDuelSegmentedBar(rect->x, rect->y + 10, width, 2, (float)(af * handicapFrac), 0.0f, !second, armorCyan, armorCyan);
+        } else {
+            armorW = (float)(af * handicapFrac) * width;
+            CG_FillRect(rect->x + (second ? 0.0f : width - armorW), rect->y + 10, armorW, 2, armorCyan);
+        }
     }
 
     if (cg_specDuelHealthArmor.integer == 2) {

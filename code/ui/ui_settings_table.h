@@ -89,6 +89,8 @@ static const stOption_t stOpts_cg_crosshairpreset[] = {
     {"Square", "13"},        {"Diamond", "14"},    {"Chevron", "15"},      {"Asterisk", "16"},
     {"Brackets", "17"}};
 
+static const stOption_t stOpts_cg_specduelhealtharmor[] = {{"Off", "0"}, {"On", "1"}, {"With Numbers", "2"}, {"Segmented", "3"}};
+
 static const stCvar_t stCvars[] = {
     {ST_TAB_INPUT, "Mouse Settings", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1},
     {ST_TAB_INPUT, "Invert Mouse", "m_pitch", ST_SELECT, 0.0f, 0.0f, 0.0f, stOpts_m_pitch, 2, NULL, 0},
@@ -440,6 +442,8 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_SPECTATING, "Draw Input", "cg_drawinputcmds", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_cg_drawinputcmds, 3, "Display the player's movement input commands.", 0},
     {ST_TAB_SPECTATING, "Target Status", "ch_drawtargetstatus", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Show the health and armor of any player under the crosshair, not only teammates.", 0},
     {ST_TAB_SPECTATING, "Follow Frags", "ch_followkiller", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Switch to whoever gets a frag, at most once every two seconds.", 0},
+    {ST_TAB_SPECTATING, "Duel Health Bars", "cg_specduelhealtharmor", ST_SELECT, 0.0f, 3.0f, 0.0f, stOpts_cg_specduelhealtharmor, 4, "Displays both players' health and armor bars while spectating a duel. Segmented divides each bar into four equal sections.", 1},
+    {ST_TAB_SPECTATING, "Duel Bars by Health", "cg_specduelhealthcolor", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Colors the duel bars according to each player's health instead of using gold.", 1},
     {ST_TAB_STREAMING, "Streaming", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1},
     {ST_TAB_STREAMING, "Streamer Mode", "cl_streamermode", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Share live match data with OBS and other tools, and keep the last seconds of gameplay available for replay.", 0},
     {ST_TAB_STREAMING, "Data Port", "cl_streamerport", ST_INPUT, 0.0f, 0.0f, 0.0f, NULL, 0, "Live data is served at http://127.0.0.1:port/events. Change the port if another program is using it.", 0},
