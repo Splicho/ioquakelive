@@ -157,7 +157,10 @@ static float CG_ThirdPersonCameraRadius(void) {
 
     trap_Cvar_VariableStringBuffer("r_aspectRatio", buf, sizeof(buf));
     aspect = atoi(buf);
-    if (aspect) {
+    if (cg_fovAspect.integer && cg.refdef.width > 0 && cg.refdef.height > 0) {
+        x = cg.refdef.height / tan(fovY / 360 * M_PI);
+        fovY = atan2(cg.refdef.width, x) * 360 / M_PI;
+    } else if (aspect) {
         if (aspect == 1) {
             w = 16;
             h = 9;
@@ -439,6 +442,11 @@ static float CG_AspectFovX(float fov_x, float fov_y) {
     char buf[1024];
     float width, height;
     float x;
+
+    if (cg_fovAspect.integer && cg.refdef.width > 0 && cg.refdef.height > 0) {
+        x = cg.refdef.height / tan(fov_y / 360 * M_PI);
+        return atan2(cg.refdef.width, x) * 360 / M_PI;
+    }
 
     trap_Cvar_VariableStringBuffer("r_aspectRatio", buf, sizeof(buf));
     switch (atoi(buf)) {

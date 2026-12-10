@@ -181,6 +181,7 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_GAME, "Darken Dead Bodies", "cg_deadbodydarken", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Desaturate and darken the corpse of a dead player using a brightskin.", 0},
     {ST_TAB_GAME, "Spectator Count", "ch_drawspectators", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Show how many players are watching you, next to the FPS counter. The server has to send it.", 0},
     {ST_TAB_GAME, "Field of View", "cg_fov", ST_RANGE, 10.0f, 130.0f, 1.0f, NULL, 0, "Field of Vision, how wide of an area you can see.", 1},
+    {ST_TAB_GAME, "Ultrawide View", "cg_fovaspect", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Expands the horizontal field of view on screens wider than 16:9 instead of stretching the image.", 1},
     {ST_TAB_GAME, "Zoom FOV", "cg_zoomfov", ST_RANGE, 10.0f, 130.0f, 1.0f, NULL, 0, "Field of Vision while zoomed-in.", 1},
     {ST_TAB_GAME, "Zoom Sensitivity", "cg_zoomsensitivity", ST_RANGE, 0.0f, 10.0f, 0.1f, NULL, 0, "Mouse sensitivity adjustment (in percent) while zoomed.", 1},
     {ST_TAB_GAME, "Zoom Toggle", "cg_zoomtoggle", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Choose to toggle your zoom on and off, rather than having to hold it down.", 1},

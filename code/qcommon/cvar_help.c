@@ -1569,6 +1569,9 @@ static const cvarHelp_t cvarHelp[] = {
                     "strafing. grey indicates no gain, green indicates speed gain, bright green marks the optimal "
                     "angle and yellow indicates speed gain at wider angles. follows the server's movement rules"},
     {"cg_cgazY", "vertical position of the CGaz bar in virtual 480p coordinates"},
+    {"cg_fovAspect", "adjusts the horizontal field of view on screens wider than 16:9\n"
+                     HV("0") "original Quake Live behavior (stretched image)\n"
+                     HV("1") "horizontal FOV based on the actual screen aspect ratio"},
     {"cg_cgazHeight", "height of the CGaz bar in virtual 480p coordinates"},
     {"cg_drawBrightWeapons", "draws weapons as flat, bright shapes; add the values\n"
                              HV("1") "Your own\n"

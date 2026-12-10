@@ -1808,6 +1808,7 @@ extern vmCvar_t ch_animateScroll;
 extern vmCvar_t cg_zoomAnimationTime;
 extern vmCvar_t cg_drawCgaz;
 extern vmCvar_t cg_cgazY;
+extern vmCvar_t cg_fovAspect;
 extern vmCvar_t cg_cgazHeight;
 extern vmCvar_t cg_drawBrightWeapons;
 extern vmCvar_t cg_brightWeaponsBrightness;

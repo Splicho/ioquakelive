@@ -369,6 +369,7 @@ vmCvar_t ch_animateScroll;
 vmCvar_t cg_zoomAnimationTime;
 vmCvar_t cg_drawCgaz;
 vmCvar_t cg_cgazY;
+vmCvar_t cg_fovAspect;
 vmCvar_t cg_cgazHeight;
 vmCvar_t cg_drawBrightWeapons;
 vmCvar_t cg_brightWeaponsBrightness;
@@ -817,6 +818,7 @@ static cvarTable_t cvarTable[] = {
     {&cg_zoomAnimationTime, "cg_zoomAnimationTime", "150", CVAR_ARCHIVE},
     {&cg_drawCgaz, "cg_drawCgaz", "0", CVAR_ARCHIVE, "0", "1"},
     {&cg_cgazY, "cg_cgazY", "250", CVAR_ARCHIVE, "0", "480"},
+    {&cg_fovAspect, "cg_fovAspect", "1", CVAR_ARCHIVE, "0", "1"},
     {&cg_cgazHeight, "cg_cgazHeight", "8", CVAR_ARCHIVE, "1", "64"},
     {&cg_drawBrightWeapons, "cg_drawBrightWeapons", "0", CVAR_ARCHIVE},
     {&cg_brightWeaponsBrightness, "cg_brightWeaponsBrightness", "1.0", CVAR_ARCHIVE, "0.0", "1.0"},
