@@ -138,6 +138,7 @@ static struct {
     float colW;
     float listTop, view, content;
     float listBottom;
+    int crosshairPreviewRow;
     int selectFocus;
     qboolean fromIngame;
 } st;
@@ -774,6 +775,7 @@ static void ST_Layout(void) {
     int i;
 
     st.colW = SM_Percent(inner, 48.0f);
+    st.crosshairPreviewRow = -1;
     if (st.tab == ST_TAB_TEAM) {
         ST_LayoutTeam(inner);
         return;
@@ -802,6 +804,7 @@ static void ST_Layout(void) {
         if (stCvars[i].widget == ST_CROSSHAIRPREVIEW) {
             float top = y[0] > y[1] ? y[0] : y[1];
 
+            st.crosshairPreviewRow = i;
             stLayout[i].x = x;
             stLayout[i].y = top;
             stLayout[i].w = inner;
@@ -1280,12 +1283,11 @@ static void ST_DrawCrosshairBox(const smRect_t* box, float zoom, const smRect_t*
     }
 }
 
-static void ST_DrawCrosshairPanel(int i, float x, float y, float w, float h, const smRect_t* clip) {
+static void ST_DrawCrosshairPanel(float x, float y, float w, float h, const smRect_t* clip) {
     float gap = SM_Len(10.0f), boxW, boxH, startX;
     smRect_t boxes[2], vis;
     int k;
 
-    (void)i;
     vis = SM_R(x, y, w, h);
     if (!SM_Clip(&vis, clip)) {
         return;
@@ -1987,11 +1989,6 @@ static void ST_DrawRow(int i, float y, const smRect_t* clip) {
         ST_DrawBind(i, y, clip);
         return;
     }
-    if (cv->widget == ST_CROSSHAIRPREVIEW) {
-        ST_DrawCrosshairPanel(i, x, y, w, h, clip);
-        return;
-    }
-
     hovered = SM_In(&row, smMX, smMY) && SM_In(clip, smMX, smMY) && st.select < 0 && st.rgb < 0 &&
               st.model < 0 && st.drag < 0 && st.previewDrag < 0;
     if (hovered && cv->tip && cv->tip[0]) {
@@ -2194,10 +2191,23 @@ static void ST_DrawPage(void) {
     sectionTop = y + STR_TITLE_H + STR_NAV_H + STR_NAV_GAP;
     SM_Fill(st.left, sectionTop, HM_CONTAINER_W - STR_BAR, sectionH, strBlack80, &clip);
 
+    if (st.crosshairPreviewRow >= 0) {
+        int preview = st.crosshairPreviewRow;
+        float previewY = ST_RowY(preview);
+        float previewH = stLayout[preview].h;
+        float previewTop = frameTop + STR_SECTION_PAD;
+
+        ST_DrawCrosshairPanel(stLayout[preview].x, MAX(previewY, previewTop), stLayout[preview].w, previewH, &clip);
+        if (previewY <= previewTop) {
+            clip.y += STR_SECTION_PAD + previewH;
+            clip.h -= STR_SECTION_PAD + previewH;
+        }
+    }
+
     for (i = 0; i < ST_NUM_CVARS; i++) {
         float ry;
 
-        if (!ST_InTab(i)) {
+        if (i == st.crosshairPreviewRow || !ST_InTab(i)) {
             continue;
         }
         ry = ST_RowY(i);
