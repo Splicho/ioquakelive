@@ -335,6 +335,7 @@ vmCvar_t cg_drawCheckpointRemaining;
 vmCvar_t cg_drawSpecMessages;
 vmCvar_t cg_drawPregameMessages;
 vmCvar_t cg_drawTieredArmorAvailability;
+vmCvar_t cg_enemyFrozenColor;
 vmCvar_t cg_enemyHeadColor;
 vmCvar_t cg_enemyLowerColor;
 vmCvar_t cg_enemyUpperColor;
@@ -404,6 +405,7 @@ vmCvar_t cg_simpleItemsRadius;
 vmCvar_t cg_speedometer;
 vmCvar_t cg_switchOnEmpty;
 vmCvar_t cg_switchToEmpty;
+vmCvar_t cg_teamFrozenColor;
 vmCvar_t cg_teamHeadColor;
 vmCvar_t cg_teamLowerColor;
 vmCvar_t cg_teamUpperColor;
@@ -785,6 +787,7 @@ static cvarTable_t cvarTable[] = {
     {&cg_drawSpecMessages, "cg_drawSpecMessages", "1", CVAR_USERSAVE | CVAR_VM_CREATED, "0", "1"},
     {&cg_drawPregameMessages, "cg_drawPregameMessages", "1", CVAR_USERSAVE | CVAR_VM_CREATED, "0", "1"},
     {&cg_drawTieredArmorAvailability, "cg_drawTieredArmorAvailability", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
+    {&cg_enemyFrozenColor, "cg_enemyFrozenColor", "0xFFFFFFFF", CVAR_USERSAVE | CVAR_ARCHIVE},
     {&cg_enemyHeadColor, "cg_enemyHeadColor", "0x2a8000FF", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
     {&cg_enemyLowerColor, "cg_enemyLowerColor", "0x2a8000FF", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
     {&cg_enemyUpperColor, "cg_enemyUpperColor", "0x2a8000FF", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
@@ -856,6 +859,7 @@ static cvarTable_t cvarTable[] = {
     {&cg_speedometer, "cg_speedometer", "0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "4"},
     {&cg_switchOnEmpty, "cg_switchOnEmpty", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
     {&cg_switchToEmpty, "cg_switchToEmpty", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
+    {&cg_teamFrozenColor, "cg_teamFrozenColor", "0xFFFFFFFF", CVAR_USERSAVE | CVAR_ARCHIVE},
     {&cg_teamHeadColor, "cg_teamHeadColor", "0x808080FF", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
     {&cg_teamLowerColor, "cg_teamLowerColor", "0x808080FF", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
     {&cg_teamUpperColor, "cg_teamUpperColor", "0x808080FF", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
@@ -2275,6 +2279,9 @@ static void CG_RegisterGraphics(void) {
     cgs.media.iceShardShader1 = trap_R_RegisterShader("powerups/ice1");
     cgs.media.iceShardShader2 = trap_R_RegisterShader("powerups/ice2");
     cgs.media.iceShardShader3 = trap_R_RegisterShader("powerups/ice3");
+    cgs.media.tintedIceShardShader1 = trap_R_RegisterShader("qz/frozenIce1");
+    cgs.media.tintedIceShardShader2 = trap_R_RegisterShader("qz/frozenIce2");
+    cgs.media.tintedIceShardShader3 = trap_R_RegisterShader("qz/frozenIce3");
     cgs.media.iceMarkShader = trap_R_RegisterShader("iceMark");
 
     memset(cg_items, 0, sizeof(cg_items));

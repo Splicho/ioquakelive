@@ -1916,6 +1916,8 @@ static void CG_PlayerSplash(centity_t* cent) {
     trap_R_AddPolyToScene(cgs.media.wakeMarkShader, 4, verts);
 }
 
+static void Color_UnpackScale(refEntity_t* ent, int packed, int scale);
+
 void CG_AddRefEntityWithPowerups(refEntity_t* ent, entityState_t* state, int team) {
     if ((cgs.customSettings & 0x2000000) && state->clientNum != cg.clientNum) {
         ent->customShader = cgs.media.noPlayerClipShader;
@@ -1954,14 +1956,28 @@ void CG_AddRefEntityWithPowerups(refEntity_t* ent, entityState_t* state, int tea
     }
 
     if (state->powerups & (1 << PW_FREEZE)) {
+        refEntity_t ice = *ent;
+        int viewerTeam = cgs.clientinfo[cg.predictedPlayerState.clientNum].team;
+        qboolean teammate = (viewerTeam == TEAM_RED || viewerTeam == TEAM_BLUE) && viewerTeam == team;
+        unsigned int color = teammate ? cg_teamFrozenColor.integer : cg_enemyFrozenColor.integer;
+        qhandle_t tintedShader;
+
         if (state->generic1 & 2) {
-            ent->customShader = cgs.media.iceShardShader1;
+            ice.customShader = cgs.media.iceShardShader1;
+            tintedShader = cgs.media.tintedIceShardShader1;
         } else if (state->generic1 & 1) {
-            ent->customShader = cgs.media.iceShardShader2;
+            ice.customShader = cgs.media.iceShardShader2;
+            tintedShader = cgs.media.tintedIceShardShader2;
         } else {
-            ent->customShader = cgs.media.iceShardShader3;
+            ice.customShader = cgs.media.iceShardShader3;
+            tintedShader = cgs.media.tintedIceShardShader3;
         }
-        trap_R_AddRefEntityToScene(ent);
+
+        if (color != 0xFFFFFFFFu && tintedShader) {
+            ice.customShader = tintedShader;
+            Color_UnpackScale(&ice, color, 1);
+        }
+        trap_R_AddRefEntityToScene(&ice);
     }
 }
 
@@ -2052,7 +2068,8 @@ static qboolean CG_PlayerTeamSkins(centity_t* cent, refEntity_t* legs, refEntity
         scale = 2;
     }
 
-    if (cg_deadBodyDarken.integer && (cent->currentState.eFlags & EF_DEAD)) {
+    if (cg_deadBodyDarken.integer && ((cent->currentState.eFlags & EF_DEAD) ||
+                                      (cent->currentState.powerups & (1 << PW_FREEZE)))) {
         Color_UnpackScale(legs, cg_deadBodyColor.integer, scale);
         Color_UnpackScale(torso, cg_deadBodyColor.integer, scale);
         Color_UnpackScale(head, cg_deadBodyColor.integer, scale);
@@ -2377,7 +2394,8 @@ static void CG_AddEnemyOutline(const refEntity_t* part, const centity_t* cent, q
 
     level = cg_enemyOutline.integer;
     if (level <= 0 || !enemy || !part->hModel || cent->currentState.number == cg.snap->ps.clientNum ||
-        (cent->currentState.eFlags & EF_DEAD) || (cent->currentState.powerups & (1 << PW_INVIS))) {
+        (cent->currentState.eFlags & EF_DEAD) ||
+        (cent->currentState.powerups & ((1 << PW_INVIS) | (1 << PW_FREEZE)))) {
         return;
     }
     if (level > 3) {
