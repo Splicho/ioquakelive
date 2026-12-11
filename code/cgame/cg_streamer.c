@@ -323,11 +323,25 @@ static void CS_Pov(const playerState_t* ps) {
     CS_Close('}');
 }
 
+static qboolean CS_Opponent(int i, const playerState_t* ps) {
+    int own = cgs.clientinfo[cg.clientNum].team;
+    int team = cgs.clientinfo[i].team;
+
+    if (cg.demoPlayback || i == ps->clientNum || own == TEAM_SPECTATOR || team == TEAM_SPECTATOR) {
+        return qfalse;
+    }
+    if (cgs.gametype >= GT_TEAM && team == own) {
+        return qfalse;
+    }
+    return qtrue;
+}
+
 static void CS_Player(int i, const playerState_t* ps) {
     const clientInfo_t* ci = &cgs.clientinfo[i];
     const score_t* sc = CS_Score(i);
     const centity_t* cent = &cg_entities[i];
-    qboolean visible = cent->currentValid && cent->currentState.eType == ET_PLAYER;
+    qboolean opponent = CS_Opponent(i, ps);
+    qboolean visible = !opponent && cent->currentValid && cent->currentState.eType == ET_PLAYER;
 
     CS_Open(NULL, '{');
     CS_Int("id", i);
