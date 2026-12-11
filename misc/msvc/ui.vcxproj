@@ -93,38 +93,38 @@
     <_ProjectFileVersion>12.0.30501.0</_ProjectFileVersion>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
-    <OutDir>..\..\build\$(Configuration)\$(PlatformTarget)\baseq3\</OutDir>
-    <IntDir>..\..\build\$(Configuration)\$(PlatformTarget)\baseq3\$(ProjectName)\</IntDir>
+    <OutDir>..\..\build\$(Configuration)\$(PlatformTarget)\baseqz\</OutDir>
+    <IntDir>..\..\build\$(Configuration)\$(PlatformTarget)\baseqz\$(ProjectName)\</IntDir>
     <LinkIncremental>false</LinkIncremental>
     <TargetName>$(ProjectName)$(PlatformShortName)</TargetName>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
-    <OutDir>..\..\build\$(Configuration)\$(PlatformTarget)\baseq3\</OutDir>
-    <IntDir>..\..\build\$(Configuration)\$(PlatformTarget)\baseq3\$(ProjectName)\</IntDir>
+    <OutDir>..\..\build\$(Configuration)\$(PlatformTarget)\baseqz\</OutDir>
+    <IntDir>..\..\build\$(Configuration)\$(PlatformTarget)\baseqz\$(ProjectName)\</IntDir>
     <LinkIncremental>true</LinkIncremental>
     <TargetName>$(ProjectName)$(PlatformShortName)</TargetName>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-    <OutDir>..\..\build\$(Configuration)\x64\baseq3\</OutDir>
-    <IntDir>..\..\build\$(Configuration)\x64\baseq3\$(ProjectName)\</IntDir>
+    <OutDir>..\..\build\$(Configuration)\x64\baseqz\</OutDir>
+    <IntDir>..\..\build\$(Configuration)\x64\baseqz\$(ProjectName)\</IntDir>
     <LinkIncremental>false</LinkIncremental>
     <TargetName>$(ProjectName)x86_64</TargetName>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">
-    <OutDir>..\..\build\$(Configuration)\arm64\baseq3\</OutDir>
-    <IntDir>..\..\build\$(Configuration)\arm64\baseq3\$(ProjectName)\</IntDir>
+    <OutDir>..\..\build\$(Configuration)\arm64\baseqz\</OutDir>
+    <IntDir>..\..\build\$(Configuration)\arm64\baseqz\$(ProjectName)\</IntDir>
     <LinkIncremental>false</LinkIncremental>
     <TargetName>$(ProjectName)arm64</TargetName>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <OutDir>..\..\build\$(Configuration)\x64\baseq3\</OutDir>
-    <IntDir>..\..\build\$(Configuration)\x64\baseq3\$(ProjectName)\</IntDir>
+    <OutDir>..\..\build\$(Configuration)\x64\baseqz\</OutDir>
+    <IntDir>..\..\build\$(Configuration)\x64\baseqz\$(ProjectName)\</IntDir>
     <LinkIncremental>true</LinkIncremental>
     <TargetName>$(ProjectName)x86_64</TargetName>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">
-    <OutDir>..\..\build\$(Configuration)\arm64\baseq3\</OutDir>
-    <IntDir>..\..\build\$(Configuration)\arm64\baseq3\$(ProjectName)\</IntDir>
+    <OutDir>..\..\build\$(Configuration)\arm64\baseqz\</OutDir>
+    <IntDir>..\..\build\$(Configuration)\arm64\baseqz\$(ProjectName)\</IntDir>
     <LinkIncremental>true</LinkIncremental>
     <TargetName>$(ProjectName)arm64</TargetName>
   </PropertyGroup>
@@ -175,7 +175,7 @@
       <Command>powershell.exe -NoLogo -ExecutionPolicy Bypass -File "..\..\code\tools\Make-BinPk3.ps1" "$(TargetDir)"</Command>
     </PostBuildEvent>
     <PostBuildEvent>
-      <Message>Making iobin pk3 (ui)</Message>
+      <Message>Making qzbin pk3 (ui)</Message>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
@@ -226,7 +226,7 @@
       <Command>powershell.exe -NoLogo -ExecutionPolicy Bypass -File "..\..\code\tools\Make-BinPk3.ps1" "$(TargetDir)"</Command>
     </PostBuildEvent>
     <PostBuildEvent>
-      <Message>Making iobin pk3 (ui)</Message>
+      <Message>Making qzbin pk3 (ui)</Message>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
@@ -262,7 +262,7 @@
       <Command>powershell.exe -NoLogo -ExecutionPolicy Bypass -File "..\..\code\tools\Make-BinPk3.ps1" "$(TargetDir)"</Command>
     </PostBuildEvent>
     <PostBuildEvent>
-      <Message>Making iobin pk3 (ui)</Message>
+      <Message>Making qzbin pk3 (ui)</Message>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">
@@ -298,7 +298,7 @@
       <Command>powershell.exe -NoLogo -ExecutionPolicy Bypass -File "..\..\code\tools\Make-BinPk3.ps1" "$(TargetDir)"</Command>
     </PostBuildEvent>
     <PostBuildEvent>
-      <Message>Making iobin pk3 (ui)</Message>
+      <Message>Making qzbin pk3 (ui)</Message>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
@@ -335,7 +335,7 @@
       <Command>powershell.exe -NoLogo -ExecutionPolicy Bypass -File "..\..\code\tools\Make-BinPk3.ps1" "$(TargetDir)"</Command>
     </PostBuildEvent>
     <PostBuildEvent>
-      <Message>Making iobin pk3 (ui)</Message>
+      <Message>Making qzbin pk3 (ui)</Message>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">
@@ -372,7 +372,7 @@
       <Command>powershell.exe -NoLogo -ExecutionPolicy Bypass -File "..\..\code\tools\Make-BinPk3.ps1" "$(TargetDir)"</Command>
     </PostBuildEvent>
     <PostBuildEvent>
-      <Message>Making iobin pk3 (ui)</Message>
+      <Message>Making qzbin pk3 (ui)</Message>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>

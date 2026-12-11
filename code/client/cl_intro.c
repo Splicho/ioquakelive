@@ -30,7 +30,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define INTRO_TK (INTRO_TILE / INTRO_LOGO)
 #define INTRO_GAP 35.0f
 #define INTRO_SIZE 95.0f
-#define INTRO_TEXTW 762.895f
+#define INTRO_TEXTW 675.295f
 #define INTRO_CAPH 67.0f
 #define INTRO_RX (511.9f / 1024.0f)
 #define INTRO_RY (371.6f / 1024.0f)
@@ -91,9 +91,8 @@ typedef struct {
 
 typedef enum { INTRO_IDLE, INTRO_RUNNING, INTRO_DONE } introState_t;
 
-static const char introName[] = "IOQUAKEZERO";
-static const float introGlyphX[] = {0.0f,     34.1f,    117.6f,   203.0f,  276.62f, 352.045f,
-                                    424.905f, 489.595f, 553.905f, 618.595f, 686.895f};
+static const char introName[] = "QUAKEZERO";
+static const float introGlyphX[] = {0.0f, 85.4f, 159.02f, 234.445f, 307.305f, 401.995f, 466.305f, 530.995f, 599.295f};
 static const float introBlue[3] = {64.0f / 255.0f, 115.0f / 255.0f, 1.0f};
 static const float introWhite[3] = {1.0f, 1.0f, 1.0f};
 static const float introFistY[] = {0.108f, 0.243f, 0.54f, 0.838f, 1.0f, 1.027f, 1.027f, 1.027f, 1.0f};

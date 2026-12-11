@@ -1,1 +1,1 @@
-#define IOQL_BUILD_KEY ""
+#define QZ_BUILD_KEY ""

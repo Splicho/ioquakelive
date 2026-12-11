@@ -267,7 +267,7 @@ typedef struct {
     qboolean localClient;
     qboolean initialSpawn;
     qboolean predictItemPickup;
-    qboolean ioqlClient;
+    qboolean qzClient;
     char netname[40];
     char country[24];
     int _pad_steamId;
@@ -1010,7 +1010,7 @@ extern level_locals_t level;
 extern gentity_t g_entities[MAX_GENTITIES];
 extern gclient_t g_clients[MAX_CLIENTS];
 extern qboolean g_drawSpectators[MAX_CLIENTS];
-extern int g_ioqlVersion[MAX_CLIENTS];
+extern int g_qzVersion[MAX_CLIENTS];
 extern gameImport_t *imports;
 
 #define FOFS(x) ((size_t)&(((gentity_t*)0)->x))

@@ -12,11 +12,11 @@ import zipfile
 FILES_ROOT = 'https://pub-ad23407a3c15497799842a38688c8ab4.r2.dev'
 
 ASSETS = {
-    'windows-x64':  'ioquakelive-setup-windows-x64.exe',
-    'windows-arm64': 'ioquakelive-setup-windows-arm64.exe',
-    'linux-x86_64': 'ioquakelive-setup-linux-x86_64.tar.gz',
-    'linux-arm64':  'ioquakelive-setup-linux-arm64.tar.gz',
-    'macos-arm64':  'ioquakelive-setup-macos.zip',
+    'windows-x64':  'quakezero-setup-windows-x64.exe',
+    'windows-arm64': 'quakezero-setup-windows-arm64.exe',
+    'linux-x86_64': 'quakezero-setup-linux-x86_64.tar.gz',
+    'linux-arm64':  'quakezero-setup-linux-arm64.tar.gz',
+    'macos-arm64':  'quakezero-setup-macos.zip',
 }
 
 SIGNING_KEYS = (
@@ -29,7 +29,7 @@ ED_L = 2 ** 252 + 27742317777372353535851937790883648493
 ED_D = -121665 * pow(121666, ED_P - 2, ED_P) % ED_P
 ED_I = pow(2, (ED_P - 1) // 4, ED_P)
 
-LICENSE_NAME = 'ioquakelive-launcher-OFL.txt'
+LICENSE_NAME = 'quakezero-launcher-OFL.txt'
 BACKGROUND = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'content', 'launcher', 'launcher.jpg')
 
 ENGINES = {
@@ -110,16 +110,12 @@ def signed(version, text):
         signature = bytes.fromhex(get(f'{FILES_ROOT}/launcher/v{version}/files.txt.sig').decode('ascii').strip())
     except (urllib.error.HTTPError, UnicodeDecodeError, ValueError):
         return False
-    message = f'ioquakezero launcher v{version}\n'.encode('utf-8') + text
+    message = f'quakezero launcher v{version}\n'.encode('utf-8') + text
     return any(ed25519_valid(key, message, signature) for key in SIGNING_KEYS)
 
 
-def published(name):
-    return name.replace('ioquakelive-setup', 'ioquakezero-setup')
-
-
 def get(url):
-    req = urllib.request.Request(f'{url}?t={int(time.time())}', headers={'User-Agent': 'ioquakelive-ci'})
+    req = urllib.request.Request(f'{url}?t={int(time.time())}', headers={'User-Agent': 'quakezero-ci'})
     with urllib.request.urlopen(req, timeout=300) as r:
         return r.read()
 
@@ -174,13 +170,13 @@ def place(stage, engines, text):
             continue
         src = os.path.join(stage, name)
         if key.startswith('windows'):
-            shutil.copyfile(src, os.path.join(dest, 'ioquakelive-launcher.exe'))
+            shutil.copyfile(src, os.path.join(dest, 'quakezero-launcher.exe'))
             with open(os.path.join(dest, LICENSE_NAME), 'wb') as f:
                 f.write(text)
         elif key.startswith('linux'):
             with tarfile.open(src) as t:
                 t.extractall(dest, filter='data')
-            os.chmod(os.path.join(dest, 'ioquakelive-launcher'), 0o755)
+            os.chmod(os.path.join(dest, 'quakezero-launcher'), 0o755)
         else:
             root = os.path.realpath(dest)
             with zipfile.ZipFile(src) as zf:
@@ -200,8 +196,8 @@ def place(stage, engines, text):
                         os.chmod(path, mode)
             with open(os.path.join(dest, LICENSE_NAME), 'wb') as f:
                 f.write(text)
-        os.makedirs(os.path.join(dest, 'baseq3'), exist_ok=True)
-        shutil.copyfile(BACKGROUND, os.path.join(dest, 'baseq3', 'launcher.jpg'))
+        os.makedirs(os.path.join(dest, 'baseqz'), exist_ok=True)
+        shutil.copyfile(BACKGROUND, os.path.join(dest, 'baseqz', 'launcher.jpg'))
         print(f'  {name} -> {ENGINES[key]}')
 
 
@@ -220,9 +216,9 @@ def main():
     fetch_assets(stage, launcher_version(args.version, args.channel))
     place(stage, args.engines, license_text(stage))
     for name in ASSETS.values():
-        out = os.path.join(args.output, published(name))
+        out = os.path.join(args.output, name)
         shutil.move(os.path.join(stage, name), out)
-        print(f'  {published(name)} ({os.path.getsize(out)} bytes)')
+        print(f'  {name} ({os.path.getsize(out)} bytes)')
     shutil.rmtree(stage)
 
 

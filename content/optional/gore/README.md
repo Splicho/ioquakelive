@@ -10,7 +10,7 @@ Los archivos del efecto juiced (`juicer.md3`, `juicer_1.md3`, `juicer.png` e `in
 
 ## Cómo instalarlo
 
-Comprime el contenido de esta carpeta en un pk3 y cópialo a `baseq3/`:
+Comprime el contenido de esta carpeta en un pk3 y cópialo a `baseqz/`:
 
 ```
 cd content/optional/gore

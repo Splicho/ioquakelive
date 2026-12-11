@@ -16,12 +16,12 @@ if [ ! -d "${BUILT_PRODUCTS_DIR}" ]; then
 	exit 1
 fi
 
-PRODUCT_NAME="ioquakelive"
+PRODUCT_NAME="quakezero"
 WRAPPER_NAME="${PRODUCT_NAME}.app"
 CONTENTS="${BUILT_PRODUCTS_DIR}/${WRAPPER_NAME}/Contents"
 MACOS="${CONTENTS}/MacOS"
 RESOURCES="${CONTENTS}/Resources"
-BASEDIR="baseq3"
+BASEDIR="baseqz"
 
 CLIENT="${BUILT_PRODUCTS_DIR}/${PRODUCT_NAME}.${ARCH}"
 if [ ! -f "${CLIENT}" ]; then
@@ -47,16 +47,16 @@ if [ -f "${BUILT_PRODUCTS_DIR}/vulkan${ARCH}.dylib" ]; then
 fi
 
 RESOURCES="${CONTENTS}/Resources"
-mkdir -p "${RESOURCES}/baseq3"
+mkdir -p "${RESOURCES}/baseqz"
 
-DYLIB_DIR="${BUILT_PRODUCTS_DIR}/baseq3"
-if [ -n "${PREBUILT_IOBIN_PK3:-}" ]; then
-	if [ ! -f "${PREBUILT_IOBIN_PK3}" ]; then
-		echo "ERROR: PREBUILT_IOBIN_PK3 is set to '${PREBUILT_IOBIN_PK3}' but that file does not exist." >&2
+DYLIB_DIR="${BUILT_PRODUCTS_DIR}/baseqz"
+if [ -n "${PREBUILT_QZBIN_PK3:-}" ]; then
+	if [ ! -f "${PREBUILT_QZBIN_PK3}" ]; then
+		echo "ERROR: PREBUILT_QZBIN_PK3 is set to '${PREBUILT_QZBIN_PK3}' but that file does not exist." >&2
 		exit 1
 	fi
-	cp "${PREBUILT_IOBIN_PK3}" "${RESOURCES}/baseq3/iobin.pk3"
-	echo "Bundled pre-built iobin.pk3 from ${PREBUILT_IOBIN_PK3}"
+	cp "${PREBUILT_QZBIN_PK3}" "${RESOURCES}/baseqz/qzbin.pk3"
+	echo "Bundled pre-built qzbin.pk3 from ${PREBUILT_QZBIN_PK3}"
 elif [ -d "${DYLIB_DIR}" ]; then
 	STAGE=$(mktemp -d)
 	dylib_count=0
@@ -67,28 +67,28 @@ elif [ -d "${DYLIB_DIR}" ]; then
 	done
 	if [ "$dylib_count" -eq 0 ]; then
 		echo "ERROR: ${DYLIB_DIR} exists but contains no *.dylib files." >&2
-		echo "       Either set PREBUILT_IOBIN_PK3 or build the game dylibs first." >&2
+		echo "       Either set PREBUILT_QZBIN_PK3 or build the game dylibs first." >&2
 		rm -rf "${STAGE}"
 		exit 1
 	fi
 	python3 code/tools/make_deterministic_pk3.py \
 		--input "${STAGE}" \
-		--output "${RESOURCES}/baseq3/iobin.pk3"
+		--output "${RESOURCES}/baseqz/qzbin.pk3"
 	rm -rf "${STAGE}"
-	echo "Bundled iobin.pk3 in Contents/Resources/baseq3/ (from ${dylib_count} local dylibs)"
+	echo "Bundled qzbin.pk3 in Contents/Resources/baseqz/ (from ${dylib_count} local dylibs)"
 else
-	echo "ERROR: no source for iobin.pk3 - PREBUILT_IOBIN_PK3 is unset and ${DYLIB_DIR} does not exist." >&2
+	echo "ERROR: no source for qzbin.pk3 - PREBUILT_QZBIN_PK3 is unset and ${DYLIB_DIR} does not exist." >&2
 	exit 1
 fi
 
-if [ ! -f "${RESOURCES}/baseq3/iobin.pk3" ]; then
-	echo "ERROR: ${RESOURCES}/baseq3/iobin.pk3 was not created." >&2
+if [ ! -f "${RESOURCES}/baseqz/qzbin.pk3" ]; then
+	echo "ERROR: ${RESOURCES}/baseqz/qzbin.pk3 was not created." >&2
 	exit 1
 fi
 
-if [ -f "${BUILT_PRODUCTS_DIR}/baseq3/pak01.pk3" ]; then
-	cp "${BUILT_PRODUCTS_DIR}/baseq3/pak01.pk3" "${RESOURCES}/baseq3/"
-	echo "Bundled pak01.pk3 in Contents/Resources/baseq3/"
+if [ -f "${BUILT_PRODUCTS_DIR}/baseqz/pak01.pk3" ]; then
+	cp "${BUILT_PRODUCTS_DIR}/baseqz/pak01.pk3" "${RESOURCES}/baseqz/"
+	echo "Bundled pak01.pk3 in Contents/Resources/baseqz/"
 fi
 
 FRAMEWORKS="${CONTENTS}/Frameworks"
@@ -198,11 +198,11 @@ cat > "${CONTENTS}/Info.plist" << PLIST
     <key>CFBundleIconFile</key>
     <string>${ICNS_NAME}</string>
     <key>CFBundleIdentifier</key>
-    <string>com.tjone270.${PRODUCT_NAME}</string>
+    <string>com.quakeclub.${PRODUCT_NAME}</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Quake Live</string>
+    <string>Quake Zero</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

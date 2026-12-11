@@ -499,6 +499,7 @@ void FS_PureServerSetLoadedPaks(const char* pakSums, const char* pakNames);
 
 qboolean FS_CheckDirTraversal(const char* checkdir);
 qboolean FS_InvalidGameDir(const char* gamedir);
+const char* FS_LocalPakName(const char* name);
 qboolean FS_ComparePaks(char* neededpaks, int len, qboolean dlstring);
 
 void FS_Rename(const char* from, const char* to);

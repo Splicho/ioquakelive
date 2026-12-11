@@ -4233,12 +4233,12 @@ static void CG_DrawVersion(void) {
 	char build[32];
 	char* s;
 
-	trap_Cvar_VariableStringBuffer("ioql", version, sizeof(version));
+	trap_Cvar_VariableStringBuffer("qz", version, sizeof(version));
 	if (!version[0]) {
 		return;
 	}
-	trap_Cvar_VariableStringBuffer("ioql_build", build, sizeof(build));
-	s = build[0] ? va("ioquakezero %s (%s)", version, build) : va("ioquakezero %s", version);
+	trap_Cvar_VariableStringBuffer("qz_build", build, sizeof(build));
+	s = build[0] ? va("Quake Zero %s (%s)", version, build) : va("Quake Zero %s", version);
 	CG_SetWidescreen(WIDESCREEN_LEFT);
 	CG_DrawText(2.0f, 478.0f, 2, 0.16f, faint, s, 0, 0, 0);
 	CG_SetWidescreen(WIDESCREEN_STRETCH);

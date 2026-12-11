@@ -494,6 +494,10 @@ static const char* Sys_LayoutRoot(const char* dir) {
     Q_strncpyz(copy, dir, sizeof(copy));
     Q_strncpyz(root, Sys_Dirname(copy), sizeof(root));
     Com_sprintf(probe, sizeof(probe), "%s%c" BASEGAME_DIR, root, PATH_SEP);
+    if (Sys_PathIsDir(probe)) {
+        return root;
+    }
+    Com_sprintf(probe, sizeof(probe), "%s%c" BASEGAME_DIR_RETAIL, root, PATH_SEP);
     return Sys_PathIsDir(probe) ? root : dir;
 }
 

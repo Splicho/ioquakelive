@@ -48,7 +48,7 @@ static void CA_SendDamageReport(int round) {
     for (i = 0; i < level.maxclients; i++) {
         gclient_t *cl = &level.clients[i];
 
-        if (cl->pers.connected != CON_CONNECTED || !cl->pers.ioqlClient || g_ioqlVersion[i] < IOQL_CADMG_VERSION ||
+        if (cl->pers.connected != CON_CONNECTED || !cl->pers.qzClient || g_qzVersion[i] < QZ_CADMG_VERSION ||
             (cl->sess.sessionTeam != TEAM_RED && cl->sess.sessionTeam != TEAM_BLUE)) {
             continue;
         }
@@ -567,7 +567,7 @@ void ClanArenaScoreboardMessage(gentity_t *ent) {
     char string[1024];
     int stringlength;
     int i, j, sent = 0;
-    qboolean parts = ent->client && ent->client->pers.ioqlClient;
+    qboolean parts = ent->client && ent->client->pers.qzClient;
     qboolean first = qtrue;
     gclient_t *cl;
 

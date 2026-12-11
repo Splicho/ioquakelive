@@ -1951,17 +1951,17 @@ static void CG_RegisterGraphics(void) {
 
     cgs.media.quadShader = trap_R_RegisterShader("powerups/quad");
     for (i = 0; i < ARRAY_LEN(cgs.media.enemyOutlineShader); i++) {
-        cgs.media.enemyOutlineShader[i] = trap_R_RegisterShader(va("ioqlOutline%i", i));
+        cgs.media.enemyOutlineShader[i] = trap_R_RegisterShader(va("qzOutline%i", i));
     }
-    cgs.media.enemyOutlineSmooth[0] = trap_R_RegisterShader("ioqlOutlineS0");
+    cgs.media.enemyOutlineSmooth[0] = trap_R_RegisterShader("qzOutlineS0");
     for (i = 1; cgs.media.enemyOutlineSmooth[0] && i < ARRAY_LEN(cgs.media.enemyOutlineSmooth); i++) {
-        cgs.media.enemyOutlineSmooth[i] = trap_R_RegisterShader(va("ioqlOutlineS%i", i));
+        cgs.media.enemyOutlineSmooth[i] = trap_R_RegisterShader(va("qzOutlineS%i", i));
         if (!cgs.media.enemyOutlineSmooth[i]) {
             cgs.media.enemyOutlineSmooth[0] = 0;
         }
     }
     cgs.media.quadWeaponShader = trap_R_RegisterShader("powerups/quadWeapon");
-    cgs.media.brightWeaponShader = trap_R_RegisterShader("ioqlBrightWeapon");
+    cgs.media.brightWeaponShader = trap_R_RegisterShader("qzBrightWeapon");
     cgs.media.battleSuitShader = trap_R_RegisterShader("powerups/battleSuit");
     cgs.media.battleWeaponShader = trap_R_RegisterShader("powerups/battleWeapon");
     cgs.media.invisShader = trap_R_RegisterShader("powerups/invisibility");
@@ -2156,7 +2156,7 @@ static void CG_RegisterGraphics(void) {
     cgs.media.balloonShader = trap_R_RegisterShader("sprites/balloon3");
     cgs.media.voiceWindowShader = trap_R_RegisterShader("ui/assets/voiceWindow");
     cgs.media.scoreMutedShader = trap_R_RegisterShader("ui/assets/score/muted");
-    cgs.media.ioqlBadgeShader = trap_R_RegisterShaderNoMip("gfx/2d/ioql_verified");
+    cgs.media.qzBadgeShader = trap_R_RegisterShaderNoMip("gfx/2d/qz_verified");
     cgs.media.scoreSpeakingShader = trap_R_RegisterShader("ui/assets/score/speaking");
 
     cgs.media.bloodExplosionShader = cgs.media.bloodSprayShaders[0];
@@ -2200,7 +2200,7 @@ static void CG_RegisterGraphics(void) {
         if (trap_FS_FOpenFile("sprites/chat01.tga", &f, FS_READ) > 0) {
             trap_FS_FCloseFile(f);
             for (n = 0; n < 16; n++) {
-                cgs.media.chatBalloonFrames[n] = trap_R_RegisterShader(va("sprites/ioql_chat%02d", n + 1));
+                cgs.media.chatBalloonFrames[n] = trap_R_RegisterShader(va("sprites/qz_chat%02d", n + 1));
             }
         }
         if (trap_FS_FOpenFile("gfx/2d/key_up.tga", &f, FS_READ) > 0) {
@@ -3249,7 +3249,7 @@ static qhandle_t CG_FeederItemBadge(float feederID, int index, int column) {
         team = TEAM_BLUE;
     }
     info = CG_InfoFromScoreIndex(index, team, &scoreIndex);
-    return (info && info->infoValid && info->ioql) ? cgs.media.ioqlBadgeShader : 0;
+    return (info && info->infoValid && info->qz) ? cgs.media.qzBadgeShader : 0;
 }
 
 static void CG_FeederSelection(float feederID, int index) {

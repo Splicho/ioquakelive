@@ -756,8 +756,8 @@ void UI_ParseMenu(const char* menuFile) {
 
 static const char* UI_MenuFile(const char* file) {
     static const char* const replaced[][2] = {
-        {"ui/main.menu", "ui/ioql/main.menu"},
-        {"ui/demo.menu", "ui/ioql/demo.menu"},
+        {"ui/main.menu", "ui/qz/main.menu"},
+        {"ui/demo.menu", "ui/qz/demo.menu"},
     };
     int i;
 
@@ -4983,7 +4983,7 @@ void _UI_Init(qboolean inGameLoad) {
 
     UI_LoadMenus(menuSet, qtrue);
     UI_LoadMenus("ui/ingame.txt", qfalse);
-    Menus_Extend("ui/ioql/ingame_admin.menu");
+    Menus_Extend("ui/qz/ingame_admin.menu");
     UI_IngameTeamChoice();
 
     Menus_CloseAll();
@@ -5127,7 +5127,7 @@ void _UI_SetActiveMenu(uiMenuCommand_t menu) {
 
                 Menus_CloseAll();
                 if (inMatch && !Menus_FindByName("settings_ingame")) {
-                    UI_ParseMenu("ui/ioql/settings_ingame.menu");
+                    UI_ParseMenu("ui/qz/settings_ingame.menu");
                 }
                 Menus_ActivateByName(inMatch ? "settings_ingame" : "settings");
                 return;

@@ -1,4 +1,4 @@
-sprites/ioql_chat01
+sprites/qz_chat01
 {
 	nopicmip
 	{
@@ -6,7 +6,7 @@ sprites/ioql_chat01
 		blendfunc blend
 	}
 }
-sprites/ioql_chat02
+sprites/qz_chat02
 {
 	nopicmip
 	{
@@ -14,7 +14,7 @@ sprites/ioql_chat02
 		blendfunc blend
 	}
 }
-sprites/ioql_chat03
+sprites/qz_chat03
 {
 	nopicmip
 	{
@@ -22,7 +22,7 @@ sprites/ioql_chat03
 		blendfunc blend
 	}
 }
-sprites/ioql_chat04
+sprites/qz_chat04
 {
 	nopicmip
 	{
@@ -30,7 +30,7 @@ sprites/ioql_chat04
 		blendfunc blend
 	}
 }
-sprites/ioql_chat05
+sprites/qz_chat05
 {
 	nopicmip
 	{
@@ -38,7 +38,7 @@ sprites/ioql_chat05
 		blendfunc blend
 	}
 }
-sprites/ioql_chat06
+sprites/qz_chat06
 {
 	nopicmip
 	{
@@ -46,7 +46,7 @@ sprites/ioql_chat06
 		blendfunc blend
 	}
 }
-sprites/ioql_chat07
+sprites/qz_chat07
 {
 	nopicmip
 	{
@@ -54,7 +54,7 @@ sprites/ioql_chat07
 		blendfunc blend
 	}
 }
-sprites/ioql_chat08
+sprites/qz_chat08
 {
 	nopicmip
 	{
@@ -62,7 +62,7 @@ sprites/ioql_chat08
 		blendfunc blend
 	}
 }
-sprites/ioql_chat09
+sprites/qz_chat09
 {
 	nopicmip
 	{
@@ -70,7 +70,7 @@ sprites/ioql_chat09
 		blendfunc blend
 	}
 }
-sprites/ioql_chat10
+sprites/qz_chat10
 {
 	nopicmip
 	{
@@ -78,7 +78,7 @@ sprites/ioql_chat10
 		blendfunc blend
 	}
 }
-sprites/ioql_chat11
+sprites/qz_chat11
 {
 	nopicmip
 	{
@@ -86,7 +86,7 @@ sprites/ioql_chat11
 		blendfunc blend
 	}
 }
-sprites/ioql_chat12
+sprites/qz_chat12
 {
 	nopicmip
 	{
@@ -94,7 +94,7 @@ sprites/ioql_chat12
 		blendfunc blend
 	}
 }
-sprites/ioql_chat13
+sprites/qz_chat13
 {
 	nopicmip
 	{
@@ -102,7 +102,7 @@ sprites/ioql_chat13
 		blendfunc blend
 	}
 }
-sprites/ioql_chat14
+sprites/qz_chat14
 {
 	nopicmip
 	{
@@ -110,7 +110,7 @@ sprites/ioql_chat14
 		blendfunc blend
 	}
 }
-sprites/ioql_chat15
+sprites/qz_chat15
 {
 	nopicmip
 	{
@@ -118,7 +118,7 @@ sprites/ioql_chat15
 		blendfunc blend
 	}
 }
-sprites/ioql_chat16
+sprites/qz_chat16
 {
 	nopicmip
 	{

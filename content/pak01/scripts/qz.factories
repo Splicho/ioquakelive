@@ -2,7 +2,7 @@
 	{
 		"id": "_lgtrack",
 		"title": "LG Tracking",
-		"author": "ioquakezero",
+		"author": "Quake Zero",
 		"description": "Lightning gun tracking against a bot that only dodges.",
 		"basegt": "ffa",
 		"cvars": {

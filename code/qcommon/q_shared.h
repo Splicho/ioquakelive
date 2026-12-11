@@ -22,12 +22,15 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #ifndef __Q_SHARED_H
 #define __Q_SHARED_H
 
-#define PRODUCT_NAME            "ioquakelive"
+#define PRODUCT_NAME            "quakezero"
+#define PRODUCT_NAME_LEGACY     "ioquakelive"
 #define BASEGAME                "baseqz"
-#define BASEGAME_DIR            "baseq3"
-#define CLIENT_WINDOW_TITLE     "ioquakezero"
-#define HOMEPATH_NAME_UNIX      ".ioquakelive"
-#define HOMEPATH_NAME_WIN       "ioquakelive"
+#define BASEGAME_DIR            "baseqz"
+#define BASEGAME_DIR_RETAIL     "baseq3"
+#define CLIENT_WINDOW_TITLE     "Quake Zero"
+#define HOMEPATH_NAME_UNIX      ".quakezero"
+#define HOMEPATH_NAME_WIN       "quakezero"
+#define HOMEPATH_NAME_LEGACY    "ioquakelive"
 #define HOMEPATH_NAME_MACOSX    HOMEPATH_NAME_WIN
 #define PROTOCOL_HANDLER        "quakelive"
 #define STEAMPATH_NAME			"Quake Live"

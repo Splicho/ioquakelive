@@ -172,7 +172,7 @@ print('loudness match gain %.3f' % gain)
 
 peak = max(abs(v) * gain for c in cells for ear in c for v in ear[0])
 scale = peak / 32767.0
-hdr = b'IOQLHRTF' + struct.pack('<9if', 1, RATE, TAPS, NUM_EL, NUM_AZ, EL_MIN, EL_STEP, AZ_STEP, FRAC, scale)
+hdr = b'QZROHRTF' + struct.pack('<9if', 1, RATE, TAPS, NUM_EL, NUM_AZ, EL_MIN, EL_STEP, AZ_STEP, FRAC, scale)
 delays, coefs = [], []
 for c in cells:
     for ear in (0, 1):

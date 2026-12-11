@@ -1,21 +1,21 @@
 /*
 ===========================================================================
-Copyright (C) 2026 ioquakelive contributors
+Copyright (C) 2026 Quake Zero contributors
 
-This file is part of ioquakelive.
+This file is part of Quake Zero.
 
-ioquakelive is free software; you can redistribute it
+Quake Zero is free software; you can redistribute it
 and/or modify it under the terms of the GNU General Public License as
 published by the Free Software Foundation; either version 2 of the License,
 or (at your option) any later version.
 
-ioquakelive is distributed in the hope that it will be
+Quake Zero is distributed in the hope that it will be
 useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
 MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 
 You should have received a copy of the GNU General Public License
-along with ioquakelive; if not, write to the Free Software
+along with Quake Zero; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */

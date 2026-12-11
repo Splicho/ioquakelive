@@ -3,7 +3,7 @@ import struct
 import sys
 import zipfile
 
-DEFAULT_PAK = r"C:\Users\attaraxia\ql\ioquakelive\build\Release\x86\baseq3\pak00.pk3"
+DEFAULT_PAK = r"C:\Users\attaraxia\ql\ioquakelive\build\Release\x86\baseqz\pak00.pk3"
 DEFAULT_OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "content", "pak01")
 
 PARTS = ("head", "upper", "lower")

@@ -870,8 +870,12 @@ void ClientUserinfoChanged(int clientNum) {
         trap_DropClient(clientNum, "Invalid userinfo");
     }
 
-    client->pers.ioqlClient = (qboolean)(Info_ValueForKey(userinfo, "ioql")[0] != '\0');
-    g_ioqlVersion[clientNum] = BG_IoqlVersion(Info_ValueForKey(userinfo, "ioql"));
+    s = Info_ValueForKey(userinfo, "qz");
+    if (!s[0]) {
+        s = Info_ValueForKey(userinfo, "ioql");
+    }
+    client->pers.qzClient = (qboolean)(s[0] != '\0');
+    g_qzVersion[clientNum] = BG_QzVersion(s);
     g_drawSpectators[clientNum] = (qboolean)(atoi(Info_ValueForKey(userinfo, "ch_drawSpectators")) != 0);
 
     client->pers.autoaction = atoi(Info_ValueForKey(userinfo, "cg_autoAction")) | g_autoAction.integer;
@@ -968,8 +972,8 @@ void ClientUserinfoChanged(int clientNum) {
                client->pers.maxHealth, client->sess.wins, client->sess.losses, teamTask, teamLeader,
                client->pers.ready ? 1 : 0, client->sess.privileges, client->sess.specOnly,
                client->sess.playQueue, (unsigned long long)client->pers.steamId, client->pers.country);
-        if (client->pers.ioqlClient) {
-            s = va("%s\\io\\1", s);
+        if (client->pers.qzClient) {
+            s = va("%s\\qz\\1\\io\\1", s);
         }
         if (G_ValidCrosshairCode(Info_ValueForKey(userinfo, "xh"))) {
             s = va("%s\\xh\\%s", s, Info_ValueForKey(userinfo, "xh"));

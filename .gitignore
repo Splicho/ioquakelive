@@ -4,7 +4,7 @@ Makefile.local
 *tags
 *~
 /.vscode/
-/baseq3
+/baseqz
 
 # macOS
 ####################

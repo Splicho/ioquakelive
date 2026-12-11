@@ -1,6 +1,6 @@
 /*
 ===========================================================================
-Copyright (C) 2026 ioquakelive contributors
+Copyright (C) 2026 Quake Zero contributors
 
 This file is part of Quake III Arena source code.
 
@@ -37,7 +37,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #endif
 
 #define DISCORD_APP_ID "1568042335189868616"
-#define DISCORD_IMAGE "https://raw.githubusercontent.com/foressssst/ioquakelive/main/misc/ioquakelive.png"
+#define DISCORD_IMAGE "https://raw.githubusercontent.com/foressssst/quakezero/main/misc/quakezero.png"
 #define DISCORD_SITE "https://quakeclub.com"
 #define DISCORD_RETRY_MSEC 20000
 #define DISCORD_GAP_MSEC 5000
@@ -401,14 +401,14 @@ static void Discord_Activity(char* json, int size) {
     Q_strncpyz(discordWhere, where, sizeof(discordWhere));
 
     json[0] = '\0';
-    Q_strcat(json, size, "\"assets\":{\"large_image\":\"" DISCORD_IMAGE "\",\"large_text\":\"ioquakezero " PRODUCT_VERSION "\"}");
+    Q_strcat(json, size, "\"assets\":{\"large_image\":\"" DISCORD_IMAGE "\",\"large_text\":\"Quake Zero " PRODUCT_VERSION "\"}");
     Discord_Field(json, size, "details", details);
     Discord_Field(json, size, "state", state);
     if (where[0]) {
         Q_strcat(json, size, va(",\"timestamps\":{\"start\":%lld}", discordSince));
     }
     if (players > 0 && maxPlayers >= players) {
-        Q_strcat(json, size, va(",\"party\":{\"id\":\"ioql-%08x\",\"size\":[%i,%i]}",
+        Q_strcat(json, size, va(",\"party\":{\"id\":\"qz-%08x\",\"size\":[%i,%i]}",
                                 Discord_Hash(where), players, maxPlayers));
     }
     Q_strcat(json, size, ",\"buttons\":[{\"label\":\"quakeclub.com\",\"url\":\"" DISCORD_SITE "\"}]");
@@ -517,8 +517,10 @@ void CL_Discord_Shutdown(void) {
 
 enum { PK_STATUS, PK_STATE, PK_MODE, PK_MAP, PK_HOST, PK_PLAYERS, PK_SINCE, PK_CONNECT, PK_DETAIL, PK_COUNT };
 
-static const char* const presenceKeys[PK_COUNT] = {"status",       "ioql_state", "ioql_mode",    "ioql_map",   "ioql_host",
-                                                   "ioql_players", "ioql_since", "ioql_connect", "ioql_detail"};
+static const char* const presenceKeys[PK_COUNT] = {"status",     "qz_state", "qz_mode",    "qz_map",   "qz_host",
+                                                   "qz_players", "qz_since", "qz_connect", "qz_detail"};
+static const char* const presenceOldKeys[PK_COUNT] = {NULL,           "ioql_state", "ioql_mode",    "ioql_map",   "ioql_host",
+                                                      "ioql_players", "ioql_since", "ioql_connect", "ioql_detail"};
 
 static void Presence_Steam(int now) {
     static int lastBuilt;
@@ -594,6 +596,9 @@ static void Presence_Steam(int now) {
     }
     for (i = 0; i < PK_COUNT; i++) {
         if (strcmp(value[i], sent[i]) && Steam_SetRichPresence(presenceKeys[i], value[i])) {
+            if (presenceOldKeys[i]) {
+                Steam_SetRichPresence(presenceOldKeys[i], value[i]);
+            }
             Q_strncpyz(sent[i], value[i], sizeof(sent[i]));
         }
     }

@@ -1508,7 +1508,7 @@ void BG_TouchJumpPad(playerState_t* ps, entityState_t* jumppad) {
     VectorCopy(jumppad->origin2, ps->velocity);
 }
 
-int BG_IoqlVersion(const char* s) {
+int BG_QzVersion(const char* s) {
     int v[3] = {0, 0, 0};
     int i;
 

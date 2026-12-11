@@ -604,7 +604,7 @@ static void UI_AddOutline(const refEntity_t* part, int level, unsigned int color
 
         registered = qtrue;
         for (i = 0; i < (int)ARRAY_LEN(shaders); i++) {
-            shaders[i] = trap_R_RegisterShaderNoMip(va("ioqlOutlineS%i", i));
+            shaders[i] = trap_R_RegisterShaderNoMip(va("qzOutlineS%i", i));
         }
     }
     if (!shaders[0]) {
@@ -656,7 +656,7 @@ static void UI_AddPreviewWeapon(refEntity_t* part, const playerInfo_t* pi, const
 
     if (pi->weaponBright && part->hModel && pi->realWeapon > WP_NONE && pi->realWeapon < WP_NUM_WEAPONS) {
         if (!brightShader) {
-            brightShader = trap_R_RegisterShaderNoMip("ioqlBrightWeapon");
+            brightShader = trap_R_RegisterShaderNoMip("qzBrightWeapon");
         }
         if (brightShader) {
             float level = trap_Cvar_VariableValue("cg_brightWeaponsBrightness");

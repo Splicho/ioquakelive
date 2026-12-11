@@ -42,13 +42,13 @@ jobs:
       if: github.event_name == 'push' && (startsWith(github.event.head_commit.message, 'release:') || startsWith(github.event.head_commit.message, 'prerelease:'))
       shell: bash
       env:
-        OFFICIAL_MASTER: ${{ secrets.IOQL_OFFICIAL_MASTER }}
+        OFFICIAL_MASTER: ${{ secrets.QZ_OFFICIAL_MASTER }}
       run: |
         if [ -n "$OFFICIAL_MASTER" ]; then
           VERSION=$(sed -n 's/^#define PRODUCT_VERSION "\(.*\)"/\1/p' code/qcommon/q_shared.h)
           KEY=$(printf '%s' "$VERSION" | openssl dgst -sha256 -hmac "$OFFICIAL_MASTER" -r | cut -d' ' -f1)
           echo "::add-mask::$KEY"
-          printf '#define IOQL_BUILD_KEY "%s"\n' "$KEY" > code/qcommon/official_key.h
+          printf '#define QZ_BUILD_KEY "%s"\n' "$KEY" > code/qcommon/official_key.h
         fi
     - name: Install Dependencies
       run: |
@@ -85,12 +85,12 @@ jobs:
     - name: Stage build outputs
       run: |
         mkdir -p staging/libs staging/engine
-        cp build/release-linux-$BIN_ARCH/baseq3/cgame$BIN_ARCH.so  staging/libs/
-        cp build/release-linux-$BIN_ARCH/baseq3/qagame$BIN_ARCH.so staging/libs/
-        cp build/release-linux-$BIN_ARCH/baseq3/ui$BIN_ARCH.so     staging/libs/
+        cp build/release-linux-$BIN_ARCH/baseqz/cgame$BIN_ARCH.so  staging/libs/
+        cp build/release-linux-$BIN_ARCH/baseqz/qagame$BIN_ARCH.so staging/libs/
+        cp build/release-linux-$BIN_ARCH/baseqz/ui$BIN_ARCH.so     staging/libs/
         cp -L "$GITHUB_WORKSPACE/sdl3-local/lib/libSDL3.so.0" build/release-linux-$BIN_ARCH/
         tar -C build/release-linux-$BIN_ARCH -cf staging/engine/linux-$BIN_ARCH.tar \
-          ioquakelive.$BIN_ARCH ioquakelive-vulkan.$BIN_ARCH opengl2$BIN_ARCH.so opengl1$BIN_ARCH.so vulkan$BIN_ARCH.so libSDL3.so.0
+          quakezero.$BIN_ARCH quakezero-vulkan.$BIN_ARCH opengl2$BIN_ARCH.so opengl1$BIN_ARCH.so vulkan$BIN_ARCH.so libSDL3.so.0
     - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
       with:
         name: libs-linux-${{ matrix.arch }}
@@ -118,13 +118,13 @@ jobs:
       if: github.event_name == 'push' && (startsWith(github.event.head_commit.message, 'release:') || startsWith(github.event.head_commit.message, 'prerelease:'))
       shell: bash
       env:
-        OFFICIAL_MASTER: ${{ secrets.IOQL_OFFICIAL_MASTER }}
+        OFFICIAL_MASTER: ${{ secrets.QZ_OFFICIAL_MASTER }}
       run: |
         if [ -n "$OFFICIAL_MASTER" ]; then
           VERSION=$(sed -n 's/^#define PRODUCT_VERSION "\(.*\)"/\1/p' code/qcommon/q_shared.h)
           KEY=$(printf '%s' "$VERSION" | openssl dgst -sha256 -hmac "$OFFICIAL_MASTER" -r | cut -d' ' -f1)
           echo "::add-mask::$KEY"
-          printf '#define IOQL_BUILD_KEY "%s"\n' "$KEY" > code/qcommon/official_key.h
+          printf '#define QZ_BUILD_KEY "%s"\n' "$KEY" > code/qcommon/official_key.h
         fi
     - name: Install Dependencies
       run: brew install freetype libogg libvorbis
@@ -194,9 +194,9 @@ jobs:
       if: env.CERT_B64 != ''
       run: |
         set -euo pipefail
-        for dylib in build/release-darwin-arm64/baseq3/cgamearm64.dylib \
-                     build/release-darwin-arm64/baseq3/qagamearm64.dylib \
-                     build/release-darwin-arm64/baseq3/uiarm64.dylib; do
+        for dylib in build/release-darwin-arm64/baseqz/cgamearm64.dylib \
+                     build/release-darwin-arm64/baseqz/qagamearm64.dylib \
+                     build/release-darwin-arm64/baseqz/uiarm64.dylib; do
           codesign --force --options runtime --timestamp \
             --sign "$IDENTITY" "$dylib"
           codesign --verify --strict --verbose=2 "$dylib"
@@ -205,12 +205,12 @@ jobs:
     - name: Stage build outputs
       run: |
         mkdir -p staging/libs staging/engine-raw
-        cp build/release-darwin-arm64/baseq3/cgamearm64.dylib  staging/libs/
-        cp build/release-darwin-arm64/baseq3/qagamearm64.dylib staging/libs/
-        cp build/release-darwin-arm64/baseq3/uiarm64.dylib     staging/libs/
+        cp build/release-darwin-arm64/baseqz/cgamearm64.dylib  staging/libs/
+        cp build/release-darwin-arm64/baseqz/qagamearm64.dylib staging/libs/
+        cp build/release-darwin-arm64/baseqz/uiarm64.dylib     staging/libs/
         cp "$GITHUB_WORKSPACE/sdl3-local/lib/libSDL3.0.dylib" build/release-darwin-arm64/
         tar -C build/release-darwin-arm64 -cf staging/engine-raw/raw-macos-engine.tar \
-          ioquakelive.arm64 opengl2arm64.dylib opengl1arm64.dylib vulkanarm64.dylib libSDL3.0.dylib
+          quakezero.arm64 opengl2arm64.dylib opengl1arm64.dylib vulkanarm64.dylib libSDL3.0.dylib
     - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
       with:
         name: libs-macos-arm64
@@ -240,30 +240,30 @@ jobs:
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         pattern: libs-*
-        path: iobin-stage
+        path: qzbin-stage
         merge-multiple: true
-    - name: Build universal iobin.pk3
+    - name: Build universal qzbin.pk3
       run: |
-        mkdir -p shared/baseq3
+        mkdir -p shared/baseqz
         python3 code/tools/make_deterministic_pk3.py \
-          --input iobin-stage \
-          --output shared/baseq3/iobin.pk3
-        shasum -a 256 shared/baseq3/iobin.pk3
+          --input qzbin-stage \
+          --output shared/baseqz/qzbin.pk3
+        shasum -a 256 shared/baseqz/qzbin.pk3
     - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
       with:
-        name: iobin-pk3
-        path: shared/baseq3/iobin.pk3
+        name: qzbin-pk3
+        path: shared/baseqz/qzbin.pk3
         retention-days: 2
     - name: Build deterministic pak01.pk3
       run: |
         python3 code/tools/make_deterministic_pk3.py \
           --input content/pak01 \
-          --output shared/baseq3/pak01.pk3
-        shasum -a 256 shared/baseq3/pak01.pk3
+          --output shared/baseqz/pak01.pk3
+        shasum -a 256 shared/baseqz/pak01.pk3
     - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
       with:
         name: pak01-pk3
-        path: shared/baseq3/pak01.pk3
+        path: shared/baseqz/pak01.pk3
         retention-days: 2
     - name: Download raw macOS engine binaries
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -272,9 +272,9 @@ jobs:
         path: raw-macos-engine
     - name: Unpack raw engine binaries into build tree
       run: |
-        mkdir -p build/release-darwin-arm64/baseq3
+        mkdir -p build/release-darwin-arm64/baseqz
         tar -xf raw-macos-engine/raw-macos-engine.tar -C build/release-darwin-arm64
-        cp shared/baseq3/pak01.pk3 build/release-darwin-arm64/baseq3/pak01.pk3
+        cp shared/baseqz/pak01.pk3 build/release-darwin-arm64/baseqz/pak01.pk3
         ls -l build/release-darwin-arm64/
     - name: Fetch MoltenVK
       env:
@@ -322,7 +322,7 @@ jobs:
 
     - name: Create App Bundle
       env:
-        PREBUILT_IOBIN_PK3: ${{ github.workspace }}/shared/baseq3/iobin.pk3
+        PREBUILT_QZBIN_PK3: ${{ github.workspace }}/shared/baseqz/qzbin.pk3
       run: |
         chmod +x make-macosx-app.sh
         ./make-macosx-app.sh release arm64
@@ -330,19 +330,19 @@ jobs:
     - name: Verify bundled pk3s
       run: |
         set -euo pipefail
-        APP=build/release-darwin-arm64/ioquakelive.app
-        BASE="$APP/Contents/Resources/baseq3"
+        APP=build/release-darwin-arm64/quakezero.app
+        BASE="$APP/Contents/Resources/baseqz"
         echo "Listing $BASE:"
         ls -la "$BASE" || { echo "ERROR: $BASE does not exist" >&2; exit 1; }
         missing=0
-        for pk3 in iobin.pk3 pak01.pk3; do
+        for pk3 in qzbin.pk3 pak01.pk3; do
           if [ ! -f "$BASE/$pk3" ]; then
             echo "ERROR: $BASE/$pk3 is missing from the .app bundle" >&2
             missing=1
           fi
         done
         [ "$missing" -eq 0 ] || exit 1
-        shasum -a 256 "$BASE/iobin.pk3" "$BASE/pak01.pk3"
+        shasum -a 256 "$BASE/qzbin.pk3" "$BASE/pak01.pk3"
         echo "Listing $APP/Contents/Frameworks:"
         ls -la "$APP/Contents/Frameworks"
 
@@ -354,7 +354,7 @@ jobs:
         set -euo pipefail
         echo "Signing with: $IDENTITY"
 
-        APP=build/release-darwin-arm64/ioquakelive.app
+        APP=build/release-darwin-arm64/quakezero.app
 
         find "$APP" -type f \( -name "*.dylib" -o -name "*.so" \) -print0 \
           | while IFS= read -r -d '' lib; do
@@ -384,10 +384,10 @@ jobs:
       run: |
         set -euo pipefail
         echo "$KEY_P8" | base64 -d > AuthKey.p8
-        APP=build/release-darwin-arm64/ioquakelive.app
-        ditto -c -k --keepParent "$APP" ioquakelive-notarise.zip
+        APP=build/release-darwin-arm64/quakezero.app
+        ditto -c -k --keepParent "$APP" quakezero-notarise.zip
 
-        SUBMIT_OUT="$(xcrun notarytool submit ioquakelive-notarise.zip \
+        SUBMIT_OUT="$(xcrun notarytool submit quakezero-notarise.zip \
           --key AuthKey.p8 --key-id "$KEY_ID" --issuer "$KEY_ISSUER" \
           --wait 2>&1 | tee /dev/stderr)"
         SUBMIT_ID="$(echo "$SUBMIT_OUT" | awk '/^  id:/ {print $2; exit}')"
@@ -402,7 +402,7 @@ jobs:
           echo "----- end notarisation log -----"
         fi
 
-        rm -f AuthKey.p8 ioquakelive-notarise.zip
+        rm -f AuthKey.p8 quakezero-notarise.zip
 
         if [ "$STATUS" != "Accepted" ]; then
           echo "ERROR: notarisation status was '$STATUS', expected 'Accepted'" >&2
@@ -416,16 +416,16 @@ jobs:
       run: |
         set -euo pipefail
         mkdir -p staging/engine
-        tar -C build/release-darwin-arm64 -cf staging/engine/ioquakelive.app.tar ioquakelive.app
-        BASE="ioquakelive.app/Contents/Resources/baseq3"
-        for pk3 in iobin.pk3 pak01.pk3; do
-          if ! tar -tf staging/engine/ioquakelive.app.tar "$BASE/$pk3" >/dev/null 2>&1; then
-            echo "ERROR: $BASE/$pk3 missing from staged ioquakelive.app.tar" >&2
+        tar -C build/release-darwin-arm64 -cf staging/engine/quakezero.app.tar quakezero.app
+        BASE="quakezero.app/Contents/Resources/baseqz"
+        for pk3 in qzbin.pk3 pak01.pk3; do
+          if ! tar -tf staging/engine/quakezero.app.tar "$BASE/$pk3" >/dev/null 2>&1; then
+            echo "ERROR: $BASE/$pk3 missing from staged quakezero.app.tar" >&2
             exit 1
           fi
         done
-        tar -xOf staging/engine/ioquakelive.app.tar "$BASE/iobin.pk3" | shasum -a 256
-        tar -xOf staging/engine/ioquakelive.app.tar "$BASE/pak01.pk3" | shasum -a 256
+        tar -xOf staging/engine/quakezero.app.tar "$BASE/qzbin.pk3" | shasum -a 256
+        tar -xOf staging/engine/quakezero.app.tar "$BASE/pak01.pk3" | shasum -a 256
     - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
       with:
         name: engine-macos-arm64
@@ -454,13 +454,13 @@ jobs:
       if: github.event_name == 'push' && (startsWith(github.event.head_commit.message, 'release:') || startsWith(github.event.head_commit.message, 'prerelease:'))
       shell: bash
       env:
-        OFFICIAL_MASTER: ${{ secrets.IOQL_OFFICIAL_MASTER }}
+        OFFICIAL_MASTER: ${{ secrets.QZ_OFFICIAL_MASTER }}
       run: |
         if [ -n "$OFFICIAL_MASTER" ]; then
           VERSION=$(sed -n 's/^#define PRODUCT_VERSION "\(.*\)"/\1/p' code/qcommon/q_shared.h)
           KEY=$(printf '%s' "$VERSION" | openssl dgst -sha256 -hmac "$OFFICIAL_MASTER" -r | cut -d' ' -f1)
           echo "::add-mask::$KEY"
-          printf '#define IOQL_BUILD_KEY "%s"\n' "$KEY" > code/qcommon/official_key.h
+          printf '#define QZ_BUILD_KEY "%s"\n' "$KEY" > code/qcommon/official_key.h
         fi
 
     - name: Add MSBuild to PATH
@@ -506,16 +506,16 @@ jobs:
     - name: Build Solution
       env:
         NASM: C:\Program Files\NASM\nasm.exe
-      run: msbuild misc/msvc/ioquakelive.sln /p:Configuration=Release /p:Platform=${{ matrix.platform }} /p:PlatformToolset=v145 /m
+      run: msbuild misc/msvc/quakezero.sln /p:Configuration=Release /p:Platform=${{ matrix.platform }} /p:PlatformToolset=v145 /m
 
     - name: Stage build outputs
       shell: pwsh
       run: |
         New-Item -ItemType Directory -Force -Path staging/libs   | Out-Null
         New-Item -ItemType Directory -Force -Path staging/engine | Out-Null
-        Copy-Item build/Release/${{ matrix.dir }}/baseq3/cgame${{ matrix.arch }}.dll  staging/libs/
-        Copy-Item build/Release/${{ matrix.dir }}/baseq3/qagame${{ matrix.arch }}.dll staging/libs/
-        Copy-Item build/Release/${{ matrix.dir }}/baseq3/ui${{ matrix.arch }}.dll     staging/libs/
+        Copy-Item build/Release/${{ matrix.dir }}/baseqz/cgame${{ matrix.arch }}.dll  staging/libs/
+        Copy-Item build/Release/${{ matrix.dir }}/baseqz/qagame${{ matrix.arch }}.dll staging/libs/
+        Copy-Item build/Release/${{ matrix.dir }}/baseqz/ui${{ matrix.arch }}.dll     staging/libs/
         Copy-Item build/Release/${{ matrix.dir }}/*.exe staging/engine/
         Copy-Item build/Release/${{ matrix.dir }}/*.dll staging/engine/
     - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -551,27 +551,27 @@ jobs:
       run: |
         for tar in engines/engine-linux-x86_64/linux-x86_64.tar \
                    engines/engine-linux-arm64/linux-arm64.tar \
-                   engines/engine-macos-arm64/ioquakelive.app.tar; do
+                   engines/engine-macos-arm64/quakezero.app.tar; do
           if [ -f "$tar" ]; then
             tar -xf "$tar" -C "$(dirname "$tar")"
             rm "$tar"
           fi
         done
-        ls -l engines/engine-linux-x86_64/ioquakelive.x86_64
-        ls -l engines/engine-linux-arm64/ioquakelive.arm64
-        ls -l engines/engine-macos-arm64/ioquakelive.app/Contents/MacOS/
-    - name: Download universal iobin.pk3
+        ls -l engines/engine-linux-x86_64/quakezero.x86_64
+        ls -l engines/engine-linux-arm64/quakezero.arm64
+        ls -l engines/engine-macos-arm64/quakezero.app/Contents/MacOS/
+    - name: Download universal qzbin.pk3
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
-        name: iobin-pk3
-        path: shared/baseq3/
+        name: qzbin-pk3
+        path: shared/baseqz/
     - name: Download deterministic pak01.pk3
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         name: pak01-pk3
-        path: shared/baseq3/
+        path: shared/baseqz/
     - name: Verify shared artifact hashes
-      run: sha256sum shared/baseq3/iobin.pk3 shared/baseq3/pak01.pk3
+      run: sha256sum shared/baseqz/qzbin.pk3 shared/baseqz/pak01.pk3
     - name: Place the launcher
       env:
         MSG: ${{ github.event.head_commit.message }}
@@ -628,19 +628,19 @@ jobs:
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         pattern: libs-windows-*
-        path: iobin-stage
+        path: qzbin-stage
         merge-multiple: true
-    - name: Build iobin.pk3
+    - name: Build qzbin.pk3
       run: |
-        mkdir -p shared/baseq3
+        mkdir -p shared/baseqz
         python3 code/tools/make_deterministic_pk3.py \
-          --input iobin-stage \
-          --output shared/baseq3/iobin.pk3
+          --input qzbin-stage \
+          --output shared/baseqz/qzbin.pk3
     - name: Build deterministic pak01.pk3
       run: |
         python3 code/tools/make_deterministic_pk3.py \
           --input content/pak01 \
-          --output shared/baseq3/pak01.pk3
+          --output shared/baseqz/pak01.pk3
     - name: Download engine artifacts
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:

@@ -190,7 +190,7 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_GAME, "Auto Record Actions", "cg_autoaction", ST_SELECT, 0.0f, 3.0f, 0.0f, stOpts_cg_autoaction, 4, "Automated actions to archive match results.", 1},
     {ST_TAB_GAME, "Record Every Map", "cl_autorecorddemo", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Keep a demo of every map you play, even with Auto Record Actions on None. stoprecord pauses it until the next map.", 1},
     {ST_TAB_GAME, "Recording Message", "cl_demorecordmessage", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_cl_demorecordmessage, 3, "Display the verbose demo recording message while recording.", 1},
-    {ST_TAB_GAME, "Config per Mode", "cl_gametypeconfig", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Automatically runs a config for the current game mode when loading a map, if one exists in baseq3 (e.g. ca.cfg or duel.cfg).", 1},
+    {ST_TAB_GAME, "Config per Mode", "cl_gametypeconfig", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Automatically runs a config for the current game mode when loading a map, if one exists in baseqz (e.g. ca.cfg or duel.cfg).", 1},
     {ST_TAB_GAME, "Enable Console", "com_allowconsole", ST_BOOL, 0.0f, 2.0f, 0.0f, NULL, 0, "Enable the ability to easily lower the console with the ~ key", 1},
     {ST_TAB_GAME, "Allow Console Chat", "cl_allowconsolechat", ST_BOOL, 0.0f, 0.0f, 0.0f, NULL, 0, "Enable the ability to chat in the console without the use of the 'say' command.", 1},
     {ST_TAB_GAME, "Teammate Indicators", "cg_teammatenames", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_cg_teammatenames, 3, "Names over your teammates, with their health and armor. Targeted shows them only near your crosshair.", 1},

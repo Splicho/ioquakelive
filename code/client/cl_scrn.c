@@ -270,7 +270,7 @@ void SCR_DrawDemoRecording(void) {
 
 static void SCR_DrawLicense(void) {
     static const vec4_t strip = {0.72f, 0.09f, 0.09f, 0.94f};
-    static const char* text = "This Steam account doesn't own Quake Live. ioquakezero needs it in your Steam library.";
+    static const char* text = "This Steam account doesn't own Quake Live. Quake Zero needs it in your Steam library.";
     float h, size, extents[5], width;
     int y;
 

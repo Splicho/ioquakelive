@@ -1,6 +1,6 @@
 /*
 ===========================================================================
-Copyright (C) 2026 ioquakelive contributors
+Copyright (C) 2026 Quake Zero contributors
 
 This file is part of Quake III Arena source code.
 

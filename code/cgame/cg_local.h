@@ -387,7 +387,7 @@ typedef struct {
     char clanTag[MAX_QPATH];
     char clanName[MAX_QPATH];
     char country[MAX_QPATH];
-    qboolean ioql;
+    qboolean qz;
     team_t team;
     uint64_t steamId;
     qhandle_t avatar;
@@ -1331,7 +1331,7 @@ typedef struct {
     qhandle_t cmdLeftShader;
     qhandle_t voiceWindowShader;
     qhandle_t scoreMutedShader;
-    qhandle_t ioqlBadgeShader;
+    qhandle_t qzBadgeShader;
     qhandle_t scoreSpeakingShader;
 
     qhandle_t iceShardModel;
@@ -1376,8 +1376,8 @@ typedef struct {
     int processedSnapshotNum;
 
     qboolean localServer;
-    qboolean ioqlServer;
-    int ioqlVersion;
+    qboolean qzServer;
+    int qzVersion;
 
     gametype_t gametype;
     int teamsize;

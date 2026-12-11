@@ -1,6 +1,6 @@
 /*
 ===========================================================================
-Copyright (C) 2026 ioquakelive contributors
+Copyright (C) 2026 Quake Zero contributors
 
 This file is part of Quake III Arena source code.
 
@@ -23,7 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "snd_local.h"
 
 #define HRTF_FILE "sound/hrtf/kemar.hrtf"
-#define HRTF_MAGIC "IOQLHRTF"
+#define HRTF_MAGIC "QZROHRTF"
 #define HRTF_HEADER 48
 #define HRTF_MAX_TAPS 128
 #define HRTF_MAX_DELAY 64

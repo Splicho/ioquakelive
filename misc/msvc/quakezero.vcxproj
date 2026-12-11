@@ -28,7 +28,7 @@
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <ProjectGuid>{81CB51C4-B434-4E12-B69B-BAEE102F2852}</ProjectGuid>
-    <ProjectName>ioquakelive</ProjectName>
+    <ProjectName>quakezero</ProjectName>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
@@ -184,11 +184,11 @@
       </ImageHasSafeExceptionHandlers>
     </Link>
     <PostBuildEvent>
-      <Message>Copying dependency DLLs and making iobin pk3</Message>
+      <Message>Copying dependency DLLs and making qzbin pk3</Message>
       <Command>copy /Y "..\..\code\libs\win32\SDL3.dll" "$(OutDir)" 2&gt;nul
 copy /Y "..\..\code\libs\win32\libvorbis.dll" "$(OutDir)" 2&gt;nul
 copy /Y "..\..\code\libs\win32\libvorbisfile.dll" "$(OutDir)" 2&gt;nul
-copy /Y "$(TargetPath)" "$(TargetDir)$(TargetName.Replace('ioquakelive', 'ioquakelive-vulkan'))$(TargetExt)"
+copy /Y "$(TargetPath)" "$(TargetDir)$(TargetName.Replace('quakezero', 'quakezero-vulkan'))$(TargetExt)"
 powershell.exe -NoLogo -ExecutionPolicy Bypass -File "..\..\code\tools\Make-BinPk3.ps1" "$(TargetDir)"
 powershell.exe -NoLogo -ExecutionPolicy Bypass -File "..\..\code\tools\Make-Pak01Pk3.ps1" "$(TargetDir)"</Command>
     </PostBuildEvent>
@@ -240,11 +240,11 @@ powershell.exe -NoLogo -ExecutionPolicy Bypass -File "..\..\code\tools\Make-Pak0
       <ImageHasSafeExceptionHandlers>true</ImageHasSafeExceptionHandlers>
     </Link>
     <PostBuildEvent>
-      <Message>Copying dependency DLLs and making iobin pk3</Message>
+      <Message>Copying dependency DLLs and making qzbin pk3</Message>
       <Command>copy /Y "..\..\code\libs\win32\SDL3.dll" "$(OutDir)" 2&gt;nul
 copy /Y "..\..\code\libs\win32\libvorbis.dll" "$(OutDir)" 2&gt;nul
 copy /Y "..\..\code\libs\win32\libvorbisfile.dll" "$(OutDir)" 2&gt;nul
-copy /Y "$(TargetPath)" "$(TargetDir)$(TargetName.Replace('ioquakelive', 'ioquakelive-vulkan'))$(TargetExt)"
+copy /Y "$(TargetPath)" "$(TargetDir)$(TargetName.Replace('quakezero', 'quakezero-vulkan'))$(TargetExt)"
 powershell.exe -NoLogo -ExecutionPolicy Bypass -File "..\..\code\tools\Make-BinPk3.ps1" "$(TargetDir)"
 powershell.exe -NoLogo -ExecutionPolicy Bypass -File "..\..\code\tools\Make-Pak01Pk3.ps1" "$(TargetDir)"</Command>
     </PostBuildEvent>
@@ -294,11 +294,11 @@ powershell.exe -NoLogo -ExecutionPolicy Bypass -File "..\..\code\tools\Make-Pak0
       <DataExecutionPrevention />
     </Link>
     <PostBuildEvent>
-      <Message>Copying dependency DLLs and making iobin pk3</Message>
+      <Message>Copying dependency DLLs and making qzbin pk3</Message>
       <Command>copy /Y "..\..\code\libs\win64\SDL3.dll" "$(OutDir)" 2&gt;nul
 copy /Y "..\..\code\libs\win64\libvorbis.dll" "$(OutDir)" 2&gt;nul
 copy /Y "..\..\code\libs\win64\libvorbisfile.dll" "$(OutDir)" 2&gt;nul
-copy /Y "$(TargetPath)" "$(TargetDir)$(TargetName.Replace('ioquakelive', 'ioquakelive-vulkan'))$(TargetExt)"
+copy /Y "$(TargetPath)" "$(TargetDir)$(TargetName.Replace('quakezero', 'quakezero-vulkan'))$(TargetExt)"
 powershell.exe -NoLogo -ExecutionPolicy Bypass -File "..\..\code\tools\Make-BinPk3.ps1" "$(TargetDir)"
 powershell.exe -NoLogo -ExecutionPolicy Bypass -File "..\..\code\tools\Make-Pak01Pk3.ps1" "$(TargetDir)"</Command>
     </PostBuildEvent>
@@ -348,11 +348,11 @@ powershell.exe -NoLogo -ExecutionPolicy Bypass -File "..\..\code\tools\Make-Pak0
       <DataExecutionPrevention />
     </Link>
     <PostBuildEvent>
-      <Message>Copying dependency DLLs and making iobin pk3</Message>
+      <Message>Copying dependency DLLs and making qzbin pk3</Message>
       <Command>copy /Y "..\..\code\libs\winarm64\SDL3.dll" "$(OutDir)" 2&gt;nul
 copy /Y "..\..\code\libs\winarm64\libvorbis.dll" "$(OutDir)" 2&gt;nul
 copy /Y "..\..\code\libs\winarm64\libvorbisfile.dll" "$(OutDir)" 2&gt;nul
-copy /Y "$(TargetPath)" "$(TargetDir)$(TargetName.Replace('ioquakelive', 'ioquakelive-vulkan'))$(TargetExt)"
+copy /Y "$(TargetPath)" "$(TargetDir)$(TargetName.Replace('quakezero', 'quakezero-vulkan'))$(TargetExt)"
 powershell.exe -NoLogo -ExecutionPolicy Bypass -File "..\..\code\tools\Make-BinPk3.ps1" "$(TargetDir)"
 powershell.exe -NoLogo -ExecutionPolicy Bypass -File "..\..\code\tools\Make-Pak01Pk3.ps1" "$(TargetDir)"</Command>
     </PostBuildEvent>
@@ -419,11 +419,11 @@ powershell.exe -NoLogo -ExecutionPolicy Bypass -File "..\..\code\tools\Make-Pak0
       <DataExecutionPrevention />
     </Link>
     <PostBuildEvent>
-      <Message>Copying dependency DLLs and making iobin pk3</Message>
+      <Message>Copying dependency DLLs and making qzbin pk3</Message>
       <Command>copy /Y "..\..\code\libs\win64\SDL3.dll" "$(OutDir)" 2&gt;nul
 copy /Y "..\..\code\libs\win64\libvorbis.dll" "$(OutDir)" 2&gt;nul
 copy /Y "..\..\code\libs\win64\libvorbisfile.dll" "$(OutDir)" 2&gt;nul
-copy /Y "$(TargetPath)" "$(TargetDir)$(TargetName.Replace('ioquakelive', 'ioquakelive-vulkan'))$(TargetExt)"
+copy /Y "$(TargetPath)" "$(TargetDir)$(TargetName.Replace('quakezero', 'quakezero-vulkan'))$(TargetExt)"
 powershell.exe -NoLogo -ExecutionPolicy Bypass -File "..\..\code\tools\Make-BinPk3.ps1" "$(TargetDir)"
 powershell.exe -NoLogo -ExecutionPolicy Bypass -File "..\..\code\tools\Make-Pak01Pk3.ps1" "$(TargetDir)"</Command>
     </PostBuildEvent>
@@ -472,11 +472,11 @@ powershell.exe -NoLogo -ExecutionPolicy Bypass -File "..\..\code\tools\Make-Pak0
       <DataExecutionPrevention />
     </Link>
     <PostBuildEvent>
-      <Message>Copying dependency DLLs and making iobin pk3</Message>
+      <Message>Copying dependency DLLs and making qzbin pk3</Message>
       <Command>copy /Y "..\..\code\libs\winarm64\SDL3.dll" "$(OutDir)" 2&gt;nul
 copy /Y "..\..\code\libs\winarm64\libvorbis.dll" "$(OutDir)" 2&gt;nul
 copy /Y "..\..\code\libs\winarm64\libvorbisfile.dll" "$(OutDir)" 2&gt;nul
-copy /Y "$(TargetPath)" "$(TargetDir)$(TargetName.Replace('ioquakelive', 'ioquakelive-vulkan'))$(TargetExt)"
+copy /Y "$(TargetPath)" "$(TargetDir)$(TargetName.Replace('quakezero', 'quakezero-vulkan'))$(TargetExt)"
 powershell.exe -NoLogo -ExecutionPolicy Bypass -File "..\..\code\tools\Make-BinPk3.ps1" "$(TargetDir)"
 powershell.exe -NoLogo -ExecutionPolicy Bypass -File "..\..\code\tools\Make-Pak01Pk3.ps1" "$(TargetDir)"</Command>
     </PostBuildEvent>

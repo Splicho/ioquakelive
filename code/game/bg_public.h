@@ -836,10 +836,10 @@ void BG_TouchJumpPad(playerState_t* ps, entityState_t* jumppad);
 
 void BG_PlayerStateToEntityState(playerState_t* ps, entityState_t* s, qboolean snap);
 
-#define IOQL_STEPS_VERSION 10007
-#define IOQL_CADMG_VERSION 20106
+#define QZ_STEPS_VERSION 10007
+#define QZ_CADMG_VERSION 20106
 
-int BG_IoqlVersion(const char* s);
+int BG_QzVersion(const char* s);
 
 qboolean BG_PlayerTouchesItem(playerState_t* ps, entityState_t* item, int atTime, int itemHeight);
 

@@ -1,4 +1,4 @@
-ioqlOutline0
+qzOutline0
 {
 	nopicmip
 	cull back
@@ -9,7 +9,7 @@ ioqlOutline0
 	}
 }
 
-ioqlOutline1
+qzOutline1
 {
 	nopicmip
 	cull back
@@ -20,7 +20,7 @@ ioqlOutline1
 	}
 }
 
-ioqlOutline2
+qzOutline2
 {
 	nopicmip
 	cull back
@@ -31,7 +31,7 @@ ioqlOutline2
 	}
 }
 
-ioqlOutline3
+qzOutline3
 {
 	nopicmip
 	cull back
@@ -42,7 +42,7 @@ ioqlOutline3
 	}
 }
 
-ioqlOutline4
+qzOutline4
 {
 	nopicmip
 	cull back
@@ -53,7 +53,7 @@ ioqlOutline4
 	}
 }
 
-ioqlOutline5
+qzOutline5
 {
 	nopicmip
 	cull back
@@ -64,7 +64,7 @@ ioqlOutline5
 	}
 }
 
-ioqlOutline6
+qzOutline6
 {
 	nopicmip
 	cull back
@@ -75,7 +75,7 @@ ioqlOutline6
 	}
 }
 
-ioqlOutline7
+qzOutline7
 {
 	nopicmip
 	cull back
@@ -86,7 +86,7 @@ ioqlOutline7
 	}
 }
 
-ioqlOutlineS0
+qzOutlineS0
 {
 	nopicmip
 	cull back
@@ -97,7 +97,7 @@ ioqlOutlineS0
 	}
 }
 
-ioqlOutlineS1
+qzOutlineS1
 {
 	nopicmip
 	cull back
@@ -108,7 +108,7 @@ ioqlOutlineS1
 	}
 }
 
-ioqlOutlineS2
+qzOutlineS2
 {
 	nopicmip
 	cull back
@@ -119,7 +119,7 @@ ioqlOutlineS2
 	}
 }
 
-ioqlOutlineS3
+qzOutlineS3
 {
 	nopicmip
 	cull back
@@ -130,7 +130,7 @@ ioqlOutlineS3
 	}
 }
 
-ioqlOutlineS4
+qzOutlineS4
 {
 	nopicmip
 	cull back
@@ -141,7 +141,7 @@ ioqlOutlineS4
 	}
 }
 
-ioqlOutlineS5
+qzOutlineS5
 {
 	nopicmip
 	cull back
@@ -152,7 +152,7 @@ ioqlOutlineS5
 	}
 }
 
-ioqlOutlineS6
+qzOutlineS6
 {
 	nopicmip
 	cull back
@@ -163,7 +163,7 @@ ioqlOutlineS6
 	}
 }
 
-ioqlOutlineS7
+qzOutlineS7
 {
 	nopicmip
 	cull back
@@ -174,7 +174,7 @@ ioqlOutlineS7
 	}
 }
 
-ioqlOutlineS8
+qzOutlineS8
 {
 	nopicmip
 	cull back
@@ -185,7 +185,7 @@ ioqlOutlineS8
 	}
 }
 
-ioqlOutlineS9
+qzOutlineS9
 {
 	nopicmip
 	cull back
@@ -196,7 +196,7 @@ ioqlOutlineS9
 	}
 }
 
-ioqlOutlineS10
+qzOutlineS10
 {
 	nopicmip
 	cull back
@@ -207,7 +207,7 @@ ioqlOutlineS10
 	}
 }
 
-ioqlOutlineS11
+qzOutlineS11
 {
 	nopicmip
 	cull back
@@ -218,7 +218,7 @@ ioqlOutlineS11
 	}
 }
 
-ioqlOutlineS12
+qzOutlineS12
 {
 	nopicmip
 	cull back
@@ -229,7 +229,7 @@ ioqlOutlineS12
 	}
 }
 
-ioqlOutlineS13
+qzOutlineS13
 {
 	nopicmip
 	cull back
@@ -240,7 +240,7 @@ ioqlOutlineS13
 	}
 }
 
-ioqlOutlineS14
+qzOutlineS14
 {
 	nopicmip
 	cull back
@@ -251,7 +251,7 @@ ioqlOutlineS14
 	}
 }
 
-ioqlOutlineS15
+qzOutlineS15
 {
 	nopicmip
 	cull back
@@ -262,7 +262,7 @@ ioqlOutlineS15
 	}
 }
 
-ioqlOutlineS16
+qzOutlineS16
 {
 	nopicmip
 	cull back
@@ -273,7 +273,7 @@ ioqlOutlineS16
 	}
 }
 
-ioqlOutlineS17
+qzOutlineS17
 {
 	nopicmip
 	cull back
@@ -284,7 +284,7 @@ ioqlOutlineS17
 	}
 }
 
-ioqlOutlineS18
+qzOutlineS18
 {
 	nopicmip
 	cull back
@@ -295,7 +295,7 @@ ioqlOutlineS18
 	}
 }
 
-ioqlOutlineS19
+qzOutlineS19
 {
 	nopicmip
 	cull back
@@ -306,7 +306,7 @@ ioqlOutlineS19
 	}
 }
 
-ioqlOutlineS20
+qzOutlineS20
 {
 	nopicmip
 	cull back
@@ -317,7 +317,7 @@ ioqlOutlineS20
 	}
 }
 
-ioqlOutlineS21
+qzOutlineS21
 {
 	nopicmip
 	cull back
@@ -328,7 +328,7 @@ ioqlOutlineS21
 	}
 }
 
-ioqlOutlineS22
+qzOutlineS22
 {
 	nopicmip
 	cull back
@@ -339,7 +339,7 @@ ioqlOutlineS22
 	}
 }
 
-ioqlOutlineS23
+qzOutlineS23
 {
 	nopicmip
 	cull back
@@ -350,7 +350,7 @@ ioqlOutlineS23
 	}
 }
 
-ioqlOutlineS24
+qzOutlineS24
 {
 	nopicmip
 	cull back
@@ -361,7 +361,7 @@ ioqlOutlineS24
 	}
 }
 
-ioqlOutlineS25
+qzOutlineS25
 {
 	nopicmip
 	cull back
@@ -372,7 +372,7 @@ ioqlOutlineS25
 	}
 }
 
-ioqlOutlineS26
+qzOutlineS26
 {
 	nopicmip
 	cull back
@@ -383,7 +383,7 @@ ioqlOutlineS26
 	}
 }
 
-ioqlOutlineS27
+qzOutlineS27
 {
 	nopicmip
 	cull back
@@ -394,7 +394,7 @@ ioqlOutlineS27
 	}
 }
 
-ioqlOutlineS28
+qzOutlineS28
 {
 	nopicmip
 	cull back
@@ -405,7 +405,7 @@ ioqlOutlineS28
 	}
 }
 
-ioqlOutlineS29
+qzOutlineS29
 {
 	nopicmip
 	cull back
@@ -416,7 +416,7 @@ ioqlOutlineS29
 	}
 }
 
-ioqlOutlineS30
+qzOutlineS30
 {
 	nopicmip
 	cull back
@@ -427,7 +427,7 @@ ioqlOutlineS30
 	}
 }
 
-ioqlOutlineS31
+qzOutlineS31
 {
 	nopicmip
 	cull back

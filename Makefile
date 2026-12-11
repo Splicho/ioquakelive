@@ -95,11 +95,11 @@ endif
 export CROSS_COMPILING
 
 ifndef CLIENTBIN
-CLIENTBIN=ioquakelive
+CLIENTBIN=quakezero
 endif
 
 ifndef BASEGAME
-BASEGAME=baseq3
+BASEGAME=baseqz
 endif
 
 ifndef BASEGAME_CFLAGS
@@ -923,7 +923,7 @@ ifneq ($(BUILD_GAME_SO),0)
       $(B)/$(BASEGAME)/cgame$(SHLIBNAME) \
       $(B)/$(BASEGAME)/qagame$(SHLIBNAME) \
       $(B)/$(BASEGAME)/ui$(SHLIBNAME) \
-      $(B)/$(BASEGAME)/iobin.pk3 \
+      $(B)/$(BASEGAME)/qzbin.pk3 \
       $(B)/$(BASEGAME)/pak01.pk3
   endif
 endif
@@ -2187,16 +2187,16 @@ $(B)/$(BASEGAME)/ui$(SHLIBNAME): $(Q3UIOBJ)
 	$(echo_cmd) "LD $@"
 	$(Q)$(CC) $(CFLAGS) $(SHLIBLDFLAGS) -o $@ $(Q3UIOBJ)
 
-IOBIN_PK3 = $(B)/$(BASEGAME)/iobin.pk3
+QZBIN_PK3 = $(B)/$(BASEGAME)/qzbin.pk3
 GAME_SO_TARGETS = \
   $(B)/$(BASEGAME)/cgame$(SHLIBNAME) \
   $(B)/$(BASEGAME)/qagame$(SHLIBNAME) \
   $(B)/$(BASEGAME)/ui$(SHLIBNAME)
 
-$(IOBIN_PK3): $(GAME_SO_TARGETS)
+$(QZBIN_PK3): $(GAME_SO_TARGETS)
 	$(echo_cmd) "PK3 $@"
 	@rm -f $@
-	$(Q)cd $(B)/$(BASEGAME) && zip -j9 iobin.pk3 cgame$(SHLIBNAME) qagame$(SHLIBNAME) ui$(SHLIBNAME)
+	$(Q)cd $(B)/$(BASEGAME) && zip -j9 qzbin.pk3 cgame$(SHLIBNAME) qagame$(SHLIBNAME) ui$(SHLIBNAME)
 
 PAK01_SRCDIR=content/pak01
 PAK01_PK3 = $(B)/$(BASEGAME)/pak01.pk3

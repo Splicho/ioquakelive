@@ -105,6 +105,22 @@ static void Sys_MoveUpstreamHomePath(const char* appData) {
     }
 }
 
+static void Sys_MoveLegacyDir(const char* parent, const char* oldName, const char* newName) {
+    char oldPath[MAX_OSPATH];
+    char newPath[MAX_OSPATH];
+    DWORD attributes;
+
+    Com_sprintf(oldPath, sizeof(oldPath), "%s%c%s", parent, PATH_SEP, oldName);
+    Com_sprintf(newPath, sizeof(newPath), "%s%c%s", parent, PATH_SEP, newName);
+    if (GetFileAttributesA(newPath) != INVALID_FILE_ATTRIBUTES) {
+        return;
+    }
+    attributes = GetFileAttributesA(oldPath);
+    if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        MoveFileA(oldPath, newPath);
+    }
+}
+
 char* Sys_DefaultHomePath(void) {
     TCHAR szPath[MAX_PATH];
     FARPROC qSHGetFolderPath;
@@ -160,6 +176,9 @@ char* Sys_DefaultCachePath(void) {
     }
     qSHGetFolderPath = GetProcAddress(shfolder, "SHGetFolderPathA");
     if (qSHGetFolderPath && SUCCEEDED(qSHGetFolderPath(NULL, CSIDL_LOCAL_APPDATA, NULL, 0, szPath))) {
+        if (!(com_homepath && com_homepath->string[0])) {
+            Sys_MoveLegacyDir(szPath, HOMEPATH_NAME_LEGACY, HOMEPATH_NAME_WIN);
+        }
         Com_sprintf(cachePath, sizeof(cachePath), "%s%c%s", szPath, PATH_SEP,
                     (com_homepath && com_homepath->string[0]) ? com_homepath->string : HOMEPATH_NAME_WIN);
     }
@@ -457,7 +476,7 @@ qboolean Sys_WebFetch(const char* url, const char* ospath, int maxBytes) {
         return qfalse;
     }
 
-    session = WinHttpOpen(L"ioquakelive", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    session = WinHttpOpen(L"quakezero", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                           WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) {
         return qfalse;
@@ -679,7 +698,7 @@ void* Sys_SharedOpen(const char* name, int size, qboolean create) {
     char full[128];
     void* view;
 
-    Com_sprintf(full, sizeof(full), "Local\\ioql_%s", name);
+    Com_sprintf(full, sizeof(full), "Local\\qz_%s", name);
     sys_sharedHandle = create ? CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, (DWORD)size, full)
                               : OpenFileMappingA(FILE_MAP_ALL_ACCESS, FALSE, full);
     if (!sys_sharedHandle) {
@@ -702,7 +721,7 @@ void Sys_SharedClose(void* view) {
 void* Sys_SignalOpen(const char* name, qboolean create) {
     char full[128];
 
-    Com_sprintf(full, sizeof(full), "Local\\ioql_%s", name);
+    Com_sprintf(full, sizeof(full), "Local\\qz_%s", name);
     return create ? CreateEventA(NULL, FALSE, FALSE, full) : OpenEventA(EVENT_MODIFY_STATE | SYNCHRONIZE, FALSE, full);
 }
 
@@ -1276,6 +1295,17 @@ qboolean Sys_DllExtension(const char* name) {
 
 #define LAUNCHER_WAIT_MS 2000
 
+static qboolean Sys_LauncherAt(const wchar_t* dir, wchar_t* launcher, size_t size) {
+    DWORD attributes;
+
+    if (_snwprintf(launcher, size - 1, L"%ls\\quakezero-launcher.exe", dir) < 0) {
+        return qfalse;
+    }
+    launcher[size - 1] = L'\0';
+    attributes = GetFileAttributesW(launcher);
+    return (qboolean)(attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY));
+}
+
 static qboolean Sys_StartLauncher(const wchar_t* args, DWORD wait) {
     static wchar_t dir[1024], launcher[1024];
     const wchar_t* mode;
@@ -1293,20 +1323,14 @@ static qboolean Sys_StartLauncher(const wchar_t* args, DWORD wait) {
     }
     mode = wcsstr(slash, L"-vulkan") ? L"vulkan" : L"opengl";
     *slash = L'\0';
-    if (_snwprintf(launcher, ARRAY_LEN(launcher) - 1, L"%ls\\ioquakelive-launcher.exe", dir) < 0) {
-        return qfalse;
-    }
-    launcher[ARRAY_LEN(launcher) - 1] = L'\0';
-    n = GetFileAttributesW(launcher);
-    if ((n == INVALID_FILE_ATTRIBUTES || (n & FILE_ATTRIBUTE_DIRECTORY)) && (slash = wcsrchr(dir, L'\\')) && !_wcsicmp(slash + 1, L"bin")) {
-        *slash = L'\0';
-        if (_snwprintf(launcher, ARRAY_LEN(launcher) - 1, L"%ls\\ioquakelive-launcher.exe", dir) < 0) {
+    if (!Sys_LauncherAt(dir, launcher, ARRAY_LEN(launcher))) {
+        if (!(slash = wcsrchr(dir, L'\\')) || _wcsicmp(slash + 1, L"bin")) {
             return qfalse;
         }
-        n = GetFileAttributesW(launcher);
-    }
-    if (n == INVALID_FILE_ATTRIBUTES || (n & FILE_ATTRIBUTE_DIRECTORY)) {
-        return qfalse;
+        *slash = L'\0';
+        if (!Sys_LauncherAt(dir, launcher, ARRAY_LEN(launcher))) {
+            return qfalse;
+        }
     }
     size = wcslen(launcher) + wcslen(args) + 32;
     line = malloc(size * sizeof(wchar_t));
@@ -1335,7 +1359,7 @@ qboolean Sys_LauncherHandoff(int argc, char** argv) {
 
     (void)argc;
     (void)argv;
-    if (GetEnvironmentVariableW(L"IOQUAKELIVE_LAUNCHER", NULL, 0)) {
+    if (GetEnvironmentVariableW(L"QUAKEZERO_LAUNCHER", NULL, 0)) {
         return qfalse;
     }
     if (*p == L'"') {
@@ -1356,7 +1380,7 @@ qboolean Sys_LauncherHandoff(int argc, char** argv) {
 }
 
 void Sys_GameLock(void) {
-    CreateMutexW(NULL, FALSE, L"Local\\ioquakelive-game");
+    CreateMutexW(NULL, FALSE, L"Local\\quakezero-game");
 }
 
 static qboolean sys_launcherOpened;
@@ -1368,7 +1392,7 @@ qboolean Sys_OpenLauncher(void) {
 
 void Sys_ReturnToLauncher(void) {
     wchar_t value[16];
-    DWORD n = GetEnvironmentVariableW(L"IOQUAKELIVE_LAUNCHER", value, ARRAY_LEN(value));
+    DWORD n = GetEnvironmentVariableW(L"QUAKEZERO_LAUNCHER", value, ARRAY_LEN(value));
 
     if (!sys_launcherOpened && n && n < ARRAY_LEN(value) && !wcscmp(value, L"return")) {
         Sys_OpenLauncher();
@@ -1377,7 +1401,7 @@ void Sys_ReturnToLauncher(void) {
 
 qboolean Sys_LauncherJoin(char* out, int size) {
     wchar_t path[MAX_OSPATH];
-    DWORD n = GetEnvironmentVariableW(L"IOQUAKELIVE_JOIN", path, ARRAY_LEN(path));
+    DWORD n = GetEnvironmentVariableW(L"QUAKEZERO_JOIN", path, ARRAY_LEN(path));
     char text[128];
     FILE* f;
     size_t got;
@@ -1385,7 +1409,7 @@ qboolean Sys_LauncherJoin(char* out, int size) {
     if (!n || n >= ARRAY_LEN(path)) {
         struct _stat64 st;
 
-        if (!MultiByteToWideChar(CP_UTF8, 0, va("%s\\ioquakelive-join.txt", Cvar_VariableString("fs_basepath")), -1, path,
+        if (!MultiByteToWideChar(CP_UTF8, 0, va("%s\\quakezero-join.txt", Cvar_VariableString("fs_basepath")), -1, path,
                                  ARRAY_LEN(path)) ||
             _wstat64(path, &st) != 0 || _time64(NULL) - st.st_mtime > 30) {
             return qfalse;

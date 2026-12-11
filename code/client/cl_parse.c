@@ -295,6 +295,9 @@ void CL_SystemInfoChanged(void) {
                 Com_Printf(S_COLOR_YELLOW "WARNING: Server sent invalid fs_game value %s\n", value);
                 continue;
             }
+            if (!Q_stricmp(value, BASEGAME_DIR_RETAIL)) {
+                value[0] = '\0';
+            }
 
             gameSet = qtrue;
         }

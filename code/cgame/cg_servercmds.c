@@ -516,9 +516,14 @@ void CG_ParseServerinfo(void) {
     info = CG_ConfigString(CS_SERVERINFO);
 
     cgs.gametype = atoi(Info_ValueForKey(info, "g_gametype"));
-    cgs.ioqlServer = !Q_stricmp(Info_ValueForKey(info, "com_gamename"), "ioquakelive");
+    cgs.qzServer = !Q_stricmp(Info_ValueForKey(info, "com_gamename"), PRODUCT_NAME) ||
+                     !Q_stricmp(Info_ValueForKey(info, "com_gamename"), PRODUCT_NAME_LEGACY);
     version = Info_ValueForKey(info, "version");
-    cgs.ioqlVersion = Q_stricmpn(version, "ioquakelive v", 13) ? 0 : BG_IoqlVersion(version + 13);
+    cgs.qzVersion = !Q_stricmpn(version, PRODUCT_NAME " v", sizeof(PRODUCT_NAME " v") - 1)
+                          ? BG_QzVersion(version + sizeof(PRODUCT_NAME " v") - 1)
+                      : !Q_stricmpn(version, PRODUCT_NAME_LEGACY " v", sizeof(PRODUCT_NAME_LEGACY " v") - 1)
+                          ? BG_QzVersion(version + sizeof(PRODUCT_NAME_LEGACY " v") - 1)
+                          : 0;
     trap_Cvar_Set("cg_gametype", va("%i", cgs.gametype));
     cgs.teamsize = atoi(Info_ValueForKey(info, "teamsize"));
     cgs.teamSizeMin = atoi(Info_ValueForKey(info, "g_teamSizeMin"));

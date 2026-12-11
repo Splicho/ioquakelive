@@ -5,31 +5,31 @@ param(
 
 $TargetDir = $TargetDir.Trim('"').TrimEnd('\')
 
-if ($TargetDir -match '(?i)(.*baseq3)') {
-    $baseq3 = $Matches[1]
+if ($TargetDir -match '(?i)(.*baseqz)') {
+    $baseqz = $Matches[1]
 } else {
-    $baseq3 = Join-Path $TargetDir "baseq3"
+    $baseqz = Join-Path $TargetDir "baseqz"
 }
 
-if (-not (Test-Path $baseq3)) {
-    Write-Warning "baseq3 directory not found: $baseq3"
+if (-not (Test-Path $baseqz)) {
+    Write-Warning "baseqz directory not found: $baseqz"
     exit 0
 }
 
-$mutex = New-Object System.Threading.Mutex($false, "Global\IobinPk3Build")
+$mutex = New-Object System.Threading.Mutex($false, "Global\QzbinPk3Build")
 $mutex.WaitOne() | Out-Null
 try {
-    Push-Location $baseq3
+    Push-Location $baseqz
 
     $dlls = Get-ChildItem -Filter "*.dll" -File
     if ($dlls.Count -eq 0) {
-        Write-Host "No DLLs found in $baseq3; skipping iobin pk3 creation"
+        Write-Host "No DLLs found in $baseqz; skipping qzbin pk3 creation"
         Pop-Location
         exit 0
     }
 
-    $pk3Name = "iobin.pk3"
-    $zipName = "iobin.zip"
+    $pk3Name = "qzbin.pk3"
+    $zipName = "qzbin.zip"
 
     if (Test-Path $pk3Name) { Remove-Item $pk3Name -Force }
     if (Test-Path $zipName) { Remove-Item $zipName -Force }

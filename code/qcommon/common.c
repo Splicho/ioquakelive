@@ -1958,7 +1958,7 @@ void Com_ExecuteCfg(void) {
             Cbuf_ExecuteText(EXEC_NOW, "exec server.cfg\n");
             Cbuf_Execute();
         } else {
-            Cbuf_ExecuteText(EXEC_NOW, "exec ioquakelive_default.cfg\n");
+            Cbuf_ExecuteText(EXEC_NOW, "exec quakezero_default.cfg\n");
             Cbuf_Execute();
             if (!safe) {
                 readConfig = (qboolean)(FS_ReadFile(QZCONFIG_CFG, NULL) > 0);
@@ -2026,7 +2026,7 @@ static void Com_InitRand(void) {
 }
 
 void Com_Init(char* commandLine) {
-    com_demoWindowParent = getenv("IOQL_DEMOWINDOW") ? atoi(getenv("IOQL_DEMOWINDOW")) : 0;
+    com_demoWindowParent = getenv("QZ_DEMOWINDOW") ? atoi(getenv("QZ_DEMOWINDOW")) : 0;
 
     char* s;
     int qport;

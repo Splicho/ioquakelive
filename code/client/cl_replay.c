@@ -27,7 +27,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define RP_ENTS_PER_SNAP 64
 #define RP_MAX_CMDS 2048
 #define RP_FIRST_MESSAGE 1000
-#define RP_RENDER_ENV "IOQL_REPLAYVIDEO"
+#define RP_RENDER_ENV "QZ_REPLAYVIDEO"
 #define RP_RENDER_QUEUE 8
 #define RP_RENDER_MAX_W 1920
 #define RP_RENDER_MAX_H 1080
@@ -615,11 +615,11 @@ static qboolean CL_ReplayRenderLaunch(const char* name) {
     old = getenv("SDL_AUDIO_DRIVER");
     Q_strncpyz(audio, old ? old : "", sizeof(audio));
 
-    Sys_SetEnv("IOQL_DEMOWINDOW", va("%d", Sys_PID()));
+    Sys_SetEnv("QZ_DEMOWINDOW", va("%d", Sys_PID()));
     Sys_SetEnv(RP_RENDER_ENV, name);
     Sys_SetEnv("SDL_AUDIO_DRIVER", "dummy");
     rpRender = Sys_PipeOpen(argv, log);
-    Sys_SetEnv("IOQL_DEMOWINDOW", "");
+    Sys_SetEnv("QZ_DEMOWINDOW", "");
     Sys_SetEnv(RP_RENDER_ENV, "");
     Sys_SetEnv("SDL_AUDIO_DRIVER", audio);
     if (!rpRender) {

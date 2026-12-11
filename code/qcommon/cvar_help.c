@@ -271,7 +271,7 @@ static const cvarHelp_t cvarHelp[] = {
     {"cg_drawPregameMessages", "shows what the warmup is waiting for"},
     {"cg_drawSpecMessages", "shows the spectator messages"},
     {"cg_drawDemoHUD", "draws the HUD while playing demos"},
-    {"cg_drawVersion", "draws the ioquakezero version, faint, in the lower right corner"},
+    {"cg_drawVersion", "draws the Quake Zero version, faint, in the lower right corner"},
     {"cg_drawProfileImages", "shows players' Steam profile pictures where the HUD has them"},
     {"cg_drawCheckpointRemaining", "race: shows how many checkpoints are left once three or fewer are"},
     {"cg_drawTieredArmorAvailability", "shows the tiered armor state in the HUD"},
@@ -536,7 +536,7 @@ static const cvarHelp_t cvarHelp[] = {
 
     {"ui_browserSortKey", "column the server browser sorts by"},
     {"ui_browserShowFull", "the server browser lists full servers"},
-    {"ui_background", "your own image for the menu background, in place of the retail art: a 16:9 jpg, png or tga (1920x1080) from the baseq3 folder of your files, e.g. fondos/mio.jpg; empty = the retail art, also on the connecting screen"},
+    {"ui_background", "your own image for the menu background, in place of the retail art: a 16:9 jpg, png or tga (1920x1080) from the baseqz folder of your files, e.g. fondos/mio.jpg; empty = the retail art, also on the connecting screen"},
     {"ui_browserShowEmpty", "the server browser lists empty servers"},
     {"ui_browserMaster", "master server the server browser asks"},
     {"ui_browserGameType", "game type the server browser shows"},
@@ -1571,7 +1571,7 @@ static const cvarHelp_t cvarHelp[] = {
     {"ch_chatLines", "lines of chat shown with " HC("ch_animateScroll")},
     {"cg_zoomAnimationTime", "milliseconds the zoom takes to go in or out, up to 500"},
     {"cl_gametypeConfig", "automatically executes the corresponding game mode config when loading a map, "
-                          "if the file exists in baseq3: ffa.cfg, duel.cfg, race.cfg, tdm.cfg, ca.cfg, ctf.cfg, "
+                          "if the file exists in baseqz: ffa.cfg, duel.cfg, race.cfg, tdm.cfg, ca.cfg, ctf.cfg, "
                           "1f.cfg, ob.cfg, har.cfg, ft.cfg, dom.cfg, ad.cfg or rr.cfg"},
     {"cg_drawCgaz", "displays a bar below the crosshair showing the angles at which speed can be gained while "
                     "strafing. grey indicates no gain, green indicates speed gain, bright green marks the optimal "
@@ -1673,8 +1673,9 @@ static const cvarHelp_t cvarHelp[] = {
     {"g_advancedTraining", "set by the game: 1 while the advanced tutorial runs"},
     {"g_trainingSpawn", "set by the game: where the player spawns in the tutorial"},
     {"g_trainingTarget", "set by the game: where the bot spawns in the tutorial"},
-    {"ioql", "set by the game: the ioquakezero version, sent to the server you join"},
-    {"ioql_build", "set by the game in test builds: when it was compiled"},
+    {"qz", "set by the game: the Quake Zero version, sent to the server you join"},
+    {"qz_build", "set by the game in test builds: when it was compiled"},
+    {"ioql", "set by the game: the same as qz, for servers that still read the old name"},
     {"xh", "crosshair code sent to the server (set by the game; empty when cl_crosshairShare is 0)"},
     {"sv_cylinderScale", "factor on the radius of the cylinder shots are checked against on players; 1.1 is Quake Live's"},
     {"sv_idleRestart", "kept from Quake Live (no effect in this build)"},

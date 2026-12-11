@@ -131,6 +131,15 @@ char* Sys_DefaultCachePath(void) {
         Com_sprintf(cachePath, sizeof(cachePath), "%s%c.cache%c%s", p, PATH_SEP, PATH_SEP, name);
     }
 #endif
+    if (cachePath[0] && !(com_homepath && com_homepath->string[0])) {
+        char legacy[MAX_OSPATH];
+        struct stat st;
+
+        Com_sprintf(legacy, sizeof(legacy), "%.*s%s", (int)(strlen(cachePath) - strlen(name)), cachePath, HOMEPATH_NAME_LEGACY);
+        if (stat(cachePath, &st) != 0 && stat(legacy, &st) == 0 && S_ISDIR(st.st_mode)) {
+            rename(legacy, cachePath);
+        }
+    }
 
     return cachePath[0] ? cachePath : NULL;
 }
@@ -399,7 +408,7 @@ void* Sys_SharedOpen(const char* name, int size, qboolean create) {
     void* view;
     int fd;
 
-    Com_sprintf(sys_sharedPath, sizeof(sys_sharedPath), "%s/ioql_%s", dir && *dir ? dir : "/tmp", name);
+    Com_sprintf(sys_sharedPath, sizeof(sys_sharedPath), "%s/qz_%s", dir && *dir ? dir : "/tmp", name);
     if (create) {
         unlink(sys_sharedPath);
         fd = open(sys_sharedPath, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
@@ -1172,6 +1181,18 @@ qboolean Sys_DllExtension(const char* name) {
 
 #define LAUNCHER_WAIT_MS 2000
 
+static qboolean Sys_LauncherAt(const char* dir, char* launcher, size_t size) {
+#ifdef __APPLE__
+    static const char name[] = "quakezero-launcher.app/Contents/MacOS/quakezero-launcher";
+#else
+    static const char name[] = "quakezero-launcher";
+#endif
+    struct stat st;
+
+    snprintf(launcher, size, "%s/%s", dir, name);
+    return (qboolean)(stat(launcher, &st) == 0 && S_ISREG(st.st_mode));
+}
+
 static qboolean Sys_StartLauncher(int argc, char** argv, int wait) {
     static char exe[4096], launcher[4200];
     const char* mode = "opengl";
@@ -1191,7 +1212,6 @@ static qboolean Sys_StartLauncher(int argc, char** argv, int wait) {
         return qfalse;
     }
     *cut = '\0';
-    snprintf(launcher, sizeof(launcher), "%s/ioquakelive-launcher.app/Contents/MacOS/ioquakelive-launcher", exe);
 #else
     ssize_t length = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
 
@@ -1206,15 +1226,10 @@ static qboolean Sys_StartLauncher(int argc, char** argv, int wait) {
         mode = "vulkan";
     }
     *cut = '\0';
-    snprintf(launcher, sizeof(launcher), "%s/ioquakelive-launcher", exe);
 #endif
-    if ((stat(launcher, &st) != 0 || !S_ISREG(st.st_mode)) && (cut = strrchr(exe, '/')) && !strcmp(cut + 1, "bin")) {
+    if (!Sys_LauncherAt(exe, launcher, sizeof(launcher)) && (cut = strrchr(exe, '/')) && !strcmp(cut + 1, "bin")) {
         *cut = '\0';
-#ifdef __APPLE__
-        snprintf(launcher, sizeof(launcher), "%s/ioquakelive-launcher.app/Contents/MacOS/ioquakelive-launcher", exe);
-#else
-        snprintf(launcher, sizeof(launcher), "%s/ioquakelive-launcher", exe);
-#endif
+        Sys_LauncherAt(exe, launcher, sizeof(launcher));
     }
     if (stat(launcher, &st) != 0 || !S_ISREG(st.st_mode)) {
         return qfalse;
@@ -1250,7 +1265,7 @@ static qboolean Sys_StartLauncher(int argc, char** argv, int wait) {
 }
 
 qboolean Sys_LauncherHandoff(int argc, char** argv) {
-    if (getenv("IOQUAKELIVE_LAUNCHER")) {
+    if (getenv("QUAKEZERO_LAUNCHER")) {
         return qfalse;
     }
     return Sys_StartLauncher(argc, argv, LAUNCHER_WAIT_MS);
@@ -1283,13 +1298,13 @@ void Sys_GameLock(void) {
     char path[MAX_OSPATH];
 
     if (dir && dir[0]) {
-        Com_sprintf(path, sizeof(path), "%s/ioquakelive-game.lock", dir);
+        Com_sprintf(path, sizeof(path), "%s/quakezero-game.lock", dir);
         Sys_HoldGameLock(path);
         return;
     }
-    Com_sprintf(path, sizeof(path), "%s/ioquakelive-game-%u.lock", tmp && tmp[0] ? tmp : "/tmp", (unsigned)getuid());
+    Com_sprintf(path, sizeof(path), "%s/quakezero-game-%u.lock", tmp && tmp[0] ? tmp : "/tmp", (unsigned)getuid());
     Sys_HoldGameLock(path);
-    Sys_HoldGameLock("/tmp/ioquakelive-game.lock");
+    Sys_HoldGameLock("/tmp/quakezero-game.lock");
 }
 
 static qboolean sys_launcherOpened;
@@ -1300,7 +1315,7 @@ qboolean Sys_OpenLauncher(void) {
 }
 
 void Sys_ReturnToLauncher(void) {
-    const char* value = getenv("IOQUAKELIVE_LAUNCHER");
+    const char* value = getenv("QUAKEZERO_LAUNCHER");
 
     if (!sys_launcherOpened && value && !strcmp(value, "return")) {
         Sys_OpenLauncher();
@@ -1308,7 +1323,7 @@ void Sys_ReturnToLauncher(void) {
 }
 
 qboolean Sys_LauncherJoin(char* out, int size) {
-    const char* path = getenv("IOQUAKELIVE_JOIN");
+    const char* path = getenv("QUAKEZERO_JOIN");
     char text[128];
     FILE* f;
     size_t got;
@@ -1316,7 +1331,7 @@ qboolean Sys_LauncherJoin(char* out, int size) {
     if (!path || !path[0]) {
         struct stat st;
 
-        path = va("%s/ioquakelive-join.txt", Cvar_VariableString("fs_basepath"));
+        path = va("%s/quakezero-join.txt", Cvar_VariableString("fs_basepath"));
         if (stat(path, &st) != 0 || time(NULL) - st.st_mtime > 30) {
             return qfalse;
         }

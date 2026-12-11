@@ -2510,10 +2510,11 @@ void CL_CheckForResend(void) {
             Info_SetValueForKey(info, "protocol", va("%i", com_protocol->integer));
             Info_SetValueForKey(info, "qport", va("%i", port));
             Info_SetValueForKey(info, "challenge", va("%i", clc.challenge));
-            if (IOQL_BUILD_KEY[0]) {
+            if (QZ_BUILD_KEY[0]) {
                 char proof[OFFICIAL_PROOF_SIZE];
 
-                Com_OfficialProof(IOQL_BUILD_KEY, clc.challenge, CL_ConnectSteamID(), proof, sizeof(proof));
+                Com_OfficialProof(QZ_BUILD_KEY, clc.challenge, CL_ConnectSteamID(), proof, sizeof(proof));
+                Info_SetValueForKey(info, "qzp", proof);
                 Info_SetValueForKey(info, "ioqlp", proof);
             }
 
@@ -3988,10 +3989,11 @@ void CL_Init(void) {
 
     Cvar_Get("password", "", CVAR_USERINFO);
     Cvar_Get("cg_predictItems", "1", CVAR_USERINFO | CVAR_ARCHIVE);
+    Cvar_Get("qz", PRODUCT_VERSION, CVAR_USERINFO | CVAR_ROM);
     Cvar_Get("ioql", PRODUCT_VERSION, CVAR_USERINFO | CVAR_ROM);
     CL_CrosshairInit();
 #ifdef PRODUCT_BUILD
-    Cvar_Get("ioql_build", PRODUCT_BUILD, CVAR_ROM);
+    Cvar_Get("qz_build", PRODUCT_BUILD, CVAR_ROM);
 #endif
 
     Cvar_Get("cg_viewsize", "100", CVAR_ARCHIVE);
@@ -4195,7 +4197,8 @@ void CL_ServerInfoPacket(netadr_t from, msg_t* msg) {
 
     gamename = Info_ValueForKey(infoString, "gamename");
 
-    gameMismatch = !*gamename || strcmp(gamename, com_gamename->string) != 0;
+    gameMismatch = !*gamename || (strcmp(gamename, com_gamename->string) != 0 &&
+                                  (strcmp(com_gamename->string, PRODUCT_NAME) != 0 || strcmp(gamename, PRODUCT_NAME_LEGACY) != 0));
 
     if (gameMismatch) {
         Com_DPrintf("Game mismatch in info packet: %s\n", infoString);

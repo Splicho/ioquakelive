@@ -614,7 +614,7 @@ int SV_WriteDownloadToClient(client_t* cl, msg_t* msg) {
         if (!(sv_allowDownload->integer & DLF_ENABLE) ||
             (sv_allowDownload->integer & DLF_NO_UDP) ||
             unreferenced ||
-            (cl->downloadSize = FS_SV_FOpenFileRead(cl->downloadName, &cl->download)) < 0) {
+            (cl->downloadSize = FS_SV_FOpenFileRead(FS_LocalPakName(cl->downloadName), &cl->download)) < 0) {
             if (unreferenced) {
                 Com_Printf("clientDownload: %d : \"%s\" is not referenced and cannot be downloaded.\n", (int)(cl - svs.clients), cl->downloadName);
                 Com_sprintf(errorMessage, sizeof(errorMessage), "File \"%s\" is not referenced and cannot be downloaded.", cl->downloadName);

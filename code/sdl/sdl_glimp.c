@@ -548,7 +548,7 @@ static int GLimp_SetMode(int mode, int fullscreen, qboolean noborder, qboolean f
     } else {
         if (noborder)
             flags |= SDL_WINDOW_BORDERLESS;
-        if (getenv("IOQL_DEMOWINDOW") && *getenv("IOQL_DEMOWINDOW"))
+        if (getenv("QZ_DEMOWINDOW") && *getenv("QZ_DEMOWINDOW"))
             flags |= SDL_WINDOW_HIDDEN;
 
         glConfig.isFullscreen = qfalse;
@@ -1562,7 +1562,7 @@ static void VKimp_SkipOldObsHook(void) {
     }
     SetEnvironmentVariableW(L"DISABLE_VULKAN_OBS_CAPTURE", L"1");
     ri.Printf(PRINT_WARNING,
-              "OBS Studio's Vulkan capture %lu.%lu.%lu crashes Vulkan, so it is off for ioquakezero. "
+              "OBS Studio's Vulkan capture %lu.%lu.%lu crashes Vulkan, so it is off for Quake Zero. "
               "Update OBS to 25.0.4 or later to capture the game.\n",
               (unsigned long)(ms >> 16), (unsigned long)(ms & 0xFFFF), (unsigned long)(ls >> 16));
 }

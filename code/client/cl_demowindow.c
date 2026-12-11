@@ -22,7 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "client.h"
 
-#define DW_ENV "IOQL_DEMOWINDOW"
+#define DW_ENV "QZ_DEMOWINDOW"
 #define DW_MAX_W 3840
 #define DW_MAX_H 2400
 #define DW_RING 1024

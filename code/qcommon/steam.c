@@ -12,7 +12,7 @@
 
 #define STEAM_VERSION_STRING "1069"
 #define STEAM_PRODUCT "Quake Live"
-#define STEAM_MOD_DIR "baseq3"
+#define STEAM_MOD_DIR BASEGAME_DIR_RETAIL
 #define STEAM_QUERY_PORT_SHARED 0xffff
 #define STEAM_APP_ID "282440"
 
@@ -1228,8 +1228,8 @@ static void Steam_Status_f(void) {
         }
     }
     if (st.clientUp && st.friends && st.GetFriendRichPresence) {
-        static const char* const keys[] = {"status",       "ioql_state", "ioql_mode",    "ioql_map",   "ioql_host",
-                                           "ioql_players", "ioql_since", "ioql_connect", "ioql_detail"};
+        static const char* const keys[] = {"status",     "qz_state", "qz_mode",    "qz_map",   "qz_host",
+                                           "qz_players", "qz_since", "qz_connect", "qz_detail"};
         uint64_t me = Steam_ClientSteamID();
         int i;
 
@@ -1258,7 +1258,7 @@ static qboolean Steam_OfferToStart(void) {
     if (Sys_SteamRunning()) {
         return qfalse;
     }
-    if (Sys_Dialog(DT_YES_NO, "Steam is not running. Open Steam to play online?", "ioquakezero") != DR_YES) {
+    if (Sys_Dialog(DT_YES_NO, "Steam is not running. Open Steam to play online?", "Quake Zero") != DR_YES) {
         return qfalse;
     }
     if (!Sys_StartSteam()) {
@@ -3412,7 +3412,7 @@ void Steam_P2PAccept(uint64_t who, qboolean asServer) {
 
 void Steam_P2PHello(uint64_t to, qboolean asServer) {
     void* self = Steam_P2P(asServer);
-    static const char hello[] = "ioquakelive voice keepalive";
+    static const char hello[] = "quakezero voice keepalive";
 
     if (self && st.SendP2PPacket && to) {
         st.SendP2PPacket(self, to, hello, (unsigned int)sizeof(hello), STEAM_P2P_RELIABLE,
@@ -3692,7 +3692,10 @@ qboolean Steam_FriendGet(int index, steamFriend_t* out) {
     name = st.GetPlayerNickname ? st.GetPlayerNickname(st.friends, id) : NULL;
     Q_strncpyz(out->nickname, name ? name : "", sizeof(out->nickname));
     Steam_StripColors(out->nickname);
-    name = st.GetFriendRichPresence ? st.GetFriendRichPresence(st.friends, id, "ioql_detail") : NULL;
+    name = st.GetFriendRichPresence ? st.GetFriendRichPresence(st.friends, id, "qz_detail") : NULL;
+    if (st.GetFriendRichPresence && (!name || !name[0])) {
+        name = st.GetFriendRichPresence(st.friends, id, "ioql_detail");
+    }
     if (!name || !name[0]) {
         name = st.GetFriendRichPresence ? st.GetFriendRichPresence(st.friends, id, "status") : NULL;
     }
@@ -3707,7 +3710,10 @@ qboolean Steam_FriendGet(int index, steamFriend_t* out) {
         out->lobby = (qboolean)(game.lobby != 0);
     }
     if (out->sameGame) {
-        name = st.GetFriendRichPresence ? st.GetFriendRichPresence(st.friends, id, "ioql_connect") : NULL;
+        name = st.GetFriendRichPresence ? st.GetFriendRichPresence(st.friends, id, "qz_connect") : NULL;
+        if (st.GetFriendRichPresence && (!name || !name[0])) {
+            name = st.GetFriendRichPresence(st.friends, id, "ioql_connect");
+        }
         if (name && name[0] && strlen(name) < sizeof(out->connect) && Steam_ValidServerAddress(name)) {
             Q_strncpyz(out->connect, name, sizeof(out->connect));
         } else if (out->ip && out->port) {

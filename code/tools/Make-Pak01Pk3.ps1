@@ -5,14 +5,14 @@ param(
 
 $TargetDir = $TargetDir.Trim('"').TrimEnd('\')
 
-if ($TargetDir -match '(?i)(.*baseq3)') {
-    $baseq3 = $Matches[1]
+if ($TargetDir -match '(?i)(.*baseqz)') {
+    $baseqz = $Matches[1]
 } else {
-    $baseq3 = Join-Path $TargetDir "baseq3"
+    $baseqz = Join-Path $TargetDir "baseqz"
 }
 
-if (-not (Test-Path $baseq3)) {
-    New-Item -ItemType Directory -Path $baseq3 -Force | Out-Null
+if (-not (Test-Path $baseqz)) {
+    New-Item -ItemType Directory -Path $baseqz -Force | Out-Null
 }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -35,7 +35,7 @@ foreach ($file in $files) {
     $entries.Add(@($file.FullName, $file.FullName.Substring($pak01Source.Length + 1).Replace('\', '/')))
 }
 
-$pk3Path = Join-Path $baseq3 "pak01.pk3"
+$pk3Path = Join-Path $baseqz "pak01.pk3"
 
 if (Test-Path $pk3Path) { Remove-Item $pk3Path -Force }
 

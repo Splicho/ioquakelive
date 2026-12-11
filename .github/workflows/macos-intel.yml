@@ -54,12 +54,12 @@ jobs:
     - name: Official build key
       if: inputs.publish
       env:
-        OFFICIAL_MASTER: ${{ secrets.IOQL_OFFICIAL_MASTER }}
+        OFFICIAL_MASTER: ${{ secrets.QZ_OFFICIAL_MASTER }}
       run: |
         if [ -n "$OFFICIAL_MASTER" ]; then
           KEY=$(printf '%s' "$VERSION" | openssl dgst -sha256 -hmac "$OFFICIAL_MASTER" -r | cut -d' ' -f1)
           echo "::add-mask::$KEY"
-          printf '#define IOQL_BUILD_KEY "%s"\n' "$KEY" > code/qcommon/official_key.h
+          printf '#define QZ_BUILD_KEY "%s"\n' "$KEY" > code/qcommon/official_key.h
         fi
     - name: Install Dependencies
       run: brew install freetype libogg libvorbis nasm
@@ -92,7 +92,7 @@ jobs:
       run: |
         export PKG_CONFIG_PATH="$GITHUB_WORKSPACE/sdl3-local/lib/pkgconfig"
         make release USE_LOCAL_HEADERS=0 ARCH=x86_64 MACOSX_VERSION_MIN=11.0 -j$(sysctl -n hw.logicalcpu)
-    - name: Released iobin.pk3 and pak01.pk3
+    - name: Released qzbin.pk3 and pak01.pk3
       run: |
         set -euo pipefail
         curl -fsSL -o files.txt "$FILES_ROOT/$TAG/files.txt"
@@ -104,27 +104,27 @@ jobs:
         import place_launcher
         tag = os.environ['TAG']
         with open('files.txt', 'rb') as f:
-            message = f'ioquakezero files {tag}\n'.encode('utf-8') + f.read()
+            message = f'quakezero files {tag}\n'.encode('utf-8') + f.read()
         with open('files.txt.sig', encoding='ascii') as f:
             signature = bytes.fromhex(f.read().strip())
         if not any(place_launcher.ed25519_valid(key, message, signature) for key in place_launcher.SIGNING_KEYS):
             raise SystemExit(f'{tag}/files.txt is not signed')
         EOF
-        curl -fsSL -o arm64.zip "$FILES_ROOT/$TAG/ioquakelive-macos-arm64.zip"
-        grep '^ioquakelive-macos-arm64.zip ' files.txt | awk '{print $3 "  arm64.zip"}' | shasum -a 256 -c -
-        mkdir -p released shared iobin-stage
+        curl -fsSL -o arm64.zip "$FILES_ROOT/$TAG/quakezero-macos-arm64.zip"
+        grep '^quakezero-macos-arm64.zip ' files.txt | awk '{print $3 "  arm64.zip"}' | shasum -a 256 -c -
+        mkdir -p released shared qzbin-stage
         unzip -q -j arm64.zip \
-          bin/ioquakelive.app/Contents/Resources/baseq3/iobin.pk3 \
-          bin/ioquakelive.app/Contents/Resources/baseq3/pak01.pk3 -d released
-        unzip -q released/iobin.pk3 -d iobin-stage
-        cp build/release-darwin-x86_64/baseq3/cgamex86_64.dylib \
-           build/release-darwin-x86_64/baseq3/qagamex86_64.dylib \
-           build/release-darwin-x86_64/baseq3/uix86_64.dylib iobin-stage/
-        python3 code/tools/make_deterministic_pk3.py --input iobin-stage --output shared/iobin.pk3
-        unzip -l shared/iobin.pk3
-        mkdir -p build/release-darwin-x86_64/baseq3
-        cp released/pak01.pk3 build/release-darwin-x86_64/baseq3/pak01.pk3
-        shasum -a 256 released/*.pk3 shared/iobin.pk3
+          bin/quakezero.app/Contents/Resources/baseqz/qzbin.pk3 \
+          bin/quakezero.app/Contents/Resources/baseqz/pak01.pk3 -d released
+        unzip -q released/qzbin.pk3 -d qzbin-stage
+        cp build/release-darwin-x86_64/baseqz/cgamex86_64.dylib \
+           build/release-darwin-x86_64/baseqz/qagamex86_64.dylib \
+           build/release-darwin-x86_64/baseqz/uix86_64.dylib qzbin-stage/
+        python3 code/tools/make_deterministic_pk3.py --input qzbin-stage --output shared/qzbin.pk3
+        unzip -l shared/qzbin.pk3
+        mkdir -p build/release-darwin-x86_64/baseqz
+        cp released/pak01.pk3 build/release-darwin-x86_64/baseqz/pak01.pk3
+        shasum -a 256 released/*.pk3 shared/qzbin.pk3
     - name: Fetch MoltenVK
       env:
         MOLTENVK_VERSION: v1.4.2
@@ -143,35 +143,37 @@ jobs:
         set -euo pipefail
         cp "$GITHUB_WORKSPACE/sdl3-local/lib/libSDL3.0.dylib" build/release-darwin-x86_64/
         chmod +x make-macosx-app.sh
-        PREBUILT_IOBIN_PK3="$GITHUB_WORKSPACE/shared/iobin.pk3" ./make-macosx-app.sh release x86_64
-        ls -la build/release-darwin-x86_64/ioquakelive.app/Contents/*
+        PREBUILT_QZBIN_PK3="$GITHUB_WORKSPACE/shared/qzbin.pk3" ./make-macosx-app.sh release x86_64
+        ls -la build/release-darwin-x86_64/quakezero.app/Contents/*
     - name: Package
       run: |
         set -euo pipefail
         mkdir -p engines/engine-macos-x86_64 out
-        ditto build/release-darwin-x86_64/ioquakelive.app engines/engine-macos-x86_64/ioquakelive.app
+        ditto build/release-darwin-x86_64/quakezero.app engines/engine-macos-x86_64/quakezero.app
         python3 - <<'EOF'
         import os
         import sys
         sys.path.insert(0, 'code/tools')
         import build_release_zips
         import place_launcher
-        place_launcher.ASSETS = {'macos-x86_64': 'ioquakelive-setup-macos-x86_64.zip'}
+        place_launcher.ASSETS = {'macos-x86_64': 'quakezero-setup-macos-x86_64.zip'}
         place_launcher.ENGINES = {'macos-x86_64': 'engine-macos-x86_64'}
         channel = 'preview' if '-' in os.environ['VERSION'] else 'latest'
         place_launcher.fetch_assets('stage', place_launcher.launcher_version(os.environ['VERSION'], channel))
         place_launcher.place('stage', 'engines', place_launcher.license_text('stage'))
-        os.replace('stage/ioquakelive-setup-macos-x86_64.zip', 'out/ioquakezero-setup-macos-x86_64.zip')
-        build_release_zips.build_one('engines/engine-macos-x86_64', 'shared', 'out/ioquakelive-macos-x86_64.zip', False, os.environ['VERSION'])
+        os.replace('stage/quakezero-setup-macos-x86_64.zip', 'out/quakezero-setup-macos-x86_64.zip')
+        for legacy in (False, True):
+            name = build_release_zips.legacy_name('quakezero-macos-x86_64.zip') if legacy else 'quakezero-macos-x86_64.zip'
+            build_release_zips.build_one('engines/engine-macos-x86_64', 'shared', f'out/{name}', False, os.environ['VERSION'], legacy)
         EOF
-        unzip -l out/ioquakezero-setup-macos-x86_64.zip
-        unzip -l out/ioquakelive-macos-x86_64.zip
+        unzip -l out/quakezero-setup-macos-x86_64.zip
+        unzip -l out/quakezero-macos-x86_64.zip
         shasum -a 256 out/*
     - name: Check the binaries
       run: |
         set -euo pipefail
         bad=0
-        for APP in engines/engine-macos-x86_64/ioquakelive.app engines/engine-macos-x86_64/ioquakelive-launcher.app; do
+        for APP in engines/engine-macos-x86_64/quakezero.app engines/engine-macos-x86_64/quakezero-launcher.app; do
           while IFS= read -r -d '' f; do
             case "$(file -b "$f")" in *Mach-O*) ;; *) continue ;; esac
             archs=$(lipo -archs "$f")
@@ -194,7 +196,7 @@ jobs:
             done
           done < <(find "$APP" -type f -print0)
         done
-        IOQUAKELIVE_LAUNCHER=1 engines/engine-macos-x86_64/ioquakelive.app/Contents/MacOS/ioquakelive --version | tee game-version.txt
+        QUAKEZERO_LAUNCHER=1 engines/engine-macos-x86_64/quakezero.app/Contents/MacOS/quakezero --version | tee game-version.txt
         grep -q "$VERSION" game-version.txt || { echo "::error::the game does not report $VERSION"; bad=1; }
         exit $bad
     - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -237,20 +239,21 @@ jobs:
           echo "::error::the R2 secrets are missing"
           exit 1
         fi
-        Z=ioquakelive-macos-x86_64.zip
         DEST="s3://ioquakelive/$TAG"
-        LINE="$Z $(stat -c%s "out/$Z") $(sha256sum "out/$Z" | cut -d' ' -f1)"
-        aws s3 cp "$DEST/files.txt" files.txt --endpoint-url "$R2_ENDPOINT" --only-show-errors
-        OLD=$(grep "^$Z " files.txt || true)
-        if [ -n "$OLD" ] && [ "$OLD" != "$LINE" ]; then
-          echo "::error::files.txt already lists another $Z: $OLD"
-          exit 1
-        fi
-        aws s3 cp "out/$Z" "$DEST/$Z" --endpoint-url "$R2_ENDPOINT" --only-show-errors
-        if [ -z "$OLD" ]; then
-          { cat files.txt; echo "$LINE"; } | LC_ALL=C sort > files.new
-          aws s3 cp files.new "$DEST/files.txt" --content-type text/plain --endpoint-url "$R2_ENDPOINT" --only-show-errors
-        fi
+        for Z in quakezero-macos-x86_64.zip ioquakelive-macos-x86_64.zip; do
+          LINE="$Z $(stat -c%s "out/$Z") $(sha256sum "out/$Z" | cut -d' ' -f1)"
+          aws s3 cp "$DEST/files.txt" files.txt --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          OLD=$(grep "^$Z " files.txt || true)
+          if [ -n "$OLD" ] && [ "$OLD" != "$LINE" ]; then
+            echo "::error::files.txt already lists another $Z: $OLD"
+            exit 1
+          fi
+          aws s3 cp "out/$Z" "$DEST/$Z" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          if [ -z "$OLD" ]; then
+            { cat files.txt; echo "$LINE"; } | LC_ALL=C sort > files.new
+            aws s3 cp files.new "$DEST/files.txt" --content-type text/plain --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          fi
+        done
         aws s3 cp "$DEST/files.txt" - --endpoint-url "$R2_ENDPOINT"
     - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
       with:
@@ -259,6 +262,6 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
-        gh release upload "$TAG" out/ioquakezero-setup-macos-x86_64.zip \
+        gh release upload "$TAG" out/quakezero-setup-macos-x86_64.zip \
           -R "${{ github.repository }}" --clobber
         gh release view "$TAG" -R "${{ github.repository }}" --json assets --jq '.assets[] | "\(.name) \(.size) \(.digest)"'

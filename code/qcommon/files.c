@@ -89,11 +89,11 @@ static int fs_packFiles = 0;
 
 static int fs_checksumFeed;
 
-#define IOBIN_PAKNAME  "iobin"
-#define IOBIN_FILENAME "iobin.pk3"
+#define QZBIN_PAKNAME  "qzbin"
+#define QZBIN_FILENAME "qzbin.pk3"
 
 static qboolean FS_IsGamecodePak(const char* pakBasename) {
-	return Q_stricmp(pakBasename, IOBIN_PAKNAME) == 0;
+	return Q_stricmp(pakBasename, QZBIN_PAKNAME) == 0;
 }
 
 #define ENGINE_CONTENT_PAKNAME "pak01"
@@ -2272,7 +2272,7 @@ int FS_GetModList(char* listbuf, int bufsize) {
 				}
 			}
 		}
-		if (bDrop || Q_stricmp(name, com_basegame->string) == 0 || Q_stricmpn(name, ".", 1) == 0) {
+		if (bDrop || Q_stricmp(name, com_basegame->string) == 0 || Q_stricmp(name, BASEGAME_DIR_RETAIL) == 0 || Q_stricmpn(name, ".", 1) == 0) {
 			continue;
 		}
 
@@ -2597,7 +2597,13 @@ void FS_AddGameDirectory(const char* path, const char* dir) {
 		}
 
 		if (pakwhich) {
-			if (!Q_stricmp(pakfiles[pakfilesi], IOBIN_FILENAME) && !FS_IsEngineDirectory(path, dir)) {
+			if (!Q_stricmp(pakfiles[pakfilesi], "iobin.pk3") ||
+			    (Q_stricmp(BASEGAME_DIR, BASEGAME_DIR_RETAIL) && !Q_stricmp(dir, BASEGAME_DIR_RETAIL) &&
+			     !Q_stricmp(pakfiles[pakfilesi], ENGINE_CONTENT_PAKNAME ".pk3"))) {
+				pakfilesi++;
+				continue;
+			}
+			if (!Q_stricmp(pakfiles[pakfilesi], QZBIN_FILENAME) && !FS_IsEngineDirectory(path, dir)) {
 				Com_DPrintf("FS_AddGameDirectory: rejecting %s from non-canonical path '%s'\n",
 				            pakfiles[pakfilesi], path);
 				pakfilesi++;
@@ -2611,7 +2617,7 @@ void FS_AddGameDirectory(const char* path, const char* dir) {
 			}
 
 			Q_strncpyz(pak->pakPathname, curpath, sizeof(pak->pakPathname));
-			Q_strncpyz(pak->pakGamename, dir, sizeof(pak->pakGamename));
+			Q_strncpyz(pak->pakGamename, Q_stricmp(dir, BASEGAME_DIR) ? dir : BASEGAME_DIR_RETAIL, sizeof(pak->pakGamename));
 			pak->engine = FS_IsEngineDirectory(path, dir) &&
 			              (FS_IsGamecodePak(pak->pakBasename) || !Q_stricmp(pak->pakBasename, ENGINE_CONTENT_PAKNAME));
 
@@ -2675,11 +2681,19 @@ qboolean FS_InvalidGameDir(const char* gamedir) {
 	return qfalse;
 }
 
+const char* FS_LocalPakName(const char* name) {
+	if (!Q_stricmpn(name, BASEGAME_DIR_RETAIL "/", sizeof(BASEGAME_DIR_RETAIL))) {
+		return va(BASEGAME_DIR "/%s", name + sizeof(BASEGAME_DIR_RETAIL));
+	}
+	return name;
+}
+
 static qboolean FS_IsReservedPakName(const char* name) {
 	const char* base = strrchr(name, '/');
 
 	base = base ? base + 1 : name;
-	return FS_IsGamecodePak(base) || !Q_stricmp(base, ENGINE_CONTENT_PAKNAME) || !Q_stricmp(base, "pak00");
+	return FS_IsGamecodePak(base) || !Q_stricmp(base, "iobin") || !Q_stricmp(base, ENGINE_CONTENT_PAKNAME) ||
+	       !Q_stricmp(base, "pak00");
 }
 
 qboolean FS_ComparePaks(char* neededpaks, int len, qboolean dlstring) {
@@ -2719,12 +2733,12 @@ qboolean FS_ComparePaks(char* neededpaks, int len, qboolean dlstring) {
 				Q_strcat(neededpaks, len, ".pk3");
 
 				Q_strcat(neededpaks, len, "@");
-				if (FS_SV_FileExists(va("%s.pk3", fs_serverReferencedPakNames[i]))) {
+				if (FS_SV_FileExists(va("%s.pk3", FS_LocalPakName(fs_serverReferencedPakNames[i])))) {
 					char st[MAX_ZPATH];
-					Com_sprintf(st, sizeof(st), "%s.%08x.pk3", fs_serverReferencedPakNames[i], fs_serverReferencedPaks[i]);
+					Com_sprintf(st, sizeof(st), "%s.%08x.pk3", FS_LocalPakName(fs_serverReferencedPakNames[i]), fs_serverReferencedPaks[i]);
 					Q_strcat(neededpaks, len, st);
 				} else {
-					Q_strcat(neededpaks, len, fs_serverReferencedPakNames[i]);
+					Q_strcat(neededpaks, len, FS_LocalPakName(fs_serverReferencedPakNames[i]));
 					Q_strcat(neededpaks, len, ".pk3");
 				}
 
@@ -2735,7 +2749,7 @@ qboolean FS_ComparePaks(char* neededpaks, int len, qboolean dlstring) {
 			} else {
 				Q_strcat(neededpaks, len, fs_serverReferencedPakNames[i]);
 				Q_strcat(neededpaks, len, ".pk3");
-				if (FS_SV_FileExists(va("%s.pk3", fs_serverReferencedPakNames[i]))) {
+				if (FS_SV_FileExists(va("%s.pk3", FS_LocalPakName(fs_serverReferencedPakNames[i])))) {
 					Q_strcat(neededpaks, len, " (local file exists with wrong checksum)");
 				}
 				Q_strcat(neededpaks, len, "\n");
@@ -2820,6 +2834,166 @@ static void FS_ReorderPurePaks(void) {
 
 static void FS_AddWorkshop(void);
 
+#define LEGACY_GAMECODE "iobin.pk3"
+#define LEGACY_CONTENT  ENGINE_CONTENT_PAKNAME ".pk3"
+#define LEGACY_SUFFIX   "." BASEGAME_DIR_RETAIL
+#define LEGACY_COMPARE  (64 * 1024 * 1024)
+
+static long FS_OSFileSize(const char* path) {
+	FILE* f = Sys_PathIsDir(path) ? NULL : Sys_FOpen(path, "rb");
+	long size;
+
+	if (!f) {
+		return -1;
+	}
+	fseek(f, 0, SEEK_END);
+	size = ftell(f);
+	fclose(f);
+	return size;
+}
+
+static qboolean FS_SameFile(const char* a, const char* b) {
+	static byte bufA[16384], bufB[16384];
+	long size = FS_OSFileSize(a);
+	qboolean same = qtrue;
+	FILE* fa;
+	FILE* fb;
+	size_t n;
+
+	if (size < 0 || size != FS_OSFileSize(b)) {
+		return qfalse;
+	}
+	if (size > LEGACY_COMPARE) {
+		return qtrue;
+	}
+	fa = Sys_FOpen(a, "rb");
+	fb = Sys_FOpen(b, "rb");
+	while (fa && fb && same && (n = fread(bufA, 1, sizeof(bufA), fa)) > 0) {
+		same = fread(bufB, 1, sizeof(bufB), fb) == n && !memcmp(bufA, bufB, n);
+	}
+	same = same && fa && fb;
+	if (fa) {
+		fclose(fa);
+	}
+	if (fb) {
+		fclose(fb);
+	}
+	return same;
+}
+
+static qboolean FS_MergeFile(const char* from, const char* to, qboolean ours) {
+	char keep[MAX_OSPATH];
+	int i;
+
+	if (FS_OSFileSize(to) < 0) {
+		return (qboolean)(rename(from, to) == 0);
+	}
+	if (ours || FS_SameFile(from, to)) {
+		return (qboolean)(remove(from) == 0);
+	}
+	if (strlen(to) + sizeof(LEGACY_SUFFIX) + 3 > sizeof(keep)) {
+		return qfalse;
+	}
+	Com_sprintf(keep, sizeof(keep), "%s" LEGACY_SUFFIX, to);
+	for (i = 2; i < 100 && FS_OSFileSize(keep) >= 0; i++) {
+		Com_sprintf(keep, sizeof(keep), "%s" LEGACY_SUFFIX ".%i", to, i);
+	}
+	return (qboolean)(FS_OSFileSize(keep) < 0 && rename(from, keep) == 0);
+}
+
+static void FS_MergeTree(const char* from, const char* to, qboolean top) {
+	char src[MAX_OSPATH], dst[MAX_OSPATH];
+	char** list;
+	int count, moved, i;
+
+	do {
+		moved = 0;
+		list = Sys_ListFiles(from, NULL, NULL, &count, qfalse);
+		for (i = 0; list && i < count; i++) {
+			if (strlen(from) + strlen(list[i]) + 2 > sizeof(src)) {
+				continue;
+			}
+			Com_sprintf(src, sizeof(src), "%s%c%s", from, PATH_SEP, list[i]);
+			Com_sprintf(dst, sizeof(dst), "%s%c%s", to, PATH_SEP, list[i]);
+			moved += FS_MergeFile(src, dst, (qboolean)(top && (!Q_stricmp(list[i], LEGACY_GAMECODE) ||
+			                                                   !Q_stricmp(list[i], LEGACY_CONTENT))));
+		}
+		Sys_FreeFileList(list);
+	} while (moved && count == MAX_FOUND_FILES - 1);
+
+	list = Sys_ListFiles(from, "/", NULL, &count, qfalse);
+	for (i = 0; list && i < count; i++) {
+		if (!strcmp(list[i], ".") || !strcmp(list[i], "..") || strlen(from) + strlen(list[i]) + 2 > sizeof(src)) {
+			continue;
+		}
+		Com_sprintf(src, sizeof(src), "%s%c%s", from, PATH_SEP, list[i]);
+		Com_sprintf(dst, sizeof(dst), "%s%c%s", to, PATH_SEP, list[i]);
+		if (Sys_PathIsDir(dst)) {
+			FS_MergeTree(src, dst, qfalse);
+		} else {
+			rename(src, dst);
+		}
+	}
+	Sys_FreeFileList(list);
+	Sys_RemoveDir(from);
+}
+
+static qboolean FS_IsRetailInstall(const char* path) {
+	static const char* const marks[] = {"quakelive_steam.exe"};
+	int i;
+
+	for (i = 0; i < (int)ARRAY_LEN(marks); i++) {
+		if (FS_OSFileSize(va("%s%c%s", path, PATH_SEP, marks[i])) >= 0) {
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+static void FS_MoveLegacyGame(const char* path) {
+	char from[MAX_OSPATH], to[MAX_OSPATH], probe[MAX_OSPATH];
+
+	if (!path[0] || !Q_stricmp(BASEGAME_DIR, BASEGAME_DIR_RETAIL) || strlen(path) + sizeof(BASEGAME_DIR_RETAIL) + 8 > sizeof(probe)) {
+		return;
+	}
+	Com_sprintf(from, sizeof(from), "%s%c" BASEGAME_DIR_RETAIL, path, PATH_SEP);
+	Com_sprintf(to, sizeof(to), "%s%c" BASEGAME_DIR, path, PATH_SEP);
+	if (!Sys_PathIsDir(from) || FS_IsRetailInstall(path)) {
+		return;
+	}
+	remove(va("%s%c" QZBIN_FILENAME, from, PATH_SEP));
+	if (!Sys_PathIsDir(to)) {
+		if (rename(from, to)) {
+			Com_Printf(S_COLOR_YELLOW "WARNING: %s is in use, reading from it until it can be renamed\n", from);
+			return;
+		}
+	} else {
+		Com_sprintf(probe, sizeof(probe), "%s.tmp", from);
+		if (rename(from, probe)) {
+			Com_Printf(S_COLOR_YELLOW "WARNING: %s is in use, reading from it until it can be moved\n", from);
+			return;
+		}
+		if (rename(probe, from)) {
+			Q_strncpyz(from, probe, sizeof(from));
+		}
+		FS_MergeTree(from, to, qtrue);
+	}
+	remove(va("%s%c" LEGACY_GAMECODE, to, PATH_SEP));
+	Com_Printf("Moved %s to %s\n", from, to);
+}
+
+static void FS_AddBaseDirectory(const char* path, const char* gameName) {
+	if (!Q_stricmp(gameName, BASEGAME_DIR) && Q_stricmp(BASEGAME_DIR, BASEGAME_DIR_RETAIL) && Sys_PathIsDir(va("%s%c" BASEGAME_DIR_RETAIL, path, PATH_SEP))) {
+		FS_AddGameDirectory(path, BASEGAME_DIR_RETAIL);
+	}
+	FS_AddGameDirectory(path, gameName);
+}
+
+static qboolean FS_IsBaseGame(const char* gamedir, const char* gameName) {
+	return (qboolean)(!FS_FilenameCompare(gamedir, gameName) ||
+	                  (!Q_stricmp(gameName, BASEGAME_DIR) && !Q_stricmp(gamedir, BASEGAME_DIR_RETAIL)));
+}
+
 static void FS_Startup(const char* gameName) {
 	const char* homePath;
 
@@ -2837,6 +3011,12 @@ static void FS_Startup(const char* gameName) {
 	}
 	fs_homepath = Cvar_Get("fs_homepath", homePath, CVAR_INIT | CVAR_PROTECTED);
 	fs_gamedirvar = Cvar_Get("fs_game", "", CVAR_INIT | CVAR_SYSTEMINFO);
+	if (!Q_stricmp(gameName, BASEGAME_DIR)) {
+		FS_MoveLegacyGame(fs_basepath->string);
+		if (Q_stricmp(fs_homepath->string, fs_basepath->string)) {
+			FS_MoveLegacyGame(fs_homepath->string);
+		}
+	}
 	FS_RemoveOldPrefetch(gameName);
 	FS_RemoveOldAvatars(gameName);
 	FS_RemoveOldWebImages(gameName);
@@ -2846,7 +3026,7 @@ static void FS_Startup(const char* gameName) {
 		Cvar_ForceReset("com_basegame");
 	}
 
-	if (!FS_FilenameCompare(fs_gamedirvar->string, gameName)) {
+	if (FS_IsBaseGame(fs_gamedirvar->string, gameName)) {
 		Cvar_ForceReset("fs_game");
 	}
 
@@ -2864,10 +3044,10 @@ static void FS_Startup(const char* gameName) {
 
 	FS_AddWorkshop();
 	if (fs_steampath->string[0]) {
-		FS_AddGameDirectory(fs_steampath->string, gameName);
+		FS_AddGameDirectory(fs_steampath->string, Q_stricmp(gameName, BASEGAME_DIR) ? gameName : BASEGAME_DIR_RETAIL);
 	}
 	if (fs_basepath->string[0]) {
-		FS_AddGameDirectory(fs_basepath->string, gameName);
+		FS_AddBaseDirectory(fs_basepath->string, gameName);
 	}
 
 #ifdef __APPLE__
@@ -2878,7 +3058,7 @@ static void FS_Startup(const char* gameName) {
 
 	if (fs_homepath->string[0] && Q_stricmp(fs_homepath->string, fs_basepath->string)) {
 		FS_CreatePath(fs_homepath->string);
-		FS_AddGameDirectory(fs_homepath->string, gameName);
+		FS_AddBaseDirectory(fs_homepath->string, gameName);
 	}
 
 	if (fs_basegame->string[0] && Q_stricmp(fs_basegame->string, gameName)) {
@@ -2955,7 +3135,7 @@ static qboolean FS_FindSteamQLPath(char *qlPath, int pathSize) {
 
 	steamPath = Sys_SteamPath();
 	if (steamPath[0]) {
-		Com_sprintf(testPath, sizeof(testPath), "%s\\baseq3\\pak00.pk3", steamPath);
+		Com_sprintf(testPath, sizeof(testPath), "%s\\" BASEGAME_DIR_RETAIL "\\pak00.pk3", steamPath);
 		if (FS_FileExistsOS(testPath)) {
 			Q_strncpyz(qlPath, steamPath, pathSize);
 			return qtrue;
@@ -3024,7 +3204,7 @@ static qboolean FS_FindSteamQLPath(char *qlPath, int pathSize) {
 						if (*s == '/') *s = '\\';
 					}
 				}
-				Com_sprintf(testPath, sizeof(testPath), "%s\\baseq3\\pak00.pk3", qlDir);
+				Com_sprintf(testPath, sizeof(testPath), "%s\\" BASEGAME_DIR_RETAIL "\\pak00.pk3", qlDir);
 				if (FS_FileExistsOS(testPath)) {
 					Q_strncpyz(qlPath, qlDir, pathSize);
 					return qtrue;
@@ -3068,7 +3248,7 @@ static qboolean FS_CopyFileWithProgress(const char *src, const char *dst,
 	op.pFrom = from;
 	op.pTo = part;
 	op.fFlags = FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR | FOF_NOERRORUI;
-	op.lpszProgressTitle = "ioquakezero";
+	op.lpszProgressTitle = "Quake Zero";
 
 	Com_Printf("Copying %s...\n", displayName);
 	result = SHFileOperationA(&op);
@@ -3107,20 +3287,20 @@ static void FS_CopyFromSteam(void) {
 		return;
 	}
 
-	Com_sprintf(pak00Src, sizeof(pak00Src), "%s\\baseq3\\pak00.pk3", qlPath);
+	Com_sprintf(pak00Src, sizeof(pak00Src), "%s\\" BASEGAME_DIR_RETAIL "\\pak00.pk3", qlPath);
 	Com_Printf("Found Quake Live at: %s\n", qlPath);
 
 	Com_sprintf(message, sizeof(message),
 		"Quake Live is installed at:\n  %s\n\n"
 		"The following files will be copied:\n\n"
 		"  pak00.pk3 (~917 MB)\n"
-		"    From: %s\\baseq3\\\n"
+		"    From: %s\\" BASEGAME_DIR_RETAIL "\\\n"
 		"    To:   %s\\%s\\\n",
 		qlPath, qlPath, fs_basepath->string, BASEGAME_DIR);
 
 	Q_strcat(message, sizeof(message), "\nProceed with copy?");
 
-	if (Sys_Dialog(DT_YES_NO, message, "ioquakezero - First Time Setup") != DR_YES) {
+	if (Sys_Dialog(DT_YES_NO, message, "Quake Zero - First Time Setup") != DR_YES) {
 		Com_Printf("Copy cancelled by user.\n");
 		return;
 	}
@@ -3185,8 +3365,11 @@ static void FS_AddWorkshopDir(const char* folder, qboolean skipPaks, uint64_t it
 static qboolean FS_HavePak00(void) {
 	FILE* f = Sys_FOpen(FS_BuildOSPath(fs_basepath->string, BASEGAME_DIR, "pak00.pk3"), "rb");
 
+	if (!f) {
+		f = Sys_FOpen(FS_BuildOSPath(fs_basepath->string, BASEGAME_DIR_RETAIL, "pak00.pk3"), "rb");
+	}
 	if (!f && fs_steampath && fs_steampath->string[0]) {
-		f = Sys_FOpen(FS_BuildOSPath(fs_steampath->string, BASEGAME_DIR, "pak00.pk3"), "rb");
+		f = Sys_FOpen(FS_BuildOSPath(fs_steampath->string, BASEGAME_DIR_RETAIL, "pak00.pk3"), "rb");
 	}
 	if (!f) {
 		return qfalse;
@@ -3786,7 +3969,7 @@ void FS_InitFilesystem(void) {
 	Com_StartupVariable("fs_homepath");
 	Com_StartupVariable("fs_game");
 
-	if (!FS_FilenameCompare(Cvar_VariableString("fs_game"), com_basegame->string))
+	if (FS_IsBaseGame(Cvar_VariableString("fs_game"), com_basegame->string))
 		Cvar_Set("fs_game", "");
 
 	fs_uiBinChecksum = 0;
@@ -3799,7 +3982,8 @@ void FS_InitFilesystem(void) {
 		char pak00Path[MAX_OSPATH];
 		Com_sprintf(pak00Path, sizeof(pak00Path), "%s%c%s%cpak00.pk3",
 		            fs_basepath->string, PATH_SEP, BASEGAME_DIR, PATH_SEP);
-		if (!FS_Pak00SizeOk(pak00Path)) {
+		if (!FS_Pak00SizeOk(pak00Path) &&
+		    !FS_Pak00SizeOk(FS_BuildOSPath(fs_basepath->string, BASEGAME_DIR_RETAIL, "pak00.pk3"))) {
 			FS_CopyFromSteam();
 			if (FS_Pak00SizeOk(pak00Path)) {
 				FS_Shutdown(qfalse);
@@ -3823,6 +4007,10 @@ void FS_InitFilesystem(void) {
 			            fs_basepath->string, PATH_SEP, BASEGAME_DIR, PATH_SEP);
 			if (FS_FileInPathExists(pak00Path))
 				found = qtrue;
+		}
+
+		if (!found && FS_FileInPathExists(FS_BuildOSPath(fs_basepath->string, BASEGAME_DIR_RETAIL, "pak00.pk3"))) {
+			found = qtrue;
 		}
 
 		if (!found) {

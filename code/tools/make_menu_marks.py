@@ -3,7 +3,7 @@ import os
 from PIL import Image
 
 SRC = r"C:\Users\attaraxia\ql\assets\logos_src"
-OUT = r"C:\Users\attaraxia\ql\assets\pak01\ui\ioql"
+OUT = r"C:\Users\attaraxia\ql\assets\pak01\ui\qz"
 PREVIEW = r"C:\Users\attaraxia\ql\run\scratch\marks\row.png"
 
 NEGRO = 16

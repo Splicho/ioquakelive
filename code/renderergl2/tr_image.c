@@ -1749,7 +1749,7 @@ image_t* R_CreateImage2(const char* name, byte* pic, int width, int height, GLen
     if (!strncmp(name, "*lightmap", 9)) {
         isLightmap = qtrue;
     }
-    if (!Q_stricmpn(name, "webui/", 6) || !Q_stricmpn(name, "ui/ioql/", 8)) {
+    if (!Q_stricmpn(name, "webui/", 6) || !Q_stricmpn(name, "ui/qz/", 6)) {
         flags = (flags & ~IMGFLAG_PICMIP) | IMGFLAG_UI | IMGFLAG_MIPMAP | IMGFLAG_NOLIGHTSCALE | IMGFLAG_NO_COMPRESSION;
         mipmap = qtrue;
         picmip = qfalse;

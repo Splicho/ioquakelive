@@ -15,17 +15,17 @@
 #include <unistd.h>
 #endif
 
-#define CL_UPDATE_URL "https://gist.githubusercontent.com/foressssst/65861cb796e4d984cfd73b384e8c2098/raw/ioquakelive-version.txt"
-#define CL_UPDATE_API "https://api.github.com/repos/foressssst/ioquakezero/releases/latest"
-#define CL_UPDATE_BETA_API "https://api.github.com/repos/foressssst/ioquakezero/releases?per_page=1"
+#define CL_UPDATE_URL "https://gist.githubusercontent.com/foressssst/65861cb796e4d984cfd73b384e8c2098/raw/quakezero-version.txt"
+#define CL_UPDATE_API "https://api.github.com/repos/foressssst/quakezero/releases/latest"
+#define CL_UPDATE_BETA_API "https://api.github.com/repos/foressssst/quakezero/releases?per_page=1"
 #define CL_UPDATE_RECHECK_MS 3600000
-#define CL_UPDATE_RELEASE_TAG "https://github.com/foressssst/ioquakezero/releases/tag/"
-#define CL_UPDATE_DOWNLOAD "https://github.com/foressssst/ioquakezero/releases/download/"
+#define CL_UPDATE_RELEASE_TAG "https://github.com/foressssst/quakezero/releases/tag/"
+#define CL_UPDATE_DOWNLOAD "https://github.com/foressssst/quakezero/releases/download/"
 #define CL_UPDATE_TIMEOUT_MS 5000
 #define CL_CLUB_SITE "https://quakeclub.com"
 #define CL_SITE_IMAGE_MAX 0x100000
-#define CL_CLUB_IDENTITY "/api/ioql/identidad?steamIds="
-#define CL_CLUB_IMAGES "/api/ioql/imagen/"
+#define CL_CLUB_IDENTITY "/api/qz/identidad?steamIds="
+#define CL_CLUB_IMAGES "/api/qz/imagen/"
 #define CL_CLUB_MAX 256
 #define CL_CLUB_BATCH 32
 #define CL_CLUB_WAIT 4000
@@ -34,21 +34,21 @@
 #define CL_CLUB_RETRY_FAILED 30000
 #define CL_CLUB_IMAGE_MAX 0x40000
 #define CL_UPDATE_DOWNLOAD_TIMEOUT_MS 30000
-#define CL_VERIFIED_URL "https://gist.githubusercontent.com/foressssst/65861cb796e4d984cfd73b384e8c2098/raw/ioquakelive-verified.txt"
+#define CL_VERIFIED_URL "https://gist.githubusercontent.com/foressssst/65861cb796e4d984cfd73b384e8c2098/raw/quakezero-verified.txt"
 #define CL_VERIFIED_MAX 64
 #define CL_VERIFIED_TEXT 8192
-#define CL_UPDATE_ZIP "ioquakelive-update.zip"
-#define CL_UPDATE_STAGE "ioquakelive-update"
+#define CL_UPDATE_ZIP "quakezero-update.zip"
+#define CL_UPDATE_STAGE "quakezero-update"
 #define CL_UPDATE_MAX_FILES 64
 
 #if defined(_WIN32) && defined(_M_ARM64)
-#define CL_UPDATE_ASSET "ioquakelive-windows-arm64.zip"
+#define CL_UPDATE_ASSET "quakezero-windows-arm64.zip"
 #elif defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
-#define CL_UPDATE_ASSET "ioquakelive-windows-x64.zip"
+#define CL_UPDATE_ASSET "quakezero-windows-x64.zip"
 #elif defined(__linux__) && defined(__aarch64__)
-#define CL_UPDATE_ASSET "ioquakelive-linux-arm64.zip"
+#define CL_UPDATE_ASSET "quakezero-linux-arm64.zip"
 #elif defined(__linux__) && defined(__x86_64__)
-#define CL_UPDATE_ASSET "ioquakelive-linux-x86_64.zip"
+#define CL_UPDATE_ASSET "quakezero-linux-x86_64.zip"
 #endif
 
 enum { CLU_IDLE, CLU_RUNNING, CLU_DONE, CLU_FAILED, CLU_HANDLED };
@@ -273,7 +273,7 @@ static qboolean CL_UpdateHttpGet(const char* address, clUpdateSink_t* sink, int 
     if (!WinHttpCrackUrl(url, 0, 0, &uc) || uc.nScheme != INTERNET_SCHEME_HTTPS) {
         return qfalse;
     }
-    session = WinHttpOpen(L"ioquakelive", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
+    session = WinHttpOpen(L"quakezero", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
                           WINHTTP_NO_PROXY_BYPASS, 0);
     if (session) {
         WinHttpSetTimeouts(session, timeout, timeout, timeout, timeout);
@@ -363,7 +363,7 @@ static qboolean CL_UpdateHttpGet(const char* address, clUpdateSink_t* sink, int 
         easySetopt(curl, CLU_CURLOPT_CONNECTTIMEOUT, (long)(CL_UPDATE_TIMEOUT_MS / 1000));
         easySetopt(curl, CLU_CURLOPT_FOLLOWLOCATION, 1L);
         easySetopt(curl, CLU_CURLOPT_NOSIGNAL, 1L);
-        easySetopt(curl, CLU_CURLOPT_USERAGENT, "ioquakelive");
+        easySetopt(curl, CLU_CURLOPT_USERAGENT, "quakezero");
         if (easyPerform(curl) == 0 && easyGetinfo(curl, CLU_CURLINFO_RESPONSE_CODE, &code) == 0 && code == 200) {
             ok = qtrue;
         }
@@ -990,7 +990,7 @@ static void CL_UpdateNotice(void) {
     clUpdateNoticeServer = cl.serverId;
     Q_strncpyz(version, Cvar_VariableString("cl_updateVersion"), sizeof(version));
     Cmd_TokenizeString(va("updatenotice \"^5UPDATE:^7 %s %s is now available. Close the game to update through the launcher.\"",
-                          strstr(version, "-preview-") ? "Experimental build" : "ioquakezero", version));
+                          strstr(version, "-preview-") ? "Experimental build" : "Quake Zero", version));
     CL_GameCommand();
 }
 
@@ -1182,7 +1182,7 @@ static qboolean CL_UpdateMove(const char* from, const char* to) {
 }
 
 static void CL_UpdateCleanup(void) {
-    static const char* const dirs[] = {"", "baseq3"};
+    static const char* const dirs[] = {"", "baseqz"};
     char dir[MAX_OSPATH];
     char** list;
     int i, j, count;
@@ -1402,7 +1402,7 @@ void CL_UpdateApplyOnExit(void) {
         }
     }
 #ifdef _WIN32
-    RemoveDirectoryA(CL_UpdatePath(va("%s%cbaseq3", CL_UPDATE_STAGE, PATH_SEP)));
+    RemoveDirectoryA(CL_UpdatePath(va("%s%cbaseqz", CL_UPDATE_STAGE, PATH_SEP)));
     RemoveDirectoryA(CL_UpdatePath(CL_UPDATE_STAGE));
     if (clUpdateRestart && !Sys_OpenLauncher()) {
         STARTUPINFOA si;
@@ -1418,7 +1418,7 @@ void CL_UpdateApplyOnExit(void) {
         }
     }
 #else
-    rmdir(CL_UpdatePath(va("%s%cbaseq3", CL_UPDATE_STAGE, PATH_SEP)));
+    rmdir(CL_UpdatePath(va("%s%cbaseqz", CL_UPDATE_STAGE, PATH_SEP)));
     rmdir(CL_UpdatePath(CL_UPDATE_STAGE));
     if (clUpdateRestart && !Sys_OpenLauncher()) {
         char* args[2];
@@ -1488,7 +1488,7 @@ static void CL_UpdateDownloadFrame(void) {
         if (CL_UpdateExtract()) {
             CL_UpdateSet(&clDownloadState, CLD_READY);
             Cvar_Set("cl_updateStatus", "ready");
-            Com_Printf("The ioquakezero update is ready; it is installed when the game restarts.\n");
+            Com_Printf("The Quake Zero update is ready; it is installed when the game restarts.\n");
         } else {
             CL_UpdateSet(&clDownloadState, CLD_FAILED);
             Cvar_Set("cl_updateStatus", "failed");
@@ -1499,7 +1499,7 @@ static void CL_UpdateDownloadFrame(void) {
         }
     } else if (state == CLD_FAILED && Q_stricmp(Cvar_VariableString("cl_updateStatus"), "failed")) {
         Cvar_Set("cl_updateStatus", "failed");
-        Com_Printf("The ioquakezero update could not be downloaded.\n");
+        Com_Printf("The Quake Zero update could not be downloaded.\n");
     }
 }
 
@@ -1535,7 +1535,7 @@ void CL_UpdateFrame(void) {
     if (CL_UpdateCompare(version, PRODUCT_VERSION) <= 0) {
         Cvar_Set("cl_updateVersion", PRODUCT_VERSION);
         Cvar_Set("cl_updateStatus", "latest");
-        Com_Printf("ioquakezero is up to date (%s)\n", PRODUCT_VERSION);
+        Com_Printf("Quake Zero is up to date (%s)\n", PRODUCT_VERSION);
         return;
     }
     if (Q_stricmp(Cvar_VariableString("cl_updateVersion"), version)) {
@@ -1545,5 +1545,5 @@ void CL_UpdateFrame(void) {
     Cvar_Set("cl_updateVersion", version);
     Cvar_Set("cl_updateStatus", "available");
     Cvar_Set("cl_updateAuto", clUpdateAsset[0] && clUpdateDir[0] ? "1" : "0");
-    Com_Printf("A new version of ioquakezero is available: %s\n%s\n", version, url);
+    Com_Printf("A new version of Quake Zero is available: %s\n%s\n", version, url);
 }

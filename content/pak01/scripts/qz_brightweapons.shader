@@ -1,4 +1,4 @@
-ioqlBrightWeapon
+qzBrightWeapon
 {
 	nopicmip
 	{
