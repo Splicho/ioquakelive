@@ -333,6 +333,7 @@ vmCvar_t g_teamForcePresent;
 
 vmCvar_t g_teamsize;
 vmCvar_t g_teamSizeMin;
+vmCvar_t g_qzInGame;
 vmCvar_t g_overtime;
 vmCvar_t g_scorelimit;
 vmCvar_t g_mercylimit;
@@ -737,6 +738,7 @@ static cvarTable_t gameCvarTable[] = {
 
     {&g_teamsize, "teamsize", "0", CVAR_SERVERINFO, 0, NULL},
     {&g_teamSizeMin, "g_teamSizeMin", "1", CVAR_SERVERINFO, 0, NULL},
+    {&g_qzInGame, "qz_ingame", "0", CVAR_SERVERINFO, 0, NULL},
     {&g_overtime, "g_overtime", "120", CVAR_GAMERULE | CVAR_SERVERINFO, 0, NULL},
     {&g_scorelimit, "scorelimit", "150", CVAR_GAMERULE | CVAR_NORESTART | CVAR_SERVERINFO, 0, NULL},
     {&g_mercylimit, "mercylimit", "0", CVAR_GAMERULE | CVAR_NORESTART | CVAR_SERVERINFO, 0, NULL},
@@ -1970,6 +1972,11 @@ void CalculateRanks(void) {
                 }
             }
         }
+    }
+
+    if (g_qzInGame.integer != level.numNonSpectatorClients) {
+        trap_Cvar_Set("qz_ingame", va("%i", level.numNonSpectatorClients));
+        g_qzInGame.integer = level.numNonSpectatorClients;
     }
 
     if (CheckForfeitConditions(NULL, 0)) {

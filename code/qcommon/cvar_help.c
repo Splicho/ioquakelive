@@ -567,6 +567,7 @@ static const cvarHelp_t cvarHelp[] = {
     {"mercylimit", "score lead that ends the match early; 0 for none"},
     {"teamsize", "most players on each team; 0 for no limit"},
     {"g_teamSizeMin", "fewest players each team needs for the match to start"},
+    {"qz_ingame", "set by the server: how many players are in the game, not spectating, so the launcher knows when the arena is full"},
     {"g_overtime", "seconds each overtime lasts"},
     {"g_doWarmup", "players must ready up before the match starts"},
     {"g_warmup", "seconds of the countdown before the match starts"},
