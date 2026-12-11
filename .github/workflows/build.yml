@@ -20,6 +20,9 @@ jobs:
     name: Linux ${{ matrix.arch }}
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.windows_only) }}
     runs-on: ${{ matrix.runner }}
+    environment:
+      name: ${{ github.event_name == 'push' && startsWith(github.event.head_commit.message, 'prerelease:') && 'preview' || github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release:') && 'production' || 'ci' }}
+      deployment: false
     strategy:
       fail-fast: false
       matrix:
@@ -103,6 +106,9 @@ jobs:
     name: macOS (compile + sign dylibs)
     if: (github.event_name == 'workflow_dispatch' && !inputs.windows_only) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release:')) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'prerelease:'))
     runs-on: macos-15
+    environment:
+      name: ${{ github.event_name == 'push' && startsWith(github.event.head_commit.message, 'prerelease:') && 'preview' || github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release:') && 'production' || 'ci' }}
+      deployment: false
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
@@ -430,6 +436,9 @@ jobs:
     name: Windows ${{ matrix.platform }}
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release:')) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'prerelease:'))
     runs-on: windows-2025-vs2026
+    environment:
+      name: ${{ github.event_name == 'push' && startsWith(github.event.head_commit.message, 'prerelease:') && 'preview' || github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release:') && 'production' || 'ci' }}
+      deployment: false
     timeout-minutes: 45
     strategy:
       fail-fast: false
