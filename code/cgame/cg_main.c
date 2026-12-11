@@ -471,6 +471,7 @@ vmCvar_t cg_teamConfig_red;
 vmCvar_t cg_teamConfig_blue;
 vmCvar_t cg_teamConfig_spec;
 vmCvar_t cg_weaponColor_grenade;
+vmCvar_t cg_grenadeOwnerColor;
 vmCvar_t cg_weaponPrimary;
 
 vmCvar_t cg_drawDemoHUD;
@@ -922,6 +923,7 @@ static cvarTable_t cvarTable[] = {
     {&cg_teamConfig_blue, "cg_teamConfig_blue", "", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
     {&cg_teamConfig_spec, "cg_teamConfig_spec", "", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
     {&cg_weaponColor_grenade, "cg_weaponColor_grenade", "0x007000FF", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
+    {&cg_grenadeOwnerColor, "cg_grenadeOwnerColor", "0", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "2"},
     {&cg_weaponPrimary, "cg_weaponPrimary", "", CVAR_ROM},
 
     {&cg_drawDemoHUD, "cg_drawDemoHUD", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},

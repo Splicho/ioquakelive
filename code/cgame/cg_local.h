@@ -1845,6 +1845,7 @@ extern vmCvar_t cg_teamUpperColor;
 extern vmCvar_t cg_forceTeamWeaponColor;
 extern vmCvar_t cg_forceEnemyWeaponColor;
 extern vmCvar_t cg_weaponColor_grenade;
+extern vmCvar_t cg_grenadeOwnerColor;
 extern vmCvar_t cg_playerTeam;
 extern vmCvar_t cg_trueShotgun;
 extern vmCvar_t cg_vignette;

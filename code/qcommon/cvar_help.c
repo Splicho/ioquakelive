@@ -485,6 +485,10 @@ static const cvarHelp_t cvarHelp[] = {
                      HV("1") "Cloth\n"
                      HV("2") "Hologram"},
     {"cg_weaponColor_grenade", "colour of grenades, as 0xRRGGBBAA"},
+    {"cg_grenadeOwnerColor", "colors grenades using the thrower's " HC("color1") " (rail color)\n"
+                             HV("0") "use " HC("cg_weaponColor_grenade") " (retail behavior)\n"
+                             HV("1") "use the thrower's color, respecting forced team/enemy weapon colors\n"
+                             HV("2") "always use the thrower's color, ignoring forced weapon colors"},
     {"cg_marks", "marks left by shots and explosions on walls"},
     {"cg_impactMarkTime", "milliseconds those marks stay"},
     {"cg_brassTime", "milliseconds spent shells stay; 0 drops none"},

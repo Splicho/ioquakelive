@@ -855,23 +855,48 @@ static int CG_GrenadeOwnColor(void) {
     return 0x007000FF;
 }
 
-static void CG_GrenadeColor(const entityState_t* es, byte* color) {
-    int viewer, owner, packed;
+static qboolean CG_GrenadeForcedColor(const entityState_t* es, int* packed) {
+    int viewer, owner;
     qboolean teammate;
 
     viewer = cg.predictedPlayerState.clientNum;
     owner = es->clientNum;
-    teammate = CG_ShouldForceTeamSkin(cgs.clientinfo[viewer].team, cgs.clientinfo[owner].team);
+    if (owner < 0 || owner >= MAX_CLIENTS) {
+        return qfalse;
+    }
 
+    teammate = CG_ShouldForceTeamSkin(cgs.clientinfo[viewer].team, cgs.clientinfo[owner].team);
     if ((cgs.gametype < GT_TEAM && viewer == owner) || teammate) {
         if (cg_forceTeamWeaponColor.integer == 1 && viewer != owner) {
-            packed = cg_teamUpperColor.integer;
-        } else {
-            packed = CG_GrenadeOwnColor();
+            *packed = cg_teamUpperColor.integer;
+            return qtrue;
         }
-    } else if (cg_forceEnemyWeaponColor.integer == 1) {
-        packed = cg_enemyUpperColor.integer;
-    } else {
+        return qfalse;
+    }
+    if (cg_forceEnemyWeaponColor.integer == 1) {
+        *packed = cg_enemyUpperColor.integer;
+        return qtrue;
+    }
+    return qfalse;
+}
+
+static void CG_GrenadeColor(const entityState_t* es, byte* color) {
+    int owner, packed;
+    qboolean forced;
+    const clientInfo_t* ci;
+
+    owner = es->clientNum;
+    ci = (owner >= 0 && owner < MAX_CLIENTS) ? &cgs.clientinfo[owner] : NULL;
+
+    forced = CG_GrenadeForcedColor(es, &packed);
+    if (cg_grenadeOwnerColor.integer && ci && ci->infoValid && (!forced || cg_grenadeOwnerColor.integer == 2)) {
+        color[0] = ci->c1RGBA[0];
+        color[1] = ci->c1RGBA[1];
+        color[2] = ci->c1RGBA[2];
+        color[3] = 0xff;
+        return;
+    }
+    if (!forced) {
         packed = CG_GrenadeOwnColor();
     }
 
@@ -967,16 +992,7 @@ static void CG_Missile(centity_t* cent) {
     }
 
     if (s1->weapon == WP_GRENADE_LAUNCHER) {
-        if (cg_forceTeamWeaponColor.integer == 1 || cg_forceEnemyWeaponColor.integer == 1) {
-            CG_GrenadeColor(s1, ent.shaderRGBA);
-        } else {
-            const int packed = CG_GrenadeOwnColor();
-
-            ent.shaderRGBA[0] = (packed >> 24) & 0xff;
-            ent.shaderRGBA[1] = (packed >> 16) & 0xff;
-            ent.shaderRGBA[2] = (packed >> 8) & 0xff;
-            ent.shaderRGBA[3] = packed & 0xff;
-        }
+        CG_GrenadeColor(s1, ent.shaderRGBA);
     }
 
     if (VectorNormalize2(s1->pos.trDelta, ent.axis[0]) == 0) {
