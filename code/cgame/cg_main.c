@@ -3094,11 +3094,12 @@ static const char* CG_FeederItemTextStats(float feederID, int index, int column,
     return "";
 }
 
-static qhandle_t CG_ScorePowerupIcon(const clientInfo_t* info) {
+static qhandle_t CG_ScorePowerupIcon(int clientNum) {
+    int powerups = CG_ClientPowerups(clientNum);
     int i;
 
     for (i = 1; i < 17; i++) {
-        if ((info->powerups & (1 << i)) && i != 9 && i != 15) {
+        if ((powerups & (1 << i)) && i != 9 && i != 15) {
             const gitem_t* item = BG_FindItemForPowerup((powerup_t)i);
 
             if (item) {
@@ -3158,7 +3159,7 @@ static const char* CG_FeederItemText(float feederID, int index, int column, qhan
                     : trap_R_RegisterShader("ui/assets/score/arrowr");
                 return "";
             }
-            powerup = CG_ScorePowerupIcon(info);
+            powerup = CG_ScorePowerupIcon(sp->client);
             if (powerup) {
                 *handle = powerup;
                 return "";

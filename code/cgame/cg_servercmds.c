@@ -126,7 +126,6 @@ static void CG_ParseScores_Ffa(void) {
             sp->client = 0;
         }
         cgs.clientinfo[sp->client].score = sp->score;
-        cgs.clientinfo[sp->client].powerups = sp->powerUps;
         sp->team = cgs.clientinfo[sp->client].team;
     }
     CG_SetScoreboardSelection();

@@ -68,19 +68,19 @@ static void CG_DrawClientScore(int y, score_t* score, float* color, float fade, 
     iconx = SB_BOTICON_X + (SB_RATING_WIDTH / 2);
     headx = SB_HEAD_X + (SB_RATING_WIDTH / 2);
 
-    if (ci->powerups & (1 << PW_NEUTRALFLAG)) {
+    if (CG_ClientPowerups(score->client) & (1 << PW_NEUTRALFLAG)) {
         if (largeFormat) {
             CG_DrawFlagModel(iconx, y - (32 - BIGCHAR_HEIGHT) / 2, 32, 32, TEAM_FREE, qfalse);
         } else {
             CG_DrawFlagModel(iconx, y, 16, 16, TEAM_FREE, qfalse);
         }
-    } else if (ci->powerups & (1 << PW_REDFLAG)) {
+    } else if (CG_ClientPowerups(score->client) & (1 << PW_REDFLAG)) {
         if (largeFormat) {
             CG_DrawFlagModel(iconx, y - (32 - BIGCHAR_HEIGHT) / 2, 32, 32, TEAM_RED, qfalse);
         } else {
             CG_DrawFlagModel(iconx, y, 16, 16, TEAM_RED, qfalse);
         }
-    } else if (ci->powerups & (1 << PW_BLUEFLAG)) {
+    } else if (CG_ClientPowerups(score->client) & (1 << PW_BLUEFLAG)) {
         if (largeFormat) {
             CG_DrawFlagModel(iconx, y - (32 - BIGCHAR_HEIGHT) / 2, 32, 32, TEAM_BLUE, qfalse);
         } else {

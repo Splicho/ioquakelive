@@ -477,23 +477,16 @@ static void CG_DrawPlayerItem(rectDef_t* rect, float scale, qboolean draw2D) {
 }
 
 static void CG_DrawSelectedPlayerPowerup(rectDef_t* rect, qboolean draw2D) {
-    clientInfo_t* ci;
+    int powerups = CG_ClientPowerups(sortedTeamPlayers[CG_GetSelectedPlayer()]);
     int j;
-    float x, y;
 
-    ci = cgs.clientinfo + sortedTeamPlayers[CG_GetSelectedPlayer()];
-    if (ci) {
-        x = rect->x;
-        y = rect->y;
+    for (j = 0; j < PW_NUM_POWERUPS; j++) {
+        if ((powerups & (1 << j)) && j != PW_FLIGHT && j != PW_FREEZE) {
+            gitem_t* item = BG_FindItemForPowerup(j);
 
-        for (j = 0; j < PW_NUM_POWERUPS; j++) {
-            if ((ci->powerups & (1 << j)) && j != PW_FLIGHT && j != PW_FREEZE) {
-                gitem_t* item;
-                item = BG_FindItemForPowerup(j);
-                if (item) {
-                    CG_DrawPic(x, y, rect->w, rect->h, trap_R_RegisterShader(item->icon));
-                    return;
-                }
+            if (item) {
+                CG_DrawPic(rect->x, rect->y, rect->w, rect->h, trap_R_RegisterShader(item->icon));
+                return;
             }
         }
     }
@@ -741,7 +734,7 @@ static void CG_DrawSecondPlaceScore(rectDef_t* rect, float scale, vec4_t color, 
 static void CG_DrawBlueFlagName(rectDef_t* rect, float scale, vec4_t color, int textStyle) {
     int i;
     for (i = 0; i < cgs.maxclients; i++) {
-        if (cgs.clientinfo[i].infoValid && cgs.clientinfo[i].team == TEAM_RED && cgs.clientinfo[i].powerups & (1 << PW_BLUEFLAG)) {
+        if (cgs.clientinfo[i].infoValid && cgs.clientinfo[i].team == TEAM_RED && (CG_ClientPowerups(i) & (1 << PW_BLUEFLAG))) {
             CG_OwnerDrawText(rect->x, rect->y, scale, color, cgs.clientinfo[i].name, 0, 0, textStyle);
             return;
         }
@@ -751,7 +744,7 @@ static void CG_DrawBlueFlagName(rectDef_t* rect, float scale, vec4_t color, int 
 static void CG_DrawBlueFlagHead(rectDef_t* rect) {
     int i;
     for (i = 0; i < cgs.maxclients; i++) {
-        if (cgs.clientinfo[i].infoValid && cgs.clientinfo[i].team == TEAM_RED && cgs.clientinfo[i].powerups & (1 << PW_BLUEFLAG)) {
+        if (cgs.clientinfo[i].infoValid && cgs.clientinfo[i].team == TEAM_RED && (CG_ClientPowerups(i) & (1 << PW_BLUEFLAG))) {
             vec3_t angles;
             VectorClear(angles);
             angles[YAW] = 180 + 20 * sin(cg.time / 650.0);
@@ -765,7 +758,7 @@ static void CG_DrawBlueFlagHead(rectDef_t* rect) {
 static void CG_DrawRedFlagName(rectDef_t* rect, float scale, vec4_t color, int textStyle) {
     int i;
     for (i = 0; i < cgs.maxclients; i++) {
-        if (cgs.clientinfo[i].infoValid && cgs.clientinfo[i].team == TEAM_BLUE && cgs.clientinfo[i].powerups & (1 << PW_REDFLAG)) {
+        if (cgs.clientinfo[i].infoValid && cgs.clientinfo[i].team == TEAM_BLUE && (CG_ClientPowerups(i) & (1 << PW_REDFLAG))) {
             CG_OwnerDrawText(rect->x, rect->y, scale, color, cgs.clientinfo[i].name, 0, 0, textStyle);
             return;
         }
@@ -775,7 +768,7 @@ static void CG_DrawRedFlagName(rectDef_t* rect, float scale, vec4_t color, int t
 static void CG_DrawRedFlagHead(rectDef_t* rect) {
     int i;
     for (i = 0; i < cgs.maxclients; i++) {
-        if (cgs.clientinfo[i].infoValid && cgs.clientinfo[i].team == TEAM_BLUE && cgs.clientinfo[i].powerups & (1 << PW_REDFLAG)) {
+        if (cgs.clientinfo[i].infoValid && cgs.clientinfo[i].team == TEAM_BLUE && (CG_ClientPowerups(i) & (1 << PW_REDFLAG))) {
             vec3_t angles;
             VectorClear(angles);
             angles[YAW] = 180 + 20 * sin(cg.time / 650.0);
@@ -1538,7 +1531,7 @@ void CG_DrawNewTeamInfo(rectDef_t* rect, float text_x, float text_y, float scale
         if (ci->infoValid && ci->team == cg.snap->ps.persistant[PERS_TEAM]) {
             xx = rect->x + 1;
             for (j = 0; j <= PW_NUM_POWERUPS; j++) {
-                if ((ci->powerups & (1 << j)) && j != PW_FLIGHT && j != PW_FREEZE) {
+                if ((CG_ClientPowerups(sortedTeamPlayers[i]) & (1 << j)) && j != PW_FLIGHT && j != PW_FREEZE) {
                     item = BG_FindItemForPowerup(j);
 
                     if (item) {

@@ -301,7 +301,6 @@ typedef struct {
     int ping;
     int time;
     int scoreFlags;
-    int powerUps;
     int accuracy;
     int impressiveCount;
     int excellentCount;
@@ -422,8 +421,6 @@ typedef struct {
     int teamTask;
     qboolean teamLeader;
     qboolean ready;
-
-    int powerups;
 
     int medkitUsageTime;
     int invulnerabilityStartTime;
@@ -2028,6 +2025,7 @@ qhandle_t CG_StatusHandle(int task);
 
 void CG_Player(centity_t* cent);
 void CG_ResetPlayerEntity(centity_t* cent);
+int CG_ClientPowerups(int clientNum);
 void CG_AddRefEntityWithPowerups(refEntity_t* ent, entityState_t* state, int team);
 void CG_NewClientInfo(int clientNum);
 void CG_PrefetchClient(int clientNum, const char* configstring);

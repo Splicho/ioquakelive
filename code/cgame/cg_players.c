@@ -2736,6 +2736,13 @@ void CG_Player(centity_t* cent) {
 
 }
 
+int CG_ClientPowerups(int clientNum) {
+    if (clientNum < 0 || clientNum >= MAX_CLIENTS) {
+        return 0;
+    }
+    return cg_entities[clientNum].currentState.powerups;
+}
+
 void CG_ResetPlayerEntity(centity_t* cent) {
     cent->errorTime = -99999;
     cent->extrapolated = qfalse;

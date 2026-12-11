@@ -398,7 +398,7 @@ static void CS_Player(int i, const playerState_t* ps) {
         }
         CS_PowerupMask("powerups", mask);
     } else {
-        CS_PowerupMask("powerups", ci->powerups);
+        CS_PowerupMask("powerups", 0);
     }
     if (sc) {
         CS_Int("score", sc->score);
