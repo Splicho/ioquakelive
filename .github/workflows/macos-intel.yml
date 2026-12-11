@@ -96,6 +96,20 @@ jobs:
       run: |
         set -euo pipefail
         curl -fsSL -o files.txt "$FILES_ROOT/$TAG/files.txt"
+        curl -fsSL -o files.txt.sig "$FILES_ROOT/$TAG/files.txt.sig"
+        python3 - <<'EOF'
+        import os
+        import sys
+        sys.path.insert(0, 'code/tools')
+        import place_launcher
+        tag = os.environ['TAG']
+        with open('files.txt', 'rb') as f:
+            message = f'ioquakezero files {tag}\n'.encode('utf-8') + f.read()
+        with open('files.txt.sig', encoding='ascii') as f:
+            signature = bytes.fromhex(f.read().strip())
+        if not any(place_launcher.ed25519_valid(key, message, signature) for key in place_launcher.SIGNING_KEYS):
+            raise SystemExit(f'{tag}/files.txt is not signed')
+        EOF
         curl -fsSL -o arm64.zip "$FILES_ROOT/$TAG/ioquakelive-macos-arm64.zip"
         grep '^ioquakelive-macos-arm64.zip ' files.txt | awk '{print $3 "  arm64.zip"}' | shasum -a 256 -c -
         mkdir -p released shared iobin-stage
