@@ -56,6 +56,7 @@ static const cvarHelp_t cvarHelp[] = {
     {"cg_gunY", "moves the weapon in your hand left or right"},
     {"cg_gunZ", "moves the weapon in your hand down"},
     {"cg_bob", "how much the view bobs as you move"},
+    {"cg_fallKick", "controls view bobbing when landing from a fall / 0: disabled / 1: enabled"},
     {"cg_kickScale", "how much taking damage kicks the view"},
     {"cg_waterWarp", "warps the view under water"},
     {"cg_vignette", "darkens the edges of the screen"},
