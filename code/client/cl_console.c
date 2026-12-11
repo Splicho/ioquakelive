@@ -116,6 +116,7 @@ typedef struct {
     int markStartX;
     int markStartY;
     qboolean swallowCtrlC;
+    qboolean swallowToggleChar;
 
     conLink_t links[CON_MAX_LINKS];
     int numLinks;
@@ -776,6 +777,7 @@ void Con_ToggleConsole_Forced(void) {
 
     Con_ClearNotify();
     Key_SetCatcher(Key_GetCatcher() ^ KEYCATCH_CONSOLE);
+    con.swallowToggleChar = qtrue;
     con.markMode = qfalse;
 }
 
@@ -1181,7 +1183,7 @@ void Con_Init(void) {
     Cvar_CheckRange(con_opacity, 0.1f, 1.0f, qfalse);
 
     con_scale = Cvar_Get("con_scale", "0.5", CVAR_ARCHIVE);
-    Cvar_CheckRange(con_scale, 0.5f, 1.0f, qfalse);
+    Cvar_CheckRange(con_scale, 0.5f, 3.0f, qfalse);
 
     con_speed = Cvar_Get("con_speed", "3", CVAR_ARCHIVE);
     Cvar_CheckRange(con_speed, 0.1f, 1000.0f, qfalse);
@@ -2473,6 +2475,16 @@ qboolean Con_IsInMarkMode(void) {
 qboolean Con_SwallowCharEvent(int ch) {
     if (con.markMode) {
         return qtrue;
+    }
+
+    if (con.swallowToggleChar) {
+        con.swallowToggleChar = qfalse;
+
+        /* The console toggle key also produces a printable character on
+           some layouts (^ on German keyboards, ` or ~ on US ones). */
+        if (ch == '`' || ch == '~' || ch == '^' || ch == 0xB0) {
+            return qtrue;
+        }
     }
 
     if (con.swallowCtrlC) {

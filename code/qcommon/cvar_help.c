@@ -996,7 +996,7 @@ static const cvarHelp_t cvarHelp[] = {
     {"r_showtris", "draws the outlines of triangles"},
     {"r_shownormals", "draws the normals"},
     {"r_lightmap", "shows only the lightmaps"},
-    {"r_fullbright", "draws everything without lighting"},
+    {"r_fullbright", "draws map surfaces without lighting"},
     {"r_drawworld", "draws the world"},
     {"r_drawentities", "draws entities"},
     {"r_novis", "ignores the map's visibility data"},

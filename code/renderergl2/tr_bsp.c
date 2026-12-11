@@ -574,10 +574,6 @@ static shader_t* ShaderForShaderNum(int shaderNum, int lightmapNum) {
         lightmapNum = LIGHTMAP_BY_VERTEX;
     }
 
-    if (r_fullbright->integer) {
-        lightmapNum = LIGHTMAP_WHITEIMAGE;
-    }
-
     shader = R_FindShaderEx(dsh->shader, FatLightmap(lightmapNum), qtrue, lightmapNum);
 
     if (shader->defaultShader) {

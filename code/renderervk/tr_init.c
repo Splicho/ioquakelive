@@ -1333,8 +1333,8 @@ static void R_Register( void )
 
 	R_QLPostRegister();
 
-	r_fullbright = ri.Cvar_Get( "r_fullbright", "0", CVAR_ARCHIVE | CVAR_LATCH | CVAR_REPLICATE | CVAR_USERSAVE );
-	ri.Cvar_SetDescription( r_fullbright, "Debugging tool to render the entire level without lighting." );
+	r_fullbright = ri.Cvar_Get( "r_fullbright", "0", CVAR_ARCHIVE | CVAR_REPLICATE | CVAR_USERSAVE );
+	ri.Cvar_SetDescription( r_fullbright, "Render map surfaces without lighting." );
 	r_overBrightBits = ri.Cvar_Get( "r_overBrightBits", "1", CVAR_ARCHIVE | CVAR_LATCH | CVAR_USERSAVE );
 	ri.Cvar_SetDescription( r_overBrightBits, "Sets the intensity of overall brightness of texture pixels." );
 	r_mapOverBrightBits = ri.Cvar_Get( "r_mapOverBrightBits", "2", CVAR_ARCHIVE | CVAR_LATCH | CVAR_USERSAVE );

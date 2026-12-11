@@ -347,7 +347,7 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_VIDEO, "Texture Detail", "r_picmip", ST_SELECT, 0.0f, 8.0f, 0.0f, stOpts_r_picmip, 3, "Control the texture detailed level.", 0},
     {ST_TAB_VIDEO, "Enable Vertex Lighting", "r_vertexlight", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, NULL, 0},
     {ST_TAB_VIDEO, "Enable Lightmaps", "r_lightmap", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, NULL, 0},
-    {ST_TAB_VIDEO, "Enable Full Bright", "r_fullbright", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, NULL, 0},
+    {ST_TAB_VIDEO, "Fullbright Maps", "r_fullbright", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Render map surfaces without lighting. Applies immediately.", 0},
     {ST_TAB_VIDEO, "Dynamic Light", "r_dynamiclight", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Toggle dynamic lighting effects.", 0},
     {ST_TAB_VIDEO, "Ambient Light Scale", "r_ambientscale", ST_RANGE, 1.0f, 100.0f, 1.0f, NULL, 0, "The amount of ambient light added to players and game items.", 0},
     {ST_TAB_VIDEO, "Player Shadows", "cg_shadows", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Render shadow blobs beneath players.", 0},

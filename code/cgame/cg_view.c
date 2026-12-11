@@ -593,14 +593,6 @@ static void CG_DamageBlendBlob(void) {
     int maxTime;
     refEntity_t ent;
 
-    if (!cg_blood.integer) {
-        return;
-    }
-
-    if (!cg_screenDamage.integer) {
-        return;
-    }
-
     if (!cg.damageValue) {
         return;
     }
@@ -624,7 +616,13 @@ static void CG_DamageBlendBlob(void) {
     VectorMA(ent.origin, cg.damageY * 8, cg.refdef.viewaxis[2], ent.origin);
 
     ent.radius = cg.damageValue * 3;
-    ent.customShader = CG_Q3BloodEnabled() ? cgs.media.viewBloodShader : cgs.media.viewDamageShader;
+    ent.customShader = (CG_Q3BloodEnabled() && cgs.media.viewBloodShader)
+                           ? cgs.media.viewBloodShader
+                           : cgs.media.viewDamageShader;
+
+    if (!ent.customShader) {
+        return;
+    }
 
     {
         int color = CG_ScreenDamageColor();

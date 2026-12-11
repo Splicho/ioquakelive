@@ -218,7 +218,11 @@ static void DrawMultitextured( const shaderCommands_t *input, int stage ) {
 
 	GL_SelectTexture( 1 );
 	qglEnable( GL_TEXTURE_2D );
-	R_BindAnimatedImage( &pStage->bundle[1] );
+	if ( r_fullbright->integer && pStage->bundle[1].lightmap != LIGHTMAP_INDEX_NONE ) {
+		GL_Bind( tr.whiteImage );
+	} else {
+		R_BindAnimatedImage( &pStage->bundle[1] );
+	}
 
 	if ( r_lightmap->integer ) {
 		GL_TexEnv( GL_REPLACE );

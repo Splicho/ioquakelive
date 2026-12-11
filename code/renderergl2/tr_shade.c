@@ -1134,8 +1134,12 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
                 if (pStage->bundle[TB_DIFFUSEMAP].image[0])
                     R_BindAnimatedImageToTMU(&pStage->bundle[TB_DIFFUSEMAP], TB_DIFFUSEMAP);
 
-                if (pStage->bundle[TB_LIGHTMAP].image[0])
-                    R_BindAnimatedImageToTMU(&pStage->bundle[TB_LIGHTMAP], TB_LIGHTMAP);
+                if (pStage->bundle[TB_LIGHTMAP].image[0]) {
+                    if (r_fullbright->integer)
+                        GL_BindToTMU(tr.whiteImage, TB_LIGHTMAP);
+                    else
+                        R_BindAnimatedImageToTMU(&pStage->bundle[TB_LIGHTMAP], TB_LIGHTMAP);
+                }
 
                 if (light && !fastLight) {
                     if (pStage->bundle[TB_NORMALMAP].image[0]) {

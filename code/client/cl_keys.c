@@ -1328,7 +1328,9 @@ void CL_CharEvent(int key) {
     } else if (Key_GetCatcher() & KEYCATCH_MESSAGE) {
         Field_CharEvent(&chatField, key);
     } else if (clc.state == CA_DISCONNECTED) {
-        Field_CharEvent(&g_consoleField, key);
+        if (!Con_SwallowCharEvent(key)) {
+            Field_CharEvent(&g_consoleField, key);
+        }
     }
 }
 
