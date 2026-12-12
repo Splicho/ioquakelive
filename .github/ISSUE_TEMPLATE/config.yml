@@ -4,5 +4,5 @@ contact_links:
     url: https://discord.gg/JKDWykm2Jy
     about: Ayuda para instalar o jugar, en el canal de soporte de Quake Club. / Help installing or playing, in the Quake Club support channel.
   - name: Comandos y cvars / Commands and cvars
-    url: https://quakeclub.com/ioquakezero/commands
-    about: Qué hace cada comando y cada cvar de ioquakezero. / What every ioquakezero command and cvar does.
+    url: https://quakeclub.com/quakezero/commands
+    about: Qué hace cada comando y cada cvar de Quake Zero. / What every Quake Zero command and cvar does.

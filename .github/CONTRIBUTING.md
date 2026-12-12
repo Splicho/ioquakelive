@@ -1,6 +1,6 @@
 # Cómo colaborar
 
-Gracias por tu interés en ioquakezero. El proyecto está abierto a toda la comunidad de Quake Live. Si quieres reportar un error, proponer una mejora o contribuir directamente al código, esta guía explica cómo hacerlo.
+Gracias por tu interés en Quake Zero. El proyecto está abierto a toda la comunidad de Quake Live. Si quieres reportar un error, proponer una mejora o contribuir directamente al código, esta guía explica cómo hacerlo.
 
 ## Contenido
 
@@ -18,14 +18,14 @@ Antes de abrir un issue, revisa si alguien ya lo reportó, incluyendo los issues
 
 - Utiliza la plantilla **Reportar un error** y proporciona toda la información que puedas.
 - Indica la versión del juego, tu sistema operativo, el renderer que utilizas y los pasos para reproducir el problema.
-- Si necesitas proporcionar un registro del juego, escribe `/logfile 2` en la consola, reproduce el problema y adjunta la parte relevante de `baseq3/qconsole.log`. Revisa que no contenga información personal antes de compartirlo.
+- Si necesitas proporcionar un registro del juego, escribe `/logfile 2` en la consola, reproduce el problema y adjunta la parte relevante de `baseqz/qconsole.log`. Revisa que no contenga información personal antes de compartirlo.
 - Si te solicitamos información adicional, procura mantenerte al tanto del issue.
 
 Para consultas relacionadas con la instalación, configuración o uso del cliente, utiliza el canal de soporte del [Discord de Quake Club](https://discord.gg/JKDWykm2Jy).
 
 ## Diferencias con Quake Live
 
-Uno de los principales objetivos de ioquakezero es conservar la experiencia original de Quake Live, tanto en su jugabilidad como en su comportamiento y apariencia.
+Uno de los principales objetivos de Quake Zero es conservar la experiencia original de Quake Live, tanto en su jugabilidad como en su comportamiento y apariencia.
 
 Si encuentras alguna diferencia, utiliza la plantilla **Diferencia con Quake Live**. Siempre que sea posible, acompaña el reporte con capturas, videos o una comparación entre ambos clientes utilizando la misma configuración.
 
@@ -79,7 +79,7 @@ Contacta por privado con `foresssst` a través del [Discord de Quake Club](https
 
 ## Licencia
 
-ioquakezero se distribuye bajo la GNU General Public License v2 (GPLv2).
+Quake Zero se distribuye bajo la GNU General Public License v2 (GPLv2).
 
 Al enviar un pull request, aceptas que tu contribución se distribuya bajo la misma licencia. Asegúrate de tener los derechos necesarios sobre cualquier código o recurso que aportes.
 
@@ -87,7 +87,7 @@ Al enviar un pull request, aceptas que tu contribución se distribuya bajo la mi
 
 # Contributing guidelines
 
-Thanks for your interest in ioquakezero. The project is open to the entire Quake Live community. Whether you want to report a bug, suggest an improvement or contribute directly to the codebase, this guide explains how to get involved.
+Thanks for your interest in Quake Zero. The project is open to the entire Quake Live community. Whether you want to report a bug, suggest an improvement or contribute directly to the codebase, this guide explains how to get involved.
 
 ## Contents
 
@@ -105,14 +105,14 @@ Before opening an issue, check whether someone has already reported it, includin
 
 - Use the **Bug report** template and provide as much information as you can.
 - Include your game version, operating system, renderer and the steps needed to reproduce the issue.
-- If you need to provide a game log, enter `/logfile 2` in the console, reproduce the issue and attach the relevant part of `baseq3/qconsole.log`. Check for personal information before sharing it.
+- If you need to provide a game log, enter `/logfile 2` in the console, reproduce the issue and attach the relevant part of `baseqz/qconsole.log`. Check for personal information before sharing it.
 - If we ask for additional information, please keep an eye on the issue.
 
 For help with installing, configuring or using the client, please use the support channel on the [Quake Club Discord](https://discord.gg/JKDWykm2Jy).
 
 ## Differences from Quake Live
 
-One of ioquakezero's main goals is to preserve the original Quake Live experience, including its gameplay, behaviour and appearance.
+One of Quake Zero's main goals is to preserve the original Quake Live experience, including its gameplay, behaviour and appearance.
 
 If you notice any differences, use the **Difference from Quake Live** template. Whenever possible, include screenshots, videos or a comparison between both clients using the same settings.
 
@@ -166,6 +166,6 @@ Contact `foresssst` privately through the [Quake Club Discord](https://discord.g
 
 ## License
 
-ioquakezero is distributed under the GNU General Public License v2 (GPLv2).
+Quake Zero is distributed under the GNU General Public License v2 (GPLv2).
 
 By submitting a pull request, you agree to have your contribution distributed under the same license. Please ensure you have the necessary rights to any code or assets you contribute.

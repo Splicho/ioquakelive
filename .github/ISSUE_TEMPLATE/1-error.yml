@@ -58,7 +58,7 @@ body:
     id: registro
     attributes:
       label: Registro / Log
-      description: Escribe `/logfile 2` en la consola, repite el error y pega el final de `baseq3/qconsole.log` (en la carpeta del juego). / Type `/logfile 2` in the console, repeat the bug and paste the end of `baseq3/qconsole.log` (in the game folder).
+      description: Escribe `/logfile 2` en la consola, repite el error y pega el final de `baseqz/qconsole.log` (en la carpeta del juego). / Type `/logfile 2` in the console, repeat the bug and paste the end of `baseqz/qconsole.log` (in the game folder).
       render: shell
   - type: textarea
     id: capturas

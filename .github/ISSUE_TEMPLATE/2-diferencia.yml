@@ -5,8 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        ioquakezero busca comportarse igual que Quake Live. Toda diferencia la tratamos como un error.
-        ioquakezero aims to behave exactly like Quake Live. We treat every difference as a bug.
+        Quake Zero busca comportarse igual que Quake Live. Toda diferencia la tratamos como un error.
+        Quake Zero aims to behave exactly like Quake Live. We treat every difference as a bug.
   - type: input
     id: version
     attributes:
@@ -21,9 +21,9 @@ body:
     validations:
       required: true
   - type: textarea
-    id: ioquakezero
+    id: quakezero
     attributes:
-      label: Cómo es en ioquakezero / How it is in ioquakezero
+      label: Cómo es en Quake Zero / How it is in Quake Zero
     validations:
       required: true
   - type: textarea
