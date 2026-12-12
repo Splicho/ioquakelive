@@ -246,12 +246,25 @@ static void ResampleTexture( unsigned *in, int inwidth, int inheight, unsigned *
 
 static void R_LightScaleTexture( byte *in, int inwidth, int inheight, qboolean only_gamma )
 {
-	if ( r_colorCorrectActive->integer ) {
-		return;
-	}
-
 	if ( in == NULL )
 		return;
+
+	if ( r_colorCorrectActive->integer ) {
+		if ( !only_gamma ) {
+			int		i, c;
+			byte	*p;
+
+			p = (byte *)in;
+			c = inwidth*inheight;
+			for (i=0 ; i<c ; i++, p+=4)
+			{
+				p[0] = s_intensitytable[p[0]];
+				p[1] = s_intensitytable[p[1]];
+				p[2] = s_intensitytable[p[2]];
+			}
+		}
+		return;
+	}
 
 	if ( only_gamma )
 	{
