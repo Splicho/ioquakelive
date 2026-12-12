@@ -37,7 +37,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define STEAMPATH_APPID         "282440"
 
 #ifndef PRODUCT_VERSION
-#define PRODUCT_VERSION "3.1.6-preview-2"
+#define PRODUCT_VERSION "4.0.0-preview-1"
 #endif
 
 #ifndef PRODUCT_DATE
