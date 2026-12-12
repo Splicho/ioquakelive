@@ -1,8 +1,11 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Soporte en Discord / Support on Discord
+  - name: Support on Discord / Soporte en Discord
     url: https://discord.gg/JKDWykm2Jy
-    about: Ayuda para instalar o jugar, en el canal de soporte de Quake Club. / Help installing or playing, in the Quake Club support channel.
-  - name: Comandos y cvars / Commands and cvars
+    about: Need help installing, configuring or using Quake Zero? You can ask us on Discord. / ¿Necesitas ayuda con la instalación, configuración o uso de Quake Zero? Puedes consultarnos en Discord.
+  - name: Commands and cvars / Comandos y cvars
     url: https://quakeclub.com/quakezero/commands
-    about: Qué hace cada comando y cada cvar de Quake Zero. / What every Quake Zero command and cvar does.
+    about: See the commands and options available in Quake Zero. / Consulta los comandos y opciones disponibles en Quake Zero.
+  - name: Report a vulnerability / Reportar una vulnerabilidad
+    url: https://github.com/foressssst/quakezero/security/advisories/new
+    about: Security issues must be reported privately. Don't publish vulnerabilities in issues. / Los problemas de seguridad deben reportarse de forma privada. No publiques vulnerabilidades en issues.

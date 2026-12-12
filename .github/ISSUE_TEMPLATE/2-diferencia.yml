@@ -1,33 +1,55 @@
-name: Diferencia con Quake Live / Difference from Quake Live
-description: Algo se ve, se siente o funciona distinto que en el Quake Live original. / Something looks, feels or works differently than in the original Quake Live.
+name: Difference from Quake Live / Diferencia con Quake Live
+description: Something looks, feels or works differently than in the original Quake Live. / Algo se ve, se siente o funciona distinto que en el Quake Live original.
 labels: ["type: difference"]
 body:
   - type: markdown
     attributes:
       value: |
-        Quake Zero busca comportarse igual que Quake Live. Toda diferencia la tratamos como un error.
-        Quake Zero aims to behave exactly like Quake Live. We treat every difference as a bug.
+        Quake Zero aims to preserve the behavior of the original Quake Live. If you find a difference, you can report it here.
+        Quake Zero busca conservar el comportamiento de Quake Live original. Si encuentras alguna diferencia, puedes reportarla aquí.
+  - type: checkboxes
+    id: antes
+    attributes:
+      label: Before submitting / Antes de enviar el reporte
+      options:
+        - label: I checked existing issues. / Revisé los issues existentes.
+          required: true
+        - label: I compared both clients using the same settings. / Comparé ambos clientes utilizando la misma configuración.
+          required: true
   - type: input
     id: version
     attributes:
-      label: Versión / Version
-      placeholder: 3.1.5-preview-8
+      label: Quake Zero version / Versión de Quake Zero
+      description: The version where you found the difference. / Indica la versión en la que encontraste la diferencia.
+      placeholder: 4.0.0-preview-1
     validations:
       required: true
   - type: textarea
     id: quake-live
     attributes:
-      label: Cómo es en Quake Live / How it is in Quake Live
+      label: Behavior in Quake Live / Comportamiento en Quake Live
+      description: Describe how it works in the original game. / Describe cómo funciona en el juego original.
     validations:
       required: true
   - type: textarea
     id: quakezero
     attributes:
-      label: Cómo es en Quake Zero / How it is in Quake Zero
+      label: Behavior in Quake Zero / Comportamiento en Quake Zero
+      description: Describe what happens differently in our client. / Describe qué ocurre de forma distinta en nuestro cliente.
     validations:
       required: true
   - type: textarea
     id: donde
     attributes:
-      label: Dónde verlo / Where to see it
-      description: Mapa, modo, arma, menú o comando. Un video de los dos lado a lado ayuda mucho. / Map, mode, weapon, menu or command. A side-by-side video helps a lot.
+      label: Where can it be reproduced? / ¿Dónde se puede reproducir?
+      description: The map, game mode, weapon, menu, command or any other information needed to check the difference. / Indica el mapa, modo de juego, arma, menú, comando o cualquier otra información necesaria para comprobar la diferencia.
+  - type: textarea
+    id: config
+    attributes:
+      label: Config / Configuración
+      description: Include the cvars related to the problem or attach your `.cfg` file, without private data such as `rconPassword` or `password`. / Incluye las cvars relacionadas con el problema o adjunta tu archivo `.cfg`, sin datos privados como `rconPassword` o `password`.
+  - type: textarea
+    id: capturas
+    attributes:
+      label: Screenshots or videos / Capturas o videos
+      description: If possible, attach a comparison between Quake Live and Quake Zero. / Si es posible, adjunta una comparación entre Quake Live y Quake Zero.

@@ -1,24 +1,33 @@
-name: Reportar un error / Bug report
-description: Algo falla, se cierra o no funciona como debería. / Something breaks, crashes or doesn't work as it should.
+name: Bug report / Reportar un error
+description: Something breaks, crashes or doesn't work as it should. / Algo falla, se cierra o no funciona como debería.
 labels: ["type: bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Gracias por reportarlo. Mientras más detalle, más rápido lo arreglamos.
-        Thanks for reporting it. The more detail, the faster we can fix it.
+        Found a bug? The more information we have to reproduce it, the easier it will be to find a fix.
+        ¿Encontraste algún error? Cuanta más información tengamos para reproducirlo, más fácil será encontrar una solución.
+  - type: checkboxes
+    id: antes
+    attributes:
+      label: Before submitting / Antes de enviar el reporte
+      options:
+        - label: I checked existing issues, including closed ones. / Revisé los issues existentes, incluyendo los cerrados.
+          required: true
+        - label: I checked that the problem still happens on the latest stable release or preview. / Comprobé que el problema sigue ocurriendo en la última versión estable o preview.
+          required: true
   - type: input
     id: version
     attributes:
-      label: Versión / Version
-      description: Aparece abajo en el menú principal, o escribe `version` en la consola. / Shown at the bottom of the main menu, or type `version` in the console.
-      placeholder: 3.1.5-preview-8
+      label: Quake Zero version / Versión de Quake Zero
+      description: The version where the problem happens. / Indica la versión en la que ocurre el problema.
+      placeholder: 4.0.0-preview-1
     validations:
       required: true
   - type: dropdown
     id: sistema
     attributes:
-      label: Sistema / System
+      label: Operating system / Sistema operativo
       options:
         - Windows x64
         - Windows ARM64
@@ -33,34 +42,63 @@ body:
     attributes:
       label: Renderer
       options:
-        - OpenGL 1
+        - OpenGL
         - OpenGL 2
         - Vulkan
-        - No sé / Not sure
+        - Not applicable / No aplica
+        - Not sure / No lo sé
+  - type: dropdown
+    id: donde
+    attributes:
+      label: Where does the problem happen? / ¿Dónde ocurre el problema?
+      options:
+        - Game / Juego
+        - Launcher
+        - Installation or update / Instalación o actualización
+  - type: dropdown
+    id: quake-live
+    attributes:
+      label: Does it also happen in the original Quake Live? / ¿Ocurre también en Quake Live original?
+      options:
+        - Yes / Sí
+        - "No"
+        - I haven't checked / No lo he comprobado
+        - Not applicable / No aplica
+  - type: dropdown
+    id: servidor
+    attributes:
+      label: Where were you playing? / ¿Dónde estabas jugando?
+      options:
+        - Quake Club server / Servidor de Quake Club
+        - Another server / Otro servidor
+        - Local match / Partida local
+        - Not applicable / No aplica
   - type: textarea
     id: que-paso
     attributes:
-      label: Qué pasó / What happened
+      label: What happened? / ¿Qué ocurrió?
+      description: Describe the problem you found. / Describe el problema que encontraste.
     validations:
       required: true
   - type: textarea
     id: pasos
     attributes:
-      label: Cómo reproducirlo / How to reproduce
-      placeholder: |
-        1. Mapa, modo y servidor / Map, mode and server
-        2. ...
+      label: Steps to reproduce / Pasos para reproducirlo
+      description: Explain how to get to the problem so we can reproduce it. / Explica cómo llegar al problema para que podamos reproducirlo.
   - type: textarea
     id: esperado
     attributes:
-      label: Qué esperabas, o cómo es en Quake Live / What you expected, or how it is in Quake Live
+      label: Expected behavior / Comportamiento esperado
+      description: What should have happened? / ¿Qué debería haber ocurrido?
   - type: textarea
     id: registro
     attributes:
-      label: Registro / Log
-      description: Escribe `/logfile 2` en la consola, repite el error y pega el final de `baseqz/qconsole.log` (en la carpeta del juego). / Type `/logfile 2` in the console, repeat the bug and paste the end of `baseqz/qconsole.log` (in the game folder).
-      render: shell
+      label: Log and config / Log y configuración
+      description: |
+        If the game crashes or shows an error, run `/logfile 2` in the console, reproduce the problem and attach `baseqz/qconsole.log`. You can also attach your config if you think it's related to the problem. Remove any private data, such as `rconPassword` or `password`, before sharing these files.
+        Si el juego se cierra o presenta algún error, ejecuta `/logfile 2` en la consola, reproduce el problema y adjunta `baseqz/qconsole.log`. También puedes adjuntar tu config si crees que está relacionada con el problema. Elimina cualquier dato privado, como `rconPassword` o `password`, antes de compartir estos archivos.
   - type: textarea
     id: capturas
     attributes:
-      label: Capturas o video / Screenshots or video
+      label: Screenshots or videos / Capturas o videos
+      description: Attach any screenshot or video that helps explain the problem. / Adjunta cualquier captura o video que pueda ayudar a entender el problema.

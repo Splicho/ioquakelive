@@ -29,7 +29,7 @@ Quake Zero (QZ) is an independent, open-source port of Quake Live maintained by 
 
 The goal is to keep the game we know while improving performance, input, rendering and support for modern hardware. You can play on existing Quake Live servers without asking other players to switch clients.
 
-The project began as a fork of [Thomas Jones' ioquakelive](https://github.com/tjone270/ioquakelive). It was renamed to Quake Zero to distinguish the two projects. The name is a reference to [the original announcement of Quake Live at QuakeCon 2008](https://www.gamespot.com/articles/e3-2008-carmack-ids-quake-live/1100-6193726/). ioquake3 remains the foundation of the engine and accounts for most of its code.
+The project began as a fork of [Thomas Jones' ioquakelive](https://github.com/tjone270/ioquakelive). It was renamed to Quake Zero to distinguish the two projects. The name is a reference to [the original announcement of Quake Live at QuakeCon 2007](https://www.gamespot.com/articles/e3-2008-carmack-ids-quake-live/1100-6193726/). ioquake3 remains the foundation of the engine and accounts for most of its code.
 
 ## Download and play
 

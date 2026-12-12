@@ -1,19 +1,41 @@
-name: Proponer una mejora / Feature request
-description: Una opción o una mejora nueva, siempre apagada por defecto para no cambiar el juego original. / A new option or improvement, always off by default so the original game stays the same.
+name: Feature request / Proponer una mejora
+description: An idea to improve Quake Zero. / Una idea para mejorar Quake Zero.
 labels: ["type: feature"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea for Quake Zero? Proposals are welcome, as long as we can preserve the compatibility and original gameplay of Quake Live.
+        ¿Tienes alguna idea para Quake Zero? Las propuestas son bienvenidas, siempre que podamos conservar la compatibilidad y la jugabilidad original de Quake Live.
+  - type: checkboxes
+    id: antes
+    attributes:
+      label: Before submitting / Antes de enviar la propuesta
+      options:
+        - label: I checked existing issues and didn't find a similar proposal. / Revisé los issues existentes y no encontré una propuesta similar.
+          required: true
   - type: textarea
     id: idea
     attributes:
-      label: Qué te gustaría / What you'd like
+      label: What would you like to add or improve? / ¿Qué te gustaría añadir o mejorar?
+      description: Describe your proposal. / Describe tu propuesta.
     validations:
       required: true
   - type: textarea
     id: para-que
     attributes:
-      label: Para qué sirve / What it's for
+      label: What would it be for? / ¿Para qué serviría?
+      description: Explain how it would benefit the game or its players. / Explica cómo beneficiaría al juego o a sus jugadores.
+  - type: dropdown
+    id: cambia
+    attributes:
+      label: Does it change the original behavior of Quake Live? / ¿Modifica el comportamiento original de Quake Live?
+      options:
+        - "No"
+        - Yes, but it could be implemented as an option / Sí, pero podría implementarse como una opción
+        - Not sure / No lo sé
   - type: textarea
     id: referencias
     attributes:
-      label: Referencias / References
-      description: Otro cliente, un mod, un video o una captura. / Another client, a mod, a video or a screenshot.
+      label: References / Referencias
+      description: If you know a game, client or project that already has this feature, you can include it as a reference. You can also attach screenshots or videos. / Si conoces algún juego, cliente o proyecto que ya tenga esta función, puedes incluirlo como referencia. También puedes adjuntar capturas o videos.
