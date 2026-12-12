@@ -814,8 +814,10 @@ void CL_CreateNewCommands(void) {
     cl_cmdCredit = credit;
     if (clc.state == CA_ACTIVE && cl.cmdNumber > 0) {
         int last = cl.cmds[cl.cmdNumber & CMD_MASK].serverTime;
+        qboolean fixed = (qboolean)(com_maxfps->integer < 30 || com_maxfps->integer > 250);
 
-        if (cmd.serverTime >= last && (cmd.serverTime - last < CL_CMD_MSEC || credit < CL_CMD_MSEC_MIN)) {
+        if (cmd.serverTime >= last &&
+            (cmd.serverTime == last || (fixed && (cmd.serverTime - last < CL_CMD_MSEC || credit < CL_CMD_MSEC_MIN)))) {
             cl_pendingButtons |= cmd.buttons;
             if (cmd.upmove) {
                 cl_pendingUp = cmd.upmove;
@@ -828,7 +830,7 @@ void CL_CreateNewCommands(void) {
             cl_pendingValid = qtrue;
             return;
         }
-        if (cmd.serverTime > last) {
+        if (fixed && cmd.serverTime > last) {
             steps = (cmd.serverTime - last) / CL_CMD_MSEC;
             cmd.serverTime = last + steps * CL_CMD_MSEC;
             if (steps > CL_CMD_SPLIT_MAX) {
