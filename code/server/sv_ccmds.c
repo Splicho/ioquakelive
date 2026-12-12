@@ -682,7 +682,7 @@ static void SV_CompleteMapName(char* args, int argNum) {
 }
 
 static void SV_CompletePlayerName(char* args, int argNum) {
-    if (argNum == 2) {
+    if (argNum == 2 && com_sv_running->integer) {
         char names[MAX_CLIENTS][MAX_NAME_LENGTH];
         const char* namesPtr[MAX_CLIENTS];
         client_t* cl;
