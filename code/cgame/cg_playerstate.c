@@ -71,6 +71,7 @@ void CG_DamageFeedback(int yawByte, int pitchByte, int damage) {
     if (kick > 10)
         kick = 10;
 
+    cg.damageValue = kick;
     kick = cg_kickScale.value * kick;
 
     if (yawByte == 255 && pitchByte == 255) {
@@ -126,10 +127,6 @@ void CG_DamageFeedback(int yawByte, int pitchByte, int damage) {
         cg.damageY = -1.0;
     }
 
-    if (kick > 10) {
-        kick = 10;
-    }
-    cg.damageValue = kick;
     cg.v_dmg_time = cg.time + DAMAGE_TIME;
 }
 

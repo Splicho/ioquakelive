@@ -582,8 +582,7 @@ static int CG_ScreenDamageColor(void) {
     int color, alpha;
 
     if (attacker == cg.snap->ps.clientNum) {
-        color = cg_screenDamage_Self.integer;
-        alpha = cg_screenDamageAlpha.integer;
+        return cg_screenDamage_Self.integer;
     } else if (attacker >= 0 && attacker < MAX_CLIENTS && cgs.gametype >= GT_TEAM &&
                cgs.clientinfo[attacker].team == cgs.clientinfo[cg.snap->ps.clientNum].team) {
         color = cg_screenDamage_Team.integer;
@@ -603,10 +602,6 @@ static void CG_DamageBlendBlob(void) {
     int t;
     int maxTime;
     refEntity_t ent;
-
-    if (!cg_blood.integer) {
-        return;
-    }
 
     if (!cg_screenDamage.integer) {
         return;
@@ -634,7 +629,7 @@ static void CG_DamageBlendBlob(void) {
     VectorMA(ent.origin, cg.damageX * -8, cg.refdef.viewaxis[1], ent.origin);
     VectorMA(ent.origin, cg.damageY * 8, cg.refdef.viewaxis[2], ent.origin);
 
-    ent.radius = cg.damageValue * 3;
+    ent.radius = cg.damageValue * 2;
     ent.customShader = cgs.media.bloodSprayShaders[0] ? cgs.media.viewBloodShader : cgs.media.viewDamageShader;
 
     {
