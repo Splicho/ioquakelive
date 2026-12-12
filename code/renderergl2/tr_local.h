@@ -660,6 +660,8 @@ typedef enum {
     UNIFORM_COLORBLIND1,
     UNIFORM_COLORBLIND2,
 
+    UNIFORM_HAZEPARAMS,
+
     UNIFORM_COUNT
 } uniform_t;
 
@@ -1430,6 +1432,7 @@ typedef struct {
     shaderProgram_t calclevels4xShader[2];
     shaderProgram_t shadowmaskShader;
     shaderProgram_t ssaoShader;
+    shaderProgram_t depthHazeShader;
     shaderProgram_t depthBlurShader[4];
     shaderProgram_t testcubeShader;
 
@@ -1612,6 +1615,11 @@ extern cvar_t* r_cameraExposure;
 
 extern cvar_t* r_depthPrepass;
 extern cvar_t* r_ssao;
+
+extern cvar_t* r_depthHaze;
+extern cvar_t* r_depthHazeAmount;
+extern cvar_t* r_depthHazeNear;
+extern cvar_t* r_depthHazeFar;
 
 extern cvar_t* r_normalMapping;
 extern cvar_t* r_specularMapping;
@@ -2164,6 +2172,10 @@ const void* RB_Bloom(const void* data);
 qboolean RB_ColorCorrect(FBO_t* dst);
 FBO_t* RB_BindCaptureFbo(qboolean* bound);
 qboolean R_CaptureGammaCorrect(void);
+
+/* distance haze */
+void R_DepthHazeInit(void);
+void RB_DepthHaze(FBO_t* dstFbo, ivec4_t dstBox);
 
 #define MAX_POLYS 600
 #define MAX_POLYVERTS 3000

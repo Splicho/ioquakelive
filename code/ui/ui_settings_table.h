@@ -44,6 +44,7 @@ static const stOption_t stOpts_r_overbrightbits[] = {{"Low", "1"}, {"Medium", "2
 static const stOption_t stOpts_r_texturemode[] = {{"Nearest", "GL_NEAREST_MIPMAP_NEAREST"}, {"Bilinear", "GL_LINEAR_MIPMAP_NEAREST"}, {"Trilinear", "GL_LINEAR_MIPMAP_LINEAR"}};
 static const stOption_t stOpts_r_picmip[] = {{"Low", "8"}, {"Medium", "2"}, {"High", "0"}};
 static const stOption_t stOpts_r_enablebloom[] = {{"Off", "0"}, {"On (One Pass)", "1"}, {"On (Two Passes)", "2"}};
+static const stOption_t stOpts_cl_renderer[] = {{"OpenGL 1", "opengl1"}, {"OpenGL 2", "opengl2"}};
 static const stOption_t stOpts_r_colorblind[] = {{"Off", "0"}, {"Protanopia", "1"}, {"Deuteranopia", "2"}, {"Tritanopia", "3"}};
 static const stOption_t stOpts_cg_announcer[] = {{"Default", "1"}, {"Vadrigar", "2"}, {"Daemia", "3"}, {"Classic", "4"}};
 static const stOption_t stOpts_cg_hitbeep[] = {{"None", "0"}, {"Single Pitch", "1"}, {"Ascending", "2"}, {"Descending", "3"},
@@ -333,6 +334,7 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_WEAPONS, "Chaingun", "cg_weaponconfig_cg", ST_INPUT, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, 1},
     {ST_TAB_WEAPONS, "Prox Launcher", "cg_weaponconfig_pl", ST_INPUT, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, 1},
     {ST_TAB_VIDEO, "Video", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1},
+    {ST_TAB_VIDEO, "Renderer", "cl_renderer", ST_SELECT, 0.0f, 0.0f, 0.0f, stOpts_cl_renderer, 2, "Which renderer to load. Press Apply video settings to switch. OpenGL 2 is required for post processing and the depth haze; OpenGL 1 is the classic renderer.", 0},
     {ST_TAB_VIDEO, "Full Mode (Resolution)", "r_mode", ST_SELECT, 0.0f, 0.0f, 0.0f, stOpts_r_mode, 18, "Choose the video resolution.", 0},
     {ST_TAB_VIDEO, "Windowed Mode (Resolution)", "r_windowedmode", ST_SELECT, 0.0f, 0.0f, 0.0f, stOpts_r_windowedmode, 18, NULL, 0},
     {ST_TAB_VIDEO, "Display Refresh", "r_displayrefresh", ST_SELECT, 0.0f, 0.0f, 0.0f, stOpts_r_displayrefresh, 4, "Optional display refresh settings.", 0},
@@ -362,6 +364,10 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_VIDEO, "Bloom Intensity", "r_bloomintensity", ST_RANGE, 0.0f, 10.0f, 0.1f, NULL, 0, "The higher bloom intensity, the brighter the bloom.", 1},
     {ST_TAB_VIDEO, "Scene Saturation", "r_bloomscenesaturation", ST_RANGE, 0.0f, 10.0f, 0.1f, NULL, 0, "The higher the scene saturation, the more colorful the non-bloomed world is.", 1},
     {ST_TAB_VIDEO, "Scene Intensity", "r_bloomsceneintensity", ST_RANGE, 0.0f, 10.0f, 0.1f, NULL, 0, "The higher the scene intensity, the brighter the non-bloomed world is.", 1},
+    {ST_TAB_VIDEO, "Depth Haze", "r_depthHaze", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Blend a distance tint driven by the depth buffer over the view. OpenGL 2 only.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Depth Haze Amount", "r_depthHazeAmount", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Opacity of the haze at the far distance. 0.15 to 0.25 is a subtle depth layer overlay.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Depth Haze Start", "r_depthHazeNear", ST_RANGE, 0.0f, 4000.0f, 50.0f, NULL, 0, "View distance where the haze starts, in world units. 0 hazes from the camera.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Depth Haze Distance", "r_depthHazeFar", ST_RANGE, 0.0f, 8000.0f, 100.0f, NULL, 0, "View distance where the haze reaches full strength. Set it near the depth of the map.", 1, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Low Latency (Vulkan)", "r_lowlatency", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_r_lowlatency, 3, NULL, 1},
     {ST_TAB_VIDEO, "Latency Stats (Vulkan)", "r_latencystats", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Display the latency measured by the NVIDIA driver at the top of the screen.", 1},
     {ST_TAB_VIDEO, "Max Queued Frames", "r_maxqueuedframes", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_r_maxqueuedframes, 3, "Frames the graphics card may have queued. Fewer frames lower the input lag and can cost FPS.", 1},

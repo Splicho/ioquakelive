@@ -519,7 +519,20 @@ static struct {
 } stModelBox[2];
 
 static qboolean ST_InTab(int i) {
-    return stCvars[i].tab == st.tab;
+    char current[MAX_CVAR_VALUE_STRING];
+
+    if (stCvars[i].tab != st.tab) {
+        return qfalse;
+    }
+
+    if (stCvars[i].showCvar) {
+        trap_Cvar_VariableStringBuffer(stCvars[i].showCvar, current, sizeof(current));
+        if (Q_stricmp(current, stCvars[i].showValue)) {
+            return qfalse;
+        }
+    }
+
+    return qtrue;
 }
 
 static float ST_InputHeight(void) {

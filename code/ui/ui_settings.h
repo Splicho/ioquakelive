@@ -70,6 +70,10 @@ typedef struct {
     int numOptions;
     const char* tip;
     int column;
+    /* Optional visibility gate: the row only exists while showCvar holds
+       showValue, so renderer specific settings can hide themselves. */
+    const char* showCvar;
+    const char* showValue;
 } stCvar_t;
 
 int UI_SettingsCount(void);
