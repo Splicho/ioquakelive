@@ -1430,6 +1430,7 @@ Q3R2OBJ = \
   $(B)/renderergl2/tr_extramath.o \
   $(B)/renderergl2/tr_extensions.o \
   $(B)/renderergl2/tr_fbo.o \
+  $(B)/renderergl2/tr_film.o \
   $(B)/renderergl2/tr_flares.o \
   $(B)/renderergl2/tr_stbtt.o \
   $(B)/renderergl2/tr_fontstash.o \
@@ -1478,6 +1479,7 @@ Q3R2STRINGOBJ = \
   $(B)/renderergl2/glsl/dlight_vp.o \
   $(B)/renderergl2/glsl/down4x_fp.o \
   $(B)/renderergl2/glsl/down4x_vp.o \
+  $(B)/renderergl2/glsl/film_fp.o \
   $(B)/renderergl2/glsl/fogpass_fp.o \
   $(B)/renderergl2/glsl/fogpass_vp.o \
   $(B)/renderergl2/glsl/generic_fp.o \
