@@ -100,6 +100,16 @@ CFLAGS="-fpermissive" make release -j"$(nproc)" \
 
 ### macOS
 
+On an Apple Silicon Mac, `install-macos.sh` builds the game with the OpenGL renderers and installs `ioquakelive.app` into `/Applications`. It needs the Xcode Command Line Tools, `cmake` and `pkgconf` (`brew install cmake pkgconf`).
+
+```bash
+./install-macos.sh
+```
+
+Then copy `pak00.pk3` and `bin.pk3` from a Quake Live installation into `/Applications/baseq3`.
+
+To build by hand instead:
+
 ```bash
 brew install freetype libogg libvorbis
 
@@ -116,7 +126,7 @@ make release USE_LOCAL_HEADERS=0 ARCH=arm64 -j"$(sysctl -n hw.logicalcpu)"
 
 The binaries are written to `build/release-darwin-arm64/`.
 
-The exact commands used by CI, including packaging, are in [`.github/workflows/build.yml`](.github/workflows/build.yml).
+The exact commands used by CI, including packaging, are in [`.github/workflows/macos.yml`](.github/workflows/macos.yml).
 
 ## Features
 
