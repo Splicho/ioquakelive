@@ -67,6 +67,25 @@ static void IN_WinKeyStop(void);
 
 #define CTRL(a) ((a) - 'a' + 1)
 
+static int IN_PositionKey(SDL_Scancode scancode) {
+    if (scancode >= SDL_SCANCODE_A && scancode <= SDL_SCANCODE_Z) {
+        return 'a' + scancode - SDL_SCANCODE_A;
+    }
+    switch (scancode) {
+        case SDL_SCANCODE_MINUS: return '-';
+        case SDL_SCANCODE_EQUALS: return '=';
+        case SDL_SCANCODE_LEFTBRACKET: return '[';
+        case SDL_SCANCODE_RIGHTBRACKET: return ']';
+        case SDL_SCANCODE_BACKSLASH: return '\\';
+        case SDL_SCANCODE_SEMICOLON: return ';';
+        case SDL_SCANCODE_APOSTROPHE: return '\'';
+        case SDL_SCANCODE_COMMA: return ',';
+        case SDL_SCANCODE_PERIOD: return '.';
+        case SDL_SCANCODE_SLASH: return '/';
+        default: return 0;
+    }
+}
+
 static keyNum_t IN_TranslateSDLToQ3Key(const SDL_KeyboardEvent* keysym, qboolean down) {
     keyNum_t key = 0;
     keyNum_t kpDigit = 0;
@@ -93,6 +112,8 @@ static keyNum_t IN_TranslateSDLToQ3Key(const SDL_KeyboardEvent* keysym, qboolean
             key = '0';
         else
             key = '1' + keysym->scancode - SDL_SCANCODE_1;
+    } else if (IN_PositionKey(keysym->scancode)) {
+        key = IN_PositionKey(keysym->scancode);
     } else if (keysym->key >= SDLK_SPACE && keysym->key < SDLK_DELETE) {
         key = (int)keysym->key;
     } else {
@@ -931,8 +952,8 @@ static void IN_ProcessEvents(void) {
 
                 if (key == K_BACKSPACE)
                     Com_QueueEvent(in_eventTime, SE_CHAR, CTRL('h'), 0, 0, NULL);
-                else if (keys[K_CTRL].down && key >= 'a' && key <= 'z')
-                    Com_QueueEvent(in_eventTime, SE_CHAR, CTRL(key), 0, 0, NULL);
+                else if (keys[K_CTRL].down && e.key.key >= 'a' && e.key.key <= 'z')
+                    Com_QueueEvent(in_eventTime, SE_CHAR, CTRL((int)e.key.key), 0, 0, NULL);
 
                 lastKeyDown = key;
                 break;
