@@ -53,6 +53,7 @@ extern const char* fallbackShader_tonemap_vp;
 extern const char* fallbackShader_tonemap_fp;
 extern const char* fallbackShader_depthhaze_vp;
 extern const char* fallbackShader_depthhaze_fp;
+extern const char* fallbackShader_film_fp;
 extern const char* fallbackShader_qlpost_vp;
 extern const char* fallbackShader_qlcolorcorrect_fp;
 extern const char* fallbackShader_qlbrightpass_fp;
@@ -165,6 +166,9 @@ static uniformInfo_t uniformsInfo[] =
         {"u_ColorBlind2", GLSL_VEC3},
 
         {"u_HazeParams", GLSL_VEC4},
+
+        {"u_FilmGrade", GLSL_VEC4},
+        {"u_FilmLens", GLSL_VEC4},
 };
 
 typedef enum {
@@ -1217,6 +1221,24 @@ void GLSL_InitGPUShaders(void) {
 
     numEtcShaders++;
 
+    /* film look: optional, so it is only built when enabled at startup */
+    if (r_film->integer) {
+        attribs = ATTR_POSITION | ATTR_TEXCOORD;
+        extradefines[0] = '\0';
+
+        if (!GLSL_InitGPUShader(&tr.filmShader, "film", attribs, qtrue, extradefines, qtrue, fallbackShader_qlpost_vp, fallbackShader_film_fp)) {
+            ri.Error(ERR_FATAL, "Could not load film shader!");
+        }
+
+        GLSL_InitUniforms(&tr.filmShader);
+
+        GLSL_SetUniformInt(&tr.filmShader, UNIFORM_TEXTUREMAP, TB_COLORMAP);
+
+        GLSL_FinishGPUShader(&tr.filmShader);
+
+        numEtcShaders++;
+    }
+
     if (r_colorCorrectActive->integer) {
         attribs = ATTR_POSITION | ATTR_TEXCOORD;
 
@@ -1471,6 +1493,7 @@ void GLSL_ShutdownGPUShaders(void) {
     GLSL_DeleteGPUShader(&tr.down4xShader);
     GLSL_DeleteGPUShader(&tr.bokehShader);
     GLSL_DeleteGPUShader(&tr.tonemapShader);
+    GLSL_DeleteGPUShader(&tr.filmShader);
     for (i = 0; i < 4; i++)
         GLSL_DeleteGPUShader(&tr.qlColorCorrectShader[i]);
 
