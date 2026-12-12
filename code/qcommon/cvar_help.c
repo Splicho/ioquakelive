@@ -256,10 +256,11 @@ static const cvarHelp_t cvarHelp[] = {
                             HV("0") "Float up, slow down, sink back a little (stock)\n"
                             HV("1") "Pop and fall: a small hop, then they fall and fan out\n"
                             HV("2") "Rise straight up at an even speed\n"
-                            HV("3") "Still: stay put and only fade"},
+                            HV("3") "Still: stay put and only fade\n"
+                            HV("4") "Drift Up: rises slowly along the world Z axis without random scatter"},
     {"cg_damagePlumPop", "damage numbers pop in: 1.6x size shrinking to normal in 150 ms"},
     {"cg_damagePlumPosition", "where damage numbers appear\n"
-                              HV("0") "Scattered around the top of the player hit\n"
+                              HV("0") "Around the top of the player hit, with random scatter except in Drift Up mode\n"
                               HV("1") "One steady spot higher above the head"},
     {"cg_damagePlumScale", "size of the damage numbers, 1 = normal, 0.5 to 4"},
     {"cg_damagePlumOutline", "outline around the damage numbers, in screen pixels, 0 to 4; 0 = none"},

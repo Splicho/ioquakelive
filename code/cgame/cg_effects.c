@@ -549,7 +549,7 @@ void CG_UpdateFloatingEffects(void) {
 void CG_DrawFloatingEffects(void) {
     int i;
     floatingEffect_t* fx;
-    vec3_t base, top, delta;
+    vec3_t base, top, delta, riseOrigin;
     float sx, sy, tx, ty;
     float size, life, arc, mx, my, scale;
 
@@ -593,6 +593,13 @@ void CG_DrawFloatingEffects(void) {
         arc = life * life;
         mx = fx->velX * life + fx->accX * arc;
         my = fx->velY * life + fx->accY * arc;
+
+        if (fx->ospRise) {
+            VectorNormalize(delta);
+            VectorMA(cg.refdef.vieworg, 8.0f, delta, riseOrigin);
+            riseOrigin[2] += 2.0f * Com_Clamp(0.0f, 1.0f, life * (1.2f / 3.2f));
+            CG_ProjectFloatingEffect(riseOrigin, &sx, &sy);
+        }
 
         if (fx->text[0]) {
             float textScale = cg_damagePlumScale.value;
@@ -699,11 +706,19 @@ static void CG_PlaceDamagePlum(floatingEffect_t* fx, const vec3_t org, qboolean 
     VectorCopy(org, fx->origin);
     if (cg_damagePlumPosition.integer == 1) {
         fx->origin[2] += 24.0f;
+    } else if (fx->ospRise) {
+        fx->origin[2] += 4.0f;
     } else if (scatter) {
         fx->origin[0] += crandom() * 10.0f;
         fx->origin[1] += crandom() * 10.0f;
         fx->origin[2] += crandom() * 10.0f;
     }
+}
+
+static void CG_SetDamagePlumTiming(floatingEffect_t* fx, float holdMs) {
+    fx->holdMs = holdMs;
+    fx->lifeRate = holdMs + (fx->ospRise ? 1200.0f : 1000.0f);
+    fx->fadeStart = holdMs + (fx->ospRise ? 900.0f : 600.0f);
 }
 
 static floatingEffect_t* CG_SpawnDamagePlum(int damage, int weapon, const vec3_t org) {
@@ -714,8 +729,8 @@ static floatingEffect_t* CG_SpawnDamagePlum(int damage, int weapon, const vec3_t
     }
 
     fx->type = FE_DAMAGE_NUMBER;
-    fx->lifeRate = 1000.0f;
-    fx->fadeStart = 600.0f;
+    fx->ospRise = cg_damagePlumMotion.integer == 4;
+    CG_SetDamagePlumTiming(fx, 0.0f);
     fx->doFade = 1;
 
     CG_SetDamagePlumColor(fx, damage, weapon);
@@ -734,6 +749,7 @@ static floatingEffect_t* CG_SpawnDamagePlum(int damage, int weapon, const vec3_t
         fx->accY = 0.0f;
         break;
     case 3:
+    case 4:
         fx->velX = fx->velY = fx->accY = 0.0f;
         break;
     default:
@@ -825,9 +841,7 @@ static void CG_GrowDamagePlum(int damage, int weapon, vec3_t org) {
     CG_PlaceDamagePlum(fx, org, qfalse);
     fx->stacks = 1;
     fx->spawnTime = cg.time;
-    fx->holdMs = (float)window;
-    fx->lifeRate = window + 1000.0f;
-    fx->fadeStart = window + 600.0f;
+    CG_SetDamagePlumTiming(fx, (float)window);
     fx->color[3] = 1.0f;
     cg_plumGrowLastHit = cg.time;
     cg_plumGrowWeapon = weapon;
@@ -859,9 +873,7 @@ static void CG_DamagePlumPendingFrame(void) {
             cg_plumGrowIndex = -1;
         } else if (cg.time >= fx->spawnTime && cg.time - fx->spawnTime < fx->holdMs &&
                    CG_DamagePlumStackOver(cg_plumGrowWeapon, cg_plumGrowLastHit)) {
-            fx->holdMs = (float)(cg.time - fx->spawnTime);
-            fx->lifeRate = fx->holdMs + 1000.0f;
-            fx->fadeStart = fx->holdMs + 600.0f;
+            CG_SetDamagePlumTiming(fx, (float)(cg.time - fx->spawnTime));
             cg_plumGrowIndex = -1;
         }
     }

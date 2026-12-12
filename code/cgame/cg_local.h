@@ -280,6 +280,7 @@ typedef struct {
     float     holdMs;
     int       stacks;
     int       popTime;
+    qboolean  ospRise;
 } floatingEffect_t;
 
 #define MAX_SPEC_ITEM_TIMERS 10
