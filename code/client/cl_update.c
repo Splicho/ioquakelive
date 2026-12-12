@@ -19,7 +19,7 @@
     releases; the release workflow publishes vX.Y.Z tags with
     ioquakelive-<platform>.zip assets, which is what the checks below expect.
 */
-#define CL_UPDATE_REPO "Splicho/ioquakelive"
+#define CL_UPDATE_REPO "j0n3/ioquakelive"
 #define CL_UPDATE_API "https://api.github.com/repos/" CL_UPDATE_REPO "/releases/latest"
 #define CL_UPDATE_RELEASE_TAG "https://github.com/" CL_UPDATE_REPO "/releases/tag/"
 #define CL_UPDATE_DOWNLOAD "https://github.com/" CL_UPDATE_REPO "/releases/download/"
