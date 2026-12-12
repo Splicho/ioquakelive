@@ -41,12 +41,12 @@ The following are the installer filenames under the new Quake Zero name. Older r
 
 | Platform | Installer |
 | --- | --- |
-| Windows x64 | `quakezero-setup-windows-x64.exe` |
-| Windows ARM64 | `quakezero-setup-windows-arm64.exe` |
-| Linux x86_64 | `quakezero-setup-linux-x86_64.tar.gz` |
-| Linux ARM64 | `quakezero-setup-linux-arm64.tar.gz` |
-| macOS (Apple Silicon) | `quakezero-setup-macos.zip` |
-| macOS (Intel) | `quakezero-setup-macos-x86_64.zip` |
+| Windows x64 | [`quakezero-setup-windows-x64.exe`](https://github.com/foressssst/quakezero/releases/download/v4.0.0-preview-1/quakezero-setup-windows-x64.exe) |
+| Windows ARM64 | [`quakezero-setup-windows-arm64.exe`](https://github.com/foressssst/quakezero/releases/download/v4.0.0-preview-1/quakezero-setup-windows-arm64.exe) |
+| Linux x86_64 | [`quakezero-setup-linux-x86_64.tar.gz`](https://github.com/foressssst/quakezero/releases/download/v4.0.0-preview-1/quakezero-setup-linux-x86_64.tar.gz) |
+| Linux ARM64 | [`quakezero-setup-linux-arm64.tar.gz`](https://github.com/foressssst/quakezero/releases/download/v4.0.0-preview-1/quakezero-setup-linux-arm64.tar.gz) |
+| macOS (Apple Silicon) | [`quakezero-setup-macos.zip`](https://github.com/foressssst/quakezero/releases/download/v4.0.0-preview-1/quakezero-setup-macos.zip) |
+| macOS (Intel) | [`quakezero-setup-macos-x86_64.zip`](https://github.com/foressssst/quakezero/releases/download/v4.0.0-preview-1/quakezero-setup-macos-x86_64.zip) |
 
 1. Download the package for your platform. Extract the archive if necessary, then open the installer.
 2. Choose where to install Quake Zero. The launcher looks for your Quake Live installation and offers to import your configs, HUDs and demos.
@@ -262,12 +262,12 @@ Estos son los nombres de los instaladores a partir del cambio a Quake Zero. Las 
 
 | Sistema | Instalador |
 | --- | --- |
-| Windows x64 | `quakezero-setup-windows-x64.exe` |
-| Windows ARM64 | `quakezero-setup-windows-arm64.exe` |
-| Linux x86_64 | `quakezero-setup-linux-x86_64.tar.gz` |
-| Linux ARM64 | `quakezero-setup-linux-arm64.tar.gz` |
-| macOS (Apple Silicon) | `quakezero-setup-macos.zip` |
-| macOS (Intel) | `quakezero-setup-macos-x86_64.zip` |
+| Windows x64 | [`quakezero-setup-windows-x64.exe`](https://github.com/foressssst/quakezero/releases/download/v4.0.0-preview-1/quakezero-setup-windows-x64.exe) |
+| Windows ARM64 | [`quakezero-setup-windows-arm64.exe`](https://github.com/foressssst/quakezero/releases/download/v4.0.0-preview-1/quakezero-setup-windows-arm64.exe) |
+| Linux x86_64 | [`quakezero-setup-linux-x86_64.tar.gz`](https://github.com/foressssst/quakezero/releases/download/v4.0.0-preview-1/quakezero-setup-linux-x86_64.tar.gz) |
+| Linux ARM64 | [`quakezero-setup-linux-arm64.tar.gz`](https://github.com/foressssst/quakezero/releases/download/v4.0.0-preview-1/quakezero-setup-linux-arm64.tar.gz) |
+| macOS (Apple Silicon) | [`quakezero-setup-macos.zip`](https://github.com/foressssst/quakezero/releases/download/v4.0.0-preview-1/quakezero-setup-macos.zip) |
+| macOS (Intel) | [`quakezero-setup-macos-x86_64.zip`](https://github.com/foressssst/quakezero/releases/download/v4.0.0-preview-1/quakezero-setup-macos-x86_64.zip) |
 
 1. Descarga el paquete para tu sistema, descomprímelo si corresponde y abre el instalador.
 2. Elige dónde instalar Quake Zero. El launcher buscará tu instalación de Quake Live y te ofrecerá importar tus configs, HUDs y demos.
