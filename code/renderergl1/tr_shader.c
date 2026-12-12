@@ -2531,11 +2531,17 @@ static void R_CreateDefaultShading( image_t *image ) {
 			GLS_SRCBLEND_SRC_ALPHA |
 			GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA;
 	} else if ( shader.lightmapIndex == LIGHTMAP_WHITEIMAGE ) {
+		stages[0].bundle[0].image[0] = tr.whiteImage;
 		stages[0].active = qtrue;
-		stages[0].bundle[0].image[0] = image;
 		stages[0].bundle[0].tcGen = TCGEN_TEXTURE;
 		stages[0].rgbGen = CGEN_IDENTITY_LIGHTING;
 		stages[0].stateBits = GLS_DEFAULT;
+
+		stages[1].bundle[0].image[0] = image;
+		stages[1].active = qtrue;
+		stages[1].bundle[0].tcGen = TCGEN_TEXTURE;
+		stages[1].rgbGen = CGEN_IDENTITY;
+		stages[1].stateBits |= GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO;
 	} else {
 		stages[0].bundle[0].image[0] = tr.lightmaps[shader.lightmapIndex];
 		stages[0].bundle[0].lightmap = LIGHTMAP_INDEX_SHADER;
