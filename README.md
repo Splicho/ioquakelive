@@ -85,6 +85,19 @@ make release -j"$(nproc)"
 
 The binaries are written to `build/release-linux-<arch>/`.
 
+#### Fedora
+
+Fedora ships SDL3, so it does not have to be built from the submodule:
+
+```bash
+sudo dnf install git gcc make zip python3 SDL3 libogg-devel libglvnd-devel libX11-devel
+
+CFLAGS="-fpermissive" make release -j"$(nproc)" \
+  SDL_CFLAGS="-I$PWD/code/SDL3/include" SDL_LIBS="/usr/lib64/libSDL3.so.0"
+```
+
+`-fpermissive` is needed with GCC 14 and later, which reject code that older compilers only warn about.
+
 ### macOS
 
 ```bash
