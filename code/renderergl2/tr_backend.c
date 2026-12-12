@@ -1256,6 +1256,9 @@ const void* RB_PostProcess(const void* data) {
     srcBox[2] = backEnd.viewParms.viewportWidth;
     srcBox[3] = backEnd.viewParms.viewportHeight;
 
+    // Distance haze is scene-referred, so it lands before tone mapping.
+    RB_DepthHaze(srcFbo, srcBox);
+
     if (srcFbo) {
         if (r_hdr->integer && (r_toneMap->integer || r_forceToneMap->integer)) {
             autoExposure = r_autoExposure->integer || r_forceAutoExposure->integer;

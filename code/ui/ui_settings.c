@@ -538,6 +538,12 @@ static qboolean ST_RowShown(int i) {
             return (int)trap_Cvar_VariableValue("cg_damagePlumColorStyle") == 4;
         case ST_ONLY_PLUMOUTLINE:
             return trap_Cvar_VariableValue("cg_damagePlumOutline") > 0.0f;
+        case ST_ONLY_OPENGL2: {
+            char renderer[64];
+
+            trap_Cvar_VariableStringBuffer("cl_renderer", renderer, sizeof(renderer));
+            return !Q_stricmp(renderer, "opengl2");
+        }
         default:
             break;
     }

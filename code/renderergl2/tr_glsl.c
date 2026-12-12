@@ -51,6 +51,8 @@ extern const char* fallbackShader_texturecolor_vp;
 extern const char* fallbackShader_texturecolor_fp;
 extern const char* fallbackShader_tonemap_vp;
 extern const char* fallbackShader_tonemap_fp;
+extern const char* fallbackShader_depthhaze_vp;
+extern const char* fallbackShader_depthhaze_fp;
 extern const char* fallbackShader_qlpost_vp;
 extern const char* fallbackShader_qlcolorcorrect_fp;
 extern const char* fallbackShader_qlbrightpass_fp;
@@ -161,6 +163,8 @@ static uniformInfo_t uniformsInfo[] =
         {"u_ColorBlind0", GLSL_VEC3},
         {"u_ColorBlind1", GLSL_VEC3},
         {"u_ColorBlind2", GLSL_VEC3},
+
+        {"u_HazeParams", GLSL_VEC4},
 };
 
 typedef enum {
@@ -1361,6 +1365,22 @@ void GLSL_InitGPUShaders(void) {
         GLSL_SetUniformInt(&tr.ssaoShader, UNIFORM_SCREENDEPTHMAP, TB_COLORMAP);
 
         GLSL_FinishGPUShader(&tr.ssaoShader);
+
+        numEtcShaders++;
+
+        /* distance haze: one depth driven full screen blend */
+        attribs = ATTR_POSITION | ATTR_TEXCOORD;
+        extradefines[0] = '\0';
+
+        if (!GLSL_InitGPUShader(&tr.depthHazeShader, "depthhaze", attribs, qtrue, extradefines, qtrue, fallbackShader_depthhaze_vp, fallbackShader_depthhaze_fp)) {
+            ri.Error(ERR_FATAL, "Could not load depthhaze shader!");
+        }
+
+        GLSL_InitUniforms(&tr.depthHazeShader);
+
+        GLSL_SetUniformInt(&tr.depthHazeShader, UNIFORM_SCREENDEPTHMAP, TB_COLORMAP);
+
+        GLSL_FinishGPUShader(&tr.depthHazeShader);
 
         numEtcShaders++;
 

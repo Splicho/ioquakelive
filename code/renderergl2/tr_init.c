@@ -1402,6 +1402,8 @@ void R_Init(void) {
 
     InitOpenGL();
 
+    R_DepthHazeInit();
+
     R_QLPostInit();
 
     R_InitImages();

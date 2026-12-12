@@ -1448,6 +1448,7 @@ Q3R2OBJ = \
   $(B)/renderergl2/tr_bsp.o \
   $(B)/renderergl2/tr_cmds.o \
   $(B)/renderergl2/tr_curve.o \
+  $(B)/renderergl2/tr_depthhaze.o \
   $(B)/renderergl2/tr_dsa.o \
   $(B)/renderergl2/tr_extramath.o \
   $(B)/renderergl2/tr_extensions.o \
@@ -1494,6 +1495,8 @@ Q3R2STRINGOBJ = \
   $(B)/renderergl2/glsl/calclevels4x_vp.o \
   $(B)/renderergl2/glsl/depthblur_fp.o \
   $(B)/renderergl2/glsl/depthblur_vp.o \
+  $(B)/renderergl2/glsl/depthhaze_fp.o \
+  $(B)/renderergl2/glsl/depthhaze_vp.o \
   $(B)/renderergl2/glsl/dlight_fp.o \
   $(B)/renderergl2/glsl/dlight_vp.o \
   $(B)/renderergl2/glsl/down4x_fp.o \
