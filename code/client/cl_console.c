@@ -1198,7 +1198,7 @@ void Con_Init(void) {
     Cvar_CheckRange(con_opacity, 0.1f, 1.0f, qfalse);
 
     con_scale = Cvar_Get("con_scale", "0.5", CVAR_ARCHIVE);
-    Cvar_CheckRange(con_scale, 0.5f, 1.0f, qfalse);
+    Cvar_CheckRange(con_scale, 0.5f, 3.0f, qfalse);
 
     con_speed = Cvar_Get("con_speed", "3", CVAR_ARCHIVE);
     Cvar_CheckRange(con_speed, 0.1f, 1000.0f, qfalse);
