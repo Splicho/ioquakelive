@@ -45,7 +45,10 @@ static const stOption_t stOpts_r_texturemode[] = {{"Nearest", "GL_NEAREST_MIPMAP
 static const stOption_t stOpts_r_picmip[] = {{"Low", "8"}, {"Medium", "2"}, {"High", "0"}};
 static const stOption_t stOpts_r_enablebloom[] = {{"Off", "0"}, {"On (One Pass)", "1"}, {"On (Two Passes)", "2"}};
 static const stOption_t stOpts_cl_renderer[] = {{"OpenGL 1", "opengl1"}, {"OpenGL 2", "opengl2"}};
-static const stOption_t stOpts_r_film[] = {{"Off", "0"}, {"Always", "1"}, {"Demos Only", "2"}};
+static const stOption_t stOpts_effectmode[] = {{"Off", "0"}, {"Always", "1"}, {"Demos Only", "2"}};
+static const stOption_t stOpts_r_dlightmode[] = {{"Classic", "0"}, {"Per Pixel", "1"}, {"Per Pixel + Shadows", "2"}};
+static const stOption_t stOpts_r_sunshadows[] = {{"Off", "0"}, {"Maps Built For It", "1"}, {"Any Map With A Sun", "2"}};
+static const stOption_t stOpts_r_ext_framebuffer_multisample[] = {{"Off", "0"}, {"2x", "2"}, {"4x", "4"}, {"8x", "8"}};
 static const stOption_t stOpts_r_colorblind[] = {{"Off", "0"}, {"Protanopia", "1"}, {"Deuteranopia", "2"}, {"Tritanopia", "3"}};
 static const stOption_t stOpts_cg_announcer[] = {{"Default", "1"}, {"Vadrigar", "2"}, {"Daemia", "3"}, {"Classic", "4"}};
 static const stOption_t stOpts_cg_hitbeep[] = {{"None", "0"}, {"Single Pitch", "1"}, {"Ascending", "2"}, {"Descending", "3"},
@@ -382,7 +385,7 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_VIDEO, "Minimized FPS", "com_maxfpsminimized", ST_RANGE, 0.0f, 60.0f, 5.0f, NULL, 0, NULL, 1},
     {ST_TAB_VIDEO, "Quake 3 Gibs/Blood", "cg_useq3gibs", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Use Quake 3 body-part gibs and blood when the optional gore pack is installed.", 1},
     {ST_TAB_VIDEO, "Film Look", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1, "cl_renderer", "opengl2"},
-    {ST_TAB_VIDEO, "Enabled", "r_film", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_r_film, 3, "Grade, sharpen and add lens effects to the 3D view, leaving the HUD alone. Demos Only keeps it off while you play. The first time you enable it, press Apply video settings.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Enabled", "r_film", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_effectmode, 3, "Grade, sharpen and add lens effects to the 3D view, leaving the HUD alone. Demos Only keeps it off while you play. The first time you enable it, press Apply video settings.", 0, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Contrast", "r_filmContrast", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Deepens shadows and lifts highlights.", 0, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Saturation", "r_filmSaturation", ST_RANGE, 0.0f, 2.0f, 0.05f, NULL, 0, "1 leaves colours alone, 0 is black and white.", 0, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Split Toning", "r_filmTint", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Cools the shadows and warms the highlights.", 0, "cl_renderer", "opengl2"},
@@ -390,6 +393,28 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_VIDEO, "Vignette", "r_filmVignette", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Darkens the corners of the view.", 1, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Film Grain", "r_filmGrain", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Fine animated noise over the view.", 1, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Chromatic Aberration", "r_filmAberration", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Splits colours towards the corners of the view.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Lighting & Shadows", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Ambient Occlusion", "r_ssao", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Darkens corners and creases. Press Apply video settings.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Dynamic Lights", "r_dlightmode", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_r_dlightmode, 3, "How rockets, plasma and other moving lights shade the map, and whether they cast shadows. Needs Dynamic Light. Press Apply video settings.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Projected Player Shadows", "r_playerShadows", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_effectmode, 3, "Soft shadows cast by players and items onto the map. Turn Player Shadows off to hide the blob underneath.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Player Shadow Reach", "r_pshadowDist", ST_RANGE, 32.0f, 512.0f, 16.0f, NULL, 0, "How far a projected shadow reaches, in world units.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Sun Shadows", "r_sunShadows", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_r_sunshadows, 3, "Real time shadows from the map's sun. Stock maps have their sunlight baked in, so on them everything the sun does not reach gets darker. Press Apply video settings.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Sun Shade Brightness", "r_sunShadowScale", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Brightness kept in the shade when Sun Shadows is set to Any Map With A Sun. 1 hides the shadows.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Sun Rays", "r_drawSunRays", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Light shafts around the sun when it is in view. Press Apply video settings.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "HDR Rendering", "r_hdr", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Render with extra brightness range. Tone Mapping needs it. Press Apply video settings.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Tone Mapping", "r_toneMap", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Compress bright areas along a film curve. Needs HDR Rendering.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Auto Exposure", "r_autoExposure", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Adapt brightness to the scene like an eye does. Needs Tone Mapping.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Antialiasing (OpenGL 2)", "r_ext_framebuffer_multisample", ST_SELECT, 0.0f, 8.0f, 0.0f, stOpts_r_ext_framebuffer_multisample, 4, "Multisampling of the OpenGL 2 render target. Press Apply video settings.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Depth of Field", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Enabled", "r_dof", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_effectmode, 3, "Blur what is nearer or farther than the focus distance. The first time you enable it, press Apply video settings.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Focus Distance", "r_dofFocus", ST_RANGE, 0.0f, 4000.0f, 50.0f, NULL, 0, "In world units. 0 focuses on whatever is at the centre of the view.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Focus Range", "r_dofRange", ST_RANGE, 50.0f, 3000.0f, 50.0f, NULL, 0, "Distance from the focus at which the blur reaches full strength.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Blur Size", "r_dofStrength", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, NULL, 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Water Refraction", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Enabled", "r_waterRefraction", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_effectmode, 3, "Ripple what is seen through water surfaces. The first time you enable it, press Apply video settings.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Strength", "r_waterRefractionStrength", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, NULL, 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Ripple Size", "r_waterRefractionScale", ST_RANGE, 8.0f, 256.0f, 8.0f, NULL, 0, "In world units.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Ripple Speed", "r_waterRefractionSpeed", ST_RANGE, 0.0f, 3.0f, 0.1f, NULL, 0, "0 freezes the ripples.", 1, "cl_renderer", "opengl2"},
     {ST_TAB_SOUND, "Sound", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1},
     {ST_TAB_SOUND, "Master Volume", "s_volume", ST_RANGE, 0.0f, 2.0f, 0.1f, NULL, 0, "Adjust the master game volume.", 0},
     {ST_TAB_SOUND, "Music Volume", "s_musicvolume", ST_RANGE, 0.0f, 2.0f, 0.1f, NULL, 0, "Adjust the in-game music volume.", 0},

@@ -665,6 +665,10 @@ typedef enum {
     UNIFORM_FILMGRADE,
     UNIFORM_FILMLENS,
 
+    UNIFORM_WATERDEPTHMAP,
+    UNIFORM_EFFECTRECT,
+    UNIFORM_EFFECTPARAMS,
+
     UNIFORM_COUNT
 } uniform_t;
 
@@ -1327,6 +1331,8 @@ typedef struct {
     FBO_t* last2DFBO;
     qboolean colorMask[4];
     qboolean depthFill;
+    qboolean waterMask;      /* the depth fill in progress draws water surfaces only */
+    qboolean waterMaskDrawn; /* and it found some */
 
     GLsync frameFences[MAX_FRAME_FENCES];
     int fenceIndex;
@@ -1366,6 +1372,7 @@ typedef struct {
     image_t* renderImage;
     image_t* sunRaysImage;
     image_t* renderDepthImage;
+    image_t* waterDepthImage;
     image_t* pshadowMaps[MAX_DRAWN_PSHADOWS];
     image_t* screenScratchImage;
     image_t* textureScratchImage[2];
@@ -1387,6 +1394,7 @@ typedef struct {
     FBO_t* depthFbo;
     FBO_t* pshadowFbos[MAX_DRAWN_PSHADOWS];
     FBO_t* screenScratchFbo;
+    FBO_t* waterDepthFbo;
     FBO_t* textureScratchFbo[2];
     FBO_t* quarterFbo[2];
     FBO_t* calcLevelsFbo;
@@ -1437,6 +1445,8 @@ typedef struct {
     shaderProgram_t ssaoShader;
     shaderProgram_t depthHazeShader;
     shaderProgram_t filmShader;
+    shaderProgram_t dofShader;
+    shaderProgram_t refractShader;
     shaderProgram_t depthBlurShader[4];
     shaderProgram_t testcubeShader;
 
@@ -1465,6 +1475,7 @@ typedef struct {
     float sunShadowScale;
 
     qboolean sunShadows;
+    qboolean sunShadowsFromMapSun; /* the sun is a stock q3map_sun, so its light is already baked */
     vec3_t sunLight;
     vec3_t sunDirection;
     vec3_t lastCascadeSunDirection;
@@ -1634,6 +1645,9 @@ extern cvar_t* r_filmVignette;
 extern cvar_t* r_filmGrain;
 extern cvar_t* r_filmAberration;
 
+extern cvar_t* r_dof;
+extern cvar_t* r_waterRefraction;
+
 extern cvar_t* r_normalMapping;
 extern cvar_t* r_specularMapping;
 extern cvar_t* r_deluxeMapping;
@@ -1663,6 +1677,16 @@ extern cvar_t* r_forceSunAmbientScale;
 extern cvar_t* r_sunlightMode;
 extern cvar_t* r_drawSunRays;
 extern cvar_t* r_sunShadows;
+extern cvar_t* r_sunShadowScale;
+extern cvar_t* r_playerShadows;
+
+/*
+Sun shadows are drawn through the sunlight path, and both they and the ambient
+occlusion read the depth prepass.  Asking for either implies what it needs, so
+each works from a single switch and switching it off leaves nothing behind.
+*/
+#define R_SUNLIGHT_MODE() (r_sunlightMode->integer ? r_sunlightMode->integer : (r_sunShadows->integer ? 1 : 0))
+#define R_DEPTH_PREPASS() (r_depthPrepass->integer || r_ssao->integer || r_sunShadows->integer)
 extern cvar_t* r_shadowFilter;
 extern cvar_t* r_shadowBlur;
 extern cvar_t* r_shadowMapSize;
@@ -1810,6 +1834,8 @@ qboolean R_GetEntityToken(char* buffer, int size);
 model_t* R_AllocModel(void);
 
 void R_Init(void);
+qboolean R_EffectActive(const cvar_t* cv);
+qboolean R_ScenePassWanted(void);
 void R_UpdateSubImage(image_t* image, byte* pic, int x, int y, int width, int height, GLenum picFormat);
 
 void R_SetColorMappings(void);
@@ -2193,6 +2219,16 @@ void RB_DepthHaze(FBO_t* dstFbo, ivec4_t dstBox);
 /* film look */
 void R_FilmInit(void);
 void RB_Film(FBO_t* fbo, ivec4_t box);
+
+/* depth of field */
+void R_DofInit(void);
+void RB_Dof(FBO_t* fbo, ivec4_t box);
+
+/* water refraction */
+void R_WaterRefractionInit(void);
+void RB_RenderDrawSurfList(drawSurf_t* drawSurfs, int numDrawSurfs);
+void RB_WaterMask(drawSurf_t* drawSurfs, int numDrawSurfs);
+void RB_WaterRefraction(FBO_t* fbo, ivec4_t box);
 
 #define MAX_POLYS 600
 #define MAX_POLYVERTS 3000

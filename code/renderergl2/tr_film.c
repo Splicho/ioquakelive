@@ -38,8 +38,6 @@ cvar_t* r_filmVignette;
 cvar_t* r_filmGrain;
 cvar_t* r_filmAberration;
 
-static cvar_t* cl_demoPlaying;
-
 void R_FilmInit(void) {
     r_film = ri.Cvar_Get("r_film", "0", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_film, "Film look over the 3D view: grading, sharpening, vignette, grain and chromatic aberration.\n0 off, 1 always, 2 only while a demo is playing.\nIf it was 0 when the renderer started, enabling it needs one vid_restart.");
@@ -64,15 +62,13 @@ void R_FilmInit(void) {
 
     r_filmAberration = ri.Cvar_Get("r_filmAberration", "0", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_filmAberration, "Film look chromatic aberration, 0 to 1. Splits colours towards the corners of the view.");
-
-    cl_demoPlaying = ri.Cvar_Get("cl_demoPlaying", "0", CVAR_ROM);
 }
 
 void RB_Film(FBO_t* fbo, ivec4_t box) {
     static qboolean warned = qfalse;
     vec4_t grade, lens, viewInfo;
 
-    if (r_film->integer != 1 && !(r_film->integer == 2 && cl_demoPlaying->integer)) {
+    if (!R_EffectActive(r_film)) {
         return;
     }
 
