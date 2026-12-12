@@ -715,6 +715,7 @@ void QDECL Com_Printf(const char* msg, ...) __attribute__((format(printf, 1, 2))
 #define CVAR_GAMERULE        0x100000
 
 #define CVAR_USERSAVE        0x080000
+#define CVAR_NOTABCOMPLETE   0x200000
 #define CVAR_MODIFIED 0x40000000
 #define CVAR_NONEXISTENT 0x80000000
 

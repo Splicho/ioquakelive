@@ -738,7 +738,7 @@ static cvarTable_t gameCvarTable[] = {
 
     {&g_teamsize, "teamsize", "0", CVAR_SERVERINFO, 0, NULL},
     {&g_teamSizeMin, "g_teamSizeMin", "1", CVAR_SERVERINFO, 0, NULL},
-    {&g_qzInGame, "qz_ingame", "0", CVAR_SERVERINFO, 0, NULL},
+    {&g_qzInGame, "qz_ingame", "0", CVAR_SERVERINFO | CVAR_NOTABCOMPLETE, 0, NULL},
     {&g_overtime, "g_overtime", "120", CVAR_GAMERULE | CVAR_SERVERINFO, 0, NULL},
     {&g_scorelimit, "scorelimit", "150", CVAR_GAMERULE | CVAR_NORESTART | CVAR_SERVERINFO, 0, NULL},
     {&g_mercylimit, "mercylimit", "0", CVAR_GAMERULE | CVAR_NORESTART | CVAR_SERVERINFO, 0, NULL},
