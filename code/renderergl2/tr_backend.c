@@ -1138,6 +1138,26 @@ const void* RB_SwapBuffers(const void* data) {
         }
     }
 
+    /*
+    Screen capture reads the alpha of the presented surface, and everything
+    that blends into the frame can leave it below one: post process passes
+    blend with the blend weight in the fragment alpha, and the 2D layer blends
+    over whatever the scene left behind.  Capture tools then treat the frame
+    as partly transparent and composite it against black, which darkens the
+    whole image, HUD included.
+
+    The colour channels are already correct at this point, so force the alpha
+    of the whole back buffer to one with a masked clear and touch nothing else.
+    */
+    if (glRefConfig.framebufferObject) {
+        qglDisable(GL_SCISSOR_TEST);
+        qglColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+        qglClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        qglClear(GL_COLOR_BUFFER_BIT);
+        qglColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        qglEnable(GL_SCISSOR_TEST);
+    }
+
     if (r_maxQueuedFrames->integer > 0 && qglFenceSync) {
         int depth = r_maxQueuedFrames->integer;
         int slot;
