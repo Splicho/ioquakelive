@@ -37,6 +37,7 @@ cvar_t* r_filmSharpen;
 cvar_t* r_filmVignette;
 cvar_t* r_filmGrain;
 cvar_t* r_filmAberration;
+cvar_t* r_filmGrainSize;
 
 void R_FilmInit(void) {
     r_film = ri.Cvar_Get("r_film", "0", CVAR_ARCHIVE);
@@ -59,6 +60,9 @@ void R_FilmInit(void) {
 
     r_filmGrain = ri.Cvar_Get("r_filmGrain", "0.2", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_filmGrain, "Film look grain, 0 to 1.");
+
+    r_filmGrainSize = ri.Cvar_Get("r_filmGrainSize", "1.5", CVAR_ARCHIVE);
+    ri.Cvar_SetDescription(r_filmGrainSize, "Film look grain size in pixels, 1 to 4. Larger values look like faster, coarser film stock.");
 
     r_filmAberration = ri.Cvar_Get("r_filmAberration", "0", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_filmAberration, "Film look chromatic aberration, 0 to 1. Splits colours towards the corners of the view.");
@@ -95,7 +99,7 @@ void RB_Film(FBO_t* fbo, ivec4_t box) {
                Com_Clamp(0.0f, 1.0f, r_filmVignette->value),
                Com_Clamp(0.0f, 1.0f, r_filmGrain->value),
                Com_Clamp(0.0f, 1.0f, r_filmAberration->value),
-               0.0f);
+               Com_Clamp(1.0f, 4.0f, r_filmGrainSize->value));
 
     if (grade[0] == 1.0f && grade[1] == 0.0f && grade[2] == 0.0f && grade[3] == 0.0f &&
         lens[0] == 0.0f && lens[1] == 0.0f && lens[2] == 0.0f) {
