@@ -380,6 +380,8 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_VIDEO, "Background FPS", "com_maxfpsunfocused", ST_RANGE, 0.0f, 250.0f, 5.0f, NULL, 0, NULL, 1},
     {ST_TAB_VIDEO, "Minimized FPS", "com_maxfpsminimized", ST_RANGE, 0.0f, 60.0f, 5.0f, NULL, 0, NULL, 1},
     {ST_TAB_VIDEO, "Quake 3 Gibs/Blood", "cg_useq3gibs", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Use Quake 3 body-part gibs and blood when the optional gore pack is installed.", 1},
+    {ST_TAB_VIDEO, "Lighting & Shadows", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Ambient Occlusion", "r_ssao", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Darkens corners and creases. Press Apply video settings.", 0, "cl_renderer", "opengl2"},
     {ST_TAB_SOUND, "Sound", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1},
     {ST_TAB_SOUND, "Master Volume", "s_volume", ST_RANGE, 0.0f, 2.0f, 0.1f, NULL, 0, "Adjust the master game volume.", 0},
     {ST_TAB_SOUND, "Music Volume", "s_musicvolume", ST_RANGE, 0.0f, 2.0f, 0.1f, NULL, 0, "Adjust the in-game music volume.", 0},
