@@ -240,6 +240,21 @@ static void CG_Obituary(entityState_t* ent) {
         cg.killerName[0] = 0;
     }
 
+    /* Tooling: one line per kill, to find action in demos from a script. */
+    if (cg.demoPlayback && (int)trap_Cvar_VariableValue("cg_demoKillLog")) {
+        centity_t* t = &cg_entities[target];
+        centity_t* a = (attacker >= 0 && attacker < MAX_CLIENTS) ? &cg_entities[attacker] : t;
+        int air = target == cg.snap->ps.clientNum ? cg.snap->ps.groundEntityNum == ENTITYNUM_NONE
+                                                  : t->currentState.groundEntityNum == ENTITYNUM_NONE;
+
+        CG_Printf("KILLLOG pos=%d target=%d attacker=%d mod=%d air=%d pov=%d tpos=%.0f,%.0f,%.0f apos=%.0f,%.0f,%.0f "
+                  "vpos=%.0f,%.0f,%.0f vyaw=%.0f\n",
+                  (int)trap_Cvar_VariableValue("cl_demoPos"), target, attacker, mod, air, cg.snap->ps.clientNum,
+                  t->lerpOrigin[0], t->lerpOrigin[1], t->lerpOrigin[2], a->lerpOrigin[0], a->lerpOrigin[1],
+                  a->lerpOrigin[2], cg.refdef.vieworg[0], cg.refdef.vieworg[1], cg.refdef.vieworg[2],
+                  cg.refdefViewAngles[YAW]);
+    }
+
     if (cg_drawDeadFriendTime.value != 0.0f && cgs.gametype >= GT_TEAM &&
         cg.snap->ps.persistant[PERS_TEAM] == cgs.clientinfo[target].team && target != cg.clientNum &&
         cgs.gametype != GT_RR && cgs.gametype != GT_FREEZE) {
