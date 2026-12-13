@@ -3110,7 +3110,7 @@ void CL_Frame(int msec) {
             /* Tooling: each video frame is 1/fps of demo time scaled by timescale,
                so lowering timescale while recording gives slow motion. */
             float fps = MIN(cl_videoFrameRate->value, 1000.0f);
-            float frameDuration = MAX(1000.0f / fps, 1.0f) + clc.aviVideoFrameRemainder;
+            float frameDuration = MAX(1000.0f / fps * com_timescale->value, 0.05f) + clc.aviVideoFrameRemainder;
 
             CL_TakeVideoFrame();
 
