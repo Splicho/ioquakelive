@@ -1650,6 +1650,14 @@ extern cvar_t* r_forceSunAmbientScale;
 extern cvar_t* r_sunlightMode;
 extern cvar_t* r_drawSunRays;
 extern cvar_t* r_sunShadows;
+
+/*
+Sun shadows are drawn through the sunlight path, and both they and the ambient
+occlusion read the depth prepass.  Asking for either implies what it needs, so
+each works from a single switch and switching it off leaves nothing behind.
+*/
+#define R_SUNLIGHT_MODE() (r_sunlightMode->integer ? r_sunlightMode->integer : (r_sunShadows->integer ? 1 : 0))
+#define R_DEPTH_PREPASS() (r_depthPrepass->integer || r_ssao->integer || r_sunShadows->integer)
 extern cvar_t* r_shadowFilter;
 extern cvar_t* r_shadowBlur;
 extern cvar_t* r_shadowMapSize;

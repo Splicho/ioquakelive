@@ -1943,7 +1943,7 @@ static int CollapseStagesToGLSL(void) {
         numStages++;
     }
 
-    if (r_sunlightMode->integer && shader.numDeforms == 0) {
+    if (R_SUNLIGHT_MODE() && shader.numDeforms == 0) {
         for (i = 0; i < MAX_SHADER_STAGES; i++) {
             shaderStage_t* pStage = &stages[i];
             int blendBits;

@@ -982,7 +982,7 @@ void GLSL_InitGPUShaders(void) {
         if ((i & LIGHTDEF_USE_PARALLAXMAP) && !r_parallaxMapping->integer)
             continue;
 
-        if ((i & LIGHTDEF_USE_SHADOWMAP) && (!lightType || !r_sunlightMode->integer))
+        if ((i & LIGHTDEF_USE_SHADOWMAP) && (!lightType || !R_SUNLIGHT_MODE()))
             continue;
 
         if ((i & LIGHTDEF_ENTITY_VERTEX_ANIMATION) && (i & LIGHTDEF_ENTITY_BONE_ANIMATION))
@@ -1073,9 +1073,9 @@ void GLSL_InitGPUShaders(void) {
         if (i & LIGHTDEF_USE_SHADOWMAP) {
             Q_strcat(extradefines, 1024, "#define USE_SHADOWMAP\n");
 
-            if (r_sunlightMode->integer == 1)
+            if (R_SUNLIGHT_MODE() == 1)
                 Q_strcat(extradefines, 1024, "#define SHADOWMAP_MODULATE\n");
-            else if (r_sunlightMode->integer == 2)
+            else if (R_SUNLIGHT_MODE() == 2)
                 Q_strcat(extradefines, 1024, "#define USE_PRIMARY_LIGHT\n");
         }
 

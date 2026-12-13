@@ -237,7 +237,7 @@ void RE_BeginScene(const refdef_t* fd) {
     tr.refdef.sunAmbCol[3] = 1.0f;
 
     VectorCopy(tr.sunDirection, tr.refdef.sunDir);
-    if ((tr.refdef.rdflags & RDF_NOWORLDMODEL) || !(r_depthPrepass->value)) {
+    if ((tr.refdef.rdflags & RDF_NOWORLDMODEL) || !(R_DEPTH_PREPASS())) {
         VectorSet(tr.refdef.sunCol, 0, 0, 0);
         VectorSet(tr.refdef.sunAmbCol, 0, 0, 0);
     } else {
@@ -248,7 +248,7 @@ void RE_BeginScene(const refdef_t* fd) {
         else
             VectorScale(tr.sunLight, scale, tr.refdef.sunCol);
 
-        if (r_sunlightMode->integer == 1) {
+        if (R_SUNLIGHT_MODE() == 1) {
             tr.refdef.sunAmbCol[0] =
                 tr.refdef.sunAmbCol[1] =
                     tr.refdef.sunAmbCol[2] = r_forceSun->integer ? r_forceSunAmbientScale->value : tr.sunShadowScale;
@@ -355,7 +355,7 @@ void RE_RenderScene(const refdef_t* fd) {
         R_RenderPshadowMaps(fd);
     }
 
-    if (glRefConfig.framebufferObject && r_sunlightMode->integer && !(fd->rdflags & RDF_NOWORLDMODEL) && (r_forceSun->integer || tr.sunShadows)) {
+    if (glRefConfig.framebufferObject && R_SUNLIGHT_MODE() && !(fd->rdflags & RDF_NOWORLDMODEL) && (r_forceSun->integer || tr.sunShadows)) {
         if (r_shadowCascadeZFar->integer != 0) {
             R_RenderSunShadowMaps(fd, 0);
             R_RenderSunShadowMaps(fd, 1);
@@ -405,7 +405,7 @@ void RE_RenderScene(const refdef_t* fd) {
 
     VectorCopy(fd->vieworg, parms.pvsOrigin);
 
-    if (!(fd->rdflags & RDF_NOWORLDMODEL) && r_depthPrepass->value && ((r_forceSun->integer) || tr.sunShadows)) {
+    if (!(fd->rdflags & RDF_NOWORLDMODEL) && R_DEPTH_PREPASS() && ((r_forceSun->integer) || tr.sunShadows)) {
         parms.flags = VPF_USESUNLIGHT;
     }
 

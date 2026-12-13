@@ -703,7 +703,7 @@ const void* RB_DrawSurfs(const void* data) {
         qglEnable(GL_DEPTH_CLAMP);
     }
 
-    if (glRefConfig.framebufferObject && !(backEnd.refdef.rdflags & RDF_NOWORLDMODEL) && (r_depthPrepass->integer || isShadowView)) {
+    if (glRefConfig.framebufferObject && !(backEnd.refdef.rdflags & RDF_NOWORLDMODEL) && (R_DEPTH_PREPASS() || isShadowView)) {
         FBO_t* oldFbo = glState.currentFBO;
         vec4_t viewInfo;
 
@@ -731,7 +731,7 @@ const void* RB_DrawSurfs(const void* data) {
                 FBO_BlitFromTexture(tr.renderDepthImage, srcTexCoords, NULL, tr.hdrDepthFbo, NULL, NULL, NULL, 0);
             }
 
-            if (r_sunlightMode->integer && backEnd.viewParms.flags & VPF_USESUNLIGHT) {
+            if (R_SUNLIGHT_MODE() && backEnd.viewParms.flags & VPF_USESUNLIGHT) {
                 vec4_t quadVerts[4];
                 vec2_t texCoords[4];
                 vec4_t box;
@@ -1305,7 +1305,7 @@ const void* RB_PostProcess(const void* data) {
 	}
 #endif
 
-    if (0 && r_sunlightMode->integer) {
+    if (0 && R_SUNLIGHT_MODE()) {
         ivec4_t dstBox;
         VectorSet4(dstBox, 0, glConfig.vidHeight - 128, 128, 128);
         FBO_BlitFromTexture(tr.sunShadowDepthImage[0], NULL, NULL, dstFbo, dstBox, NULL, NULL, 0);

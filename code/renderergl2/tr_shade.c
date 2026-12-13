@@ -940,7 +940,7 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
                 }
             }
 
-            if (r_sunlightMode->integer && (backEnd.viewParms.flags & VPF_USESUNLIGHT) && (index & LIGHTDEF_LIGHTTYPE_MASK)) {
+            if (R_SUNLIGHT_MODE() && (backEnd.viewParms.flags & VPF_USESUNLIGHT) && (index & LIGHTDEF_LIGHTTYPE_MASK)) {
                 index |= LIGHTDEF_USE_SHADOWMAP;
             }
 
@@ -1095,7 +1095,7 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
             int i;
             vec4_t enableTextures;
 
-            if (r_sunlightMode->integer && (backEnd.viewParms.flags & VPF_USESUNLIGHT) && (pStage->glslShaderIndex & LIGHTDEF_LIGHTTYPE_MASK)) {
+            if (R_SUNLIGHT_MODE() && (backEnd.viewParms.flags & VPF_USESUNLIGHT) && (pStage->glslShaderIndex & LIGHTDEF_LIGHTTYPE_MASK)) {
                 if (tr.screenShadowImage)
                     GL_BindToTMU(tr.screenShadowImage, TB_SHADOWMAP);
                 GLSL_SetUniformVec3(sp, UNIFORM_PRIMARYLIGHTAMBIENT, backEnd.refdef.sunAmbCol);
