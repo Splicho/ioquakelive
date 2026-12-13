@@ -1426,10 +1426,12 @@ Q3R2OBJ = \
   $(B)/renderergl2/tr_cmds.o \
   $(B)/renderergl2/tr_curve.o \
   $(B)/renderergl2/tr_depthhaze.o \
+  $(B)/renderergl2/tr_dof.o \
   $(B)/renderergl2/tr_dsa.o \
   $(B)/renderergl2/tr_extramath.o \
   $(B)/renderergl2/tr_extensions.o \
   $(B)/renderergl2/tr_fbo.o \
+  $(B)/renderergl2/tr_film.o \
   $(B)/renderergl2/tr_flares.o \
   $(B)/renderergl2/tr_stbtt.o \
   $(B)/renderergl2/tr_fontstash.o \
@@ -1451,6 +1453,7 @@ Q3R2OBJ = \
   $(B)/renderergl2/tr_model_iqm.o \
   $(B)/renderergl2/tr_noise.o \
   $(B)/renderergl2/tr_postprocess.o \
+  $(B)/renderergl2/tr_refract.o \
   $(B)/renderergl2/tr_qlpost.o \
   $(B)/renderergl2/tr_scene.o \
   $(B)/renderergl2/tr_shade.o \
@@ -1474,10 +1477,12 @@ Q3R2STRINGOBJ = \
   $(B)/renderergl2/glsl/depthblur_vp.o \
   $(B)/renderergl2/glsl/depthhaze_fp.o \
   $(B)/renderergl2/glsl/depthhaze_vp.o \
+  $(B)/renderergl2/glsl/dof_fp.o \
   $(B)/renderergl2/glsl/dlight_fp.o \
   $(B)/renderergl2/glsl/dlight_vp.o \
   $(B)/renderergl2/glsl/down4x_fp.o \
   $(B)/renderergl2/glsl/down4x_vp.o \
+  $(B)/renderergl2/glsl/film_fp.o \
   $(B)/renderergl2/glsl/fogpass_fp.o \
   $(B)/renderergl2/glsl/fogpass_vp.o \
   $(B)/renderergl2/glsl/generic_fp.o \
@@ -1497,6 +1502,7 @@ Q3R2STRINGOBJ = \
   $(B)/renderergl2/glsl/tonemap_fp.o \
   $(B)/renderergl2/glsl/tonemap_vp.o \
   $(B)/renderergl2/glsl/qlpost_vp.o \
+  $(B)/renderergl2/glsl/refract_fp.o \
   $(B)/renderergl2/glsl/qlcolorcorrect_fp.o \
   $(B)/renderergl2/glsl/qlbrightpass_fp.o \
   $(B)/renderergl2/glsl/qlblur_fp.o \

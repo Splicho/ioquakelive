@@ -310,6 +310,26 @@ void RB_BeginDrawingView(void) {
     }
 }
 
+/*
+Depth only passes draw a subset of the list: the opaque surfaces for the depth
+prepass and the shadow maps, or just the water for the refraction mask.
+*/
+static qboolean RB_SkipInDepthFill(const shader_t* shader) {
+    if (!backEnd.depthFill || !shader) {
+        return qfalse;
+    }
+
+    if (backEnd.waterMask) {
+        if (!(shader->contentFlags & CONTENTS_WATER)) {
+            return qtrue;
+        }
+        backEnd.waterMaskDrawn = qtrue;
+        return qfalse;
+    }
+
+    return shader->sort != SS_OPAQUE && shader->sort != SS_PORTAL;
+}
+
 void RB_RenderDrawSurfList(drawSurf_t* drawSurfs, int numDrawSurfs) {
     shader_t *shader = NULL, *oldShader;
     int fogNum, oldFogNum;
@@ -343,7 +363,7 @@ void RB_RenderDrawSurfList(drawSurf_t* drawSurfs, int numDrawSurfs) {
 
     for (i = 0, drawSurf = drawSurfs; i < numDrawSurfs; i++, drawSurf++) {
         if (drawSurf->sort == oldSort && drawSurf->cubemapIndex == oldCubemapIndex) {
-            if (backEnd.depthFill && shader && (shader->sort != SS_OPAQUE && shader->sort != SS_PORTAL))
+            if (RB_SkipInDepthFill(shader))
                 continue;
 
             rb_surfaceTable[*drawSurf->surface](drawSurf->surface);
@@ -366,7 +386,7 @@ void RB_RenderDrawSurfList(drawSurf_t* drawSurfs, int numDrawSurfs) {
             oldCubemapIndex = cubemapIndex;
         }
 
-        if (backEnd.depthFill && shader && (shader->sort != SS_OPAQUE && shader->sort != SS_PORTAL))
+        if (RB_SkipInDepthFill(shader))
             continue;
 
         if (entityNum != oldEntityNum) {
@@ -703,7 +723,7 @@ const void* RB_DrawSurfs(const void* data) {
         qglEnable(GL_DEPTH_CLAMP);
     }
 
-    if (glRefConfig.framebufferObject && !(backEnd.refdef.rdflags & RDF_NOWORLDMODEL) && (r_depthPrepass->integer || isShadowView)) {
+    if (glRefConfig.framebufferObject && !(backEnd.refdef.rdflags & RDF_NOWORLDMODEL) && (R_DEPTH_PREPASS() || isShadowView)) {
         FBO_t* oldFbo = glState.currentFBO;
         vec4_t viewInfo;
 
@@ -731,7 +751,7 @@ const void* RB_DrawSurfs(const void* data) {
                 FBO_BlitFromTexture(tr.renderDepthImage, srcTexCoords, NULL, tr.hdrDepthFbo, NULL, NULL, NULL, 0);
             }
 
-            if (r_sunlightMode->integer && backEnd.viewParms.flags & VPF_USESUNLIGHT) {
+            if (R_SUNLIGHT_MODE() && backEnd.viewParms.flags & VPF_USESUNLIGHT) {
                 vec4_t quadVerts[4];
                 vec2_t texCoords[4];
                 vec4_t box;
@@ -919,6 +939,8 @@ const void* RB_DrawSurfs(const void* data) {
 
     if (!isShadowView) {
         RB_RenderDrawSurfList(cmd->drawSurfs, cmd->numDrawSurfs);
+
+        RB_WaterMask(cmd->drawSurfs, cmd->numDrawSurfs);
 
         if (r_drawSun->integer) {
             RB_DrawSun(0.1, tr.sunShader);
@@ -1230,6 +1252,10 @@ const void* RB_PostProcess(const void* data) {
         }
     }
 
+    // From here on the image is display-referred, which is what the passes
+    // below expect: they go through an 8 bit scratch target.
+    RB_WaterRefraction(srcFbo, srcBox);
+
     if (r_drawSunRays->integer)
         RB_SunRays(srcFbo, srcBox, srcFbo, srcBox);
 
@@ -1237,6 +1263,11 @@ const void* RB_PostProcess(const void* data) {
         RB_BokehBlur(srcFbo, srcBox, srcFbo, srcBox, backEnd.refdef.blurFactor);
     else
         RB_GaussianBlur(srcFbo, srcFbo, backEnd.refdef.blurFactor);
+
+    RB_Dof(srcFbo, srcBox);
+
+    // The film look grades the finished, display-referred image, so it goes last.
+    RB_Film(srcFbo, srcBox);
 
     if (srcFbo != dstFbo)
         FBO_FastBlit(srcFbo, srcBox, dstFbo, dstBox, GL_COLOR_BUFFER_BIT, GL_NEAREST);
@@ -1305,7 +1336,7 @@ const void* RB_PostProcess(const void* data) {
 	}
 #endif
 
-    if (0 && r_sunlightMode->integer) {
+    if (0 && R_SUNLIGHT_MODE()) {
         ivec4_t dstBox;
         VectorSet4(dstBox, 0, glConfig.vidHeight - 128, 128, 128);
         FBO_BlitFromTexture(tr.sunShadowDepthImage[0], NULL, NULL, dstFbo, dstBox, NULL, NULL, 0);

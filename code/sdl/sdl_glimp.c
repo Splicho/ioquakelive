@@ -849,17 +849,18 @@ static qboolean vkBundledLibrary;
 
 static void VKimp_LoadBundledLibrary(void) {
     char path[MAX_OSPATH];
-    char* base;
+    const char* base;
 
     if (vkBundledLibrary)
         return;
 
+    /* Do not SDL_free() this: SDL3 owns the string and frees it in SDL_Quit.
+       Freeing it here was a double free that crashed on vid_restart and on quit. */
     base = SDL_GetBasePath();
     if (!base)
         return;
 
     Com_sprintf(path, sizeof(path), "%s../Frameworks/libMoltenVK.dylib", base);
-    SDL_free(base);
 
     if (SDL_Vulkan_LoadLibrary(path)) {
         vkBundledLibrary = qtrue;

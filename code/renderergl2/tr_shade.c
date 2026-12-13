@@ -776,6 +776,10 @@ static void ProjectPshadowVBOGLSL(void) {
 
         GLSL_SetUniformFloat(sp, UNIFORM_LIGHTRADIUS, radius);
 
+        VectorSet4(vector, Com_Clamp(0.0f, 1.0f, r_playerShadowSoftness->value) * 0.03f,
+                   Com_Clamp(0.0f, 1.0f, r_playerShadowStrength->value), 0.0f, 0.0f);
+        GLSL_SetUniformVec4(sp, UNIFORM_EFFECTPARAMS, vector);
+
         GL_State(GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA | GLS_DEPTHFUNC_EQUAL);
         GLSL_SetUniformInt(sp, UNIFORM_ALPHATEST, 0);
 
@@ -940,7 +944,7 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
                 }
             }
 
-            if (r_sunlightMode->integer && (backEnd.viewParms.flags & VPF_USESUNLIGHT) && (index & LIGHTDEF_LIGHTTYPE_MASK)) {
+            if (R_SUNLIGHT_MODE() && (backEnd.viewParms.flags & VPF_USESUNLIGHT) && (index & LIGHTDEF_LIGHTTYPE_MASK)) {
                 index |= LIGHTDEF_USE_SHADOWMAP;
             }
 
@@ -981,7 +985,7 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
             GLSL_SetUniformFloat(sp, UNIFORM_FOGEYET, eyeT);
         }
 
-        GL_State(pStage->stateBits);
+        GL_State(backEnd.waterMask ? GLS_DEPTHMASK_TRUE : pStage->stateBits);
         if ((pStage->stateBits & GLS_ATEST_BITS) == GLS_ATEST_GT_0) {
             GLSL_SetUniformInt(sp, UNIFORM_ALPHATEST, 1);
         } else if ((pStage->stateBits & GLS_ATEST_BITS) == GLS_ATEST_LT_80) {
@@ -1095,7 +1099,7 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
             int i;
             vec4_t enableTextures;
 
-            if (r_sunlightMode->integer && (backEnd.viewParms.flags & VPF_USESUNLIGHT) && (pStage->glslShaderIndex & LIGHTDEF_LIGHTTYPE_MASK)) {
+            if (R_SUNLIGHT_MODE() && (backEnd.viewParms.flags & VPF_USESUNLIGHT) && (pStage->glslShaderIndex & LIGHTDEF_LIGHTTYPE_MASK)) {
                 if (tr.screenShadowImage)
                     GL_BindToTMU(tr.screenShadowImage, TB_SHADOWMAP);
                 GLSL_SetUniformVec3(sp, UNIFORM_PRIMARYLIGHTAMBIENT, backEnd.refdef.sunAmbCol);
@@ -1321,7 +1325,7 @@ void RB_StageIteratorGeneric(void) {
 
     RB_IterateStagesGeneric(input);
 
-    if (glRefConfig.framebufferObject && r_shadows->integer == 4 && tess.pshadowBits && tess.shader->sort <= SS_OPAQUE && !(tess.shader->surfaceFlags & (SURF_NODLIGHT | SURF_SKY))) {
+    if (glRefConfig.framebufferObject && (r_shadows->integer == 4 || R_EffectActive(r_playerShadows)) && tess.pshadowBits && tess.shader->sort <= SS_OPAQUE && !(tess.shader->surfaceFlags & (SURF_NODLIGHT | SURF_SKY))) {
         ProjectPshadowVBOGLSL();
     }
 

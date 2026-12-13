@@ -85,7 +85,30 @@ make release -j"$(nproc)"
 
 The binaries are written to `build/release-linux-<arch>/`.
 
+#### Fedora
+
+Fedora ships SDL3, so it does not have to be built from the submodule:
+
+```bash
+sudo dnf install git gcc make zip python3 SDL3 libogg-devel libglvnd-devel libX11-devel
+
+CFLAGS="-fpermissive" make release -j"$(nproc)" \
+  SDL_CFLAGS="-I$PWD/code/SDL3/include" SDL_LIBS="/usr/lib64/libSDL3.so.0"
+```
+
+`-fpermissive` is needed with GCC 14 and later, which reject code that older compilers only warn about.
+
 ### macOS
+
+On an Apple Silicon Mac, `install-macos.sh` builds the game with the OpenGL renderers and installs `ioquakelive.app` into `/Applications`. It needs the Xcode Command Line Tools, `cmake` and `pkgconf` (`brew install cmake pkgconf`).
+
+```bash
+./install-macos.sh
+```
+
+Then copy `pak00.pk3` and `bin.pk3` from a Quake Live installation into `/Applications/baseq3`.
+
+To build by hand instead:
 
 ```bash
 brew install freetype libogg libvorbis
@@ -103,7 +126,7 @@ make release USE_LOCAL_HEADERS=0 ARCH=arm64 -j"$(sysctl -n hw.logicalcpu)"
 
 The binaries are written to `build/release-darwin-arm64/`.
 
-The exact commands used by CI, including packaging, are in [`.github/workflows/build.yml`](.github/workflows/build.yml).
+The exact commands used by CI, including packaging, are in [`.github/workflows/macos.yml`](.github/workflows/macos.yml).
 
 ## Features
 

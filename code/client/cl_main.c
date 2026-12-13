@@ -52,6 +52,7 @@ cvar_t* cl_autoTimeNudge;
 cvar_t* cl_showTimeDelta;
 cvar_t* cl_smoothClock;
 cvar_t* cl_freezeDemo;
+static cvar_t* cl_demoPlaying;
 
 cvar_t* cl_shownet;
 cvar_t* cl_showSend;
@@ -775,6 +776,7 @@ static int		demoStretchAt[MAX_DEMO_STRETCHES];
 static int		demoStretches;
 static int		demoStretch;
 static int		demoLastSnap = -1;
+#define DEMO_SEEK_STEP	1000
 static int		demoSeekTarget = -1;
 static int		demoSeekStretch;
 static qboolean	demoSeekRestart;
@@ -1278,13 +1280,25 @@ void CL_DemoSeekApply(void) {
 		}
 	}
 	if (demoSeekTarget >= 0) {
+		qboolean reached = qfalse;
+
 		if (demoStretch < demoSeekStretch && demoStretch < demoStretches) {
 			target = demoStretchStart[demoStretch] + demoStretchLength[demoStretch] + 1000;
 		} else {
 			target = demoStretch == demoSeekStretch ? demoSeekTarget : cl.serverTime;
-			demoSeekTarget = -1;
+			reached = qtrue;
 		}
 		ahead = target - cl.serverTime;
+		/* Walk forward a second per frame at most: the reliable command buffer
+		   only holds MAX_RELIABLE_COMMANDS, and a bigger jump drops the config
+		   string changes (teams, scores, round times) on the way. */
+		if (ahead > DEMO_SEEK_STEP) {
+			ahead = DEMO_SEEK_STEP;
+			reached = qfalse;
+		}
+		if (reached) {
+			demoSeekTarget = -1;
+		}
 		if (ahead > 0) {
 			cl.serverTimeDelta += ahead;
 			cl.serverTime += ahead;
@@ -3047,6 +3061,10 @@ void CL_Frame(int msec) {
 
     msec = CL_DemoFrameMsec(msec);
 
+    if (cl_demoPlaying->integer != (clc.demoplaying ? 1 : 0)) {
+        Cvar_Set("cl_demoPlaying", clc.demoplaying ? "1" : "0");
+    }
+
 #ifdef USE_CURL
     if (clc.downloadCURLM) {
         CL_cURL_PerformDownload();
@@ -3900,6 +3918,7 @@ void CL_Init(void) {
     Cvar_Get("cl_demoFrags", "", CVAR_ROM);
     Cvar_Get("cl_demoPauses", "", CVAR_ROM);
     Cvar_Get("cl_demorecording", "0", CVAR_ROM);
+    cl_demoPlaying = Cvar_Get("cl_demoPlaying", "0", CVAR_ROM);
     Cvar_Get("vid_resizeCount", "0", CVAR_ROM);
     Cvar_Get("cl_demoname", "", CVAR_ROM);
     Cmd_AddCommand("stoprecord", CL_StopRecordCommand_f);
