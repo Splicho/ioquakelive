@@ -1633,6 +1633,7 @@ extern cvar_t* r_filmSharpen;
 extern cvar_t* r_filmVignette;
 extern cvar_t* r_filmGrain;
 extern cvar_t* r_filmAberration;
+extern cvar_t* r_filmGrainSize;
 
 extern cvar_t* r_normalMapping;
 extern cvar_t* r_specularMapping;
