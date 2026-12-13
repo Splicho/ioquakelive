@@ -1238,6 +1238,9 @@ const void* RB_PostProcess(const void* data) {
     else
         RB_GaussianBlur(srcFbo, srcFbo, backEnd.refdef.blurFactor);
 
+    // The film look grades the finished, display-referred image, so it goes last.
+    RB_Film(srcFbo, srcBox);
+
     if (srcFbo != dstFbo)
         FBO_FastBlit(srcFbo, srcBox, dstFbo, dstBox, GL_COLOR_BUFFER_BIT, GL_NEAREST);
 

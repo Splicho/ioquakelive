@@ -662,6 +662,9 @@ typedef enum {
 
     UNIFORM_HAZEPARAMS,
 
+    UNIFORM_FILMGRADE,
+    UNIFORM_FILMLENS,
+
     UNIFORM_COUNT
 } uniform_t;
 
@@ -1433,6 +1436,7 @@ typedef struct {
     shaderProgram_t shadowmaskShader;
     shaderProgram_t ssaoShader;
     shaderProgram_t depthHazeShader;
+    shaderProgram_t filmShader;
     shaderProgram_t depthBlurShader[4];
     shaderProgram_t testcubeShader;
 
@@ -1621,6 +1625,15 @@ extern cvar_t* r_depthHazeAmount;
 extern cvar_t* r_depthHazeNear;
 extern cvar_t* r_depthHazeFar;
 
+extern cvar_t* r_film;
+extern cvar_t* r_filmContrast;
+extern cvar_t* r_filmSaturation;
+extern cvar_t* r_filmTint;
+extern cvar_t* r_filmSharpen;
+extern cvar_t* r_filmVignette;
+extern cvar_t* r_filmGrain;
+extern cvar_t* r_filmAberration;
+
 extern cvar_t* r_normalMapping;
 extern cvar_t* r_specularMapping;
 extern cvar_t* r_deluxeMapping;
@@ -1797,6 +1810,8 @@ qboolean R_GetEntityToken(char* buffer, int size);
 model_t* R_AllocModel(void);
 
 void R_Init(void);
+qboolean R_EffectActive(const cvar_t* cv);
+qboolean R_ScenePassWanted(void);
 void R_UpdateSubImage(image_t* image, byte* pic, int x, int y, int width, int height, GLenum picFormat);
 
 void R_SetColorMappings(void);
@@ -2176,6 +2191,10 @@ qboolean R_CaptureGammaCorrect(void);
 /* distance haze */
 void R_DepthHazeInit(void);
 void RB_DepthHaze(FBO_t* dstFbo, ivec4_t dstBox);
+
+/* film look */
+void R_FilmInit(void);
+void RB_Film(FBO_t* fbo, ivec4_t box);
 
 #define MAX_POLYS 600
 #define MAX_POLYVERTS 3000

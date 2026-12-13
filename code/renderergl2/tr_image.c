@@ -2611,7 +2611,7 @@ void R_CreateBuiltinImages(void) {
 
         tr.renderImage = R_CreateImage("_render", NULL, width, height, IMGTYPE_COLORALPHA, IMGFLAG_NO_COMPRESSION | IMGFLAG_CLAMPTOEDGE, hdrFormat);
 
-        if (r_shadowBlur->integer || r_hdr->integer || r_postProcessActive->integer)
+        if (r_shadowBlur->integer || r_hdr->integer || r_postProcessActive->integer || R_ScenePassWanted())
             tr.screenScratchImage = R_CreateImage("screenScratch", NULL, width, height, IMGTYPE_COLORALPHA, IMGFLAG_NO_COMPRESSION | IMGFLAG_CLAMPTOEDGE, rgbFormat);
 
         R_QLPostCreateImages(width, height, r_hdr->integer ? GL_RGBA8 : hdrFormat);
