@@ -981,7 +981,7 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
             GLSL_SetUniformFloat(sp, UNIFORM_FOGEYET, eyeT);
         }
 
-        GL_State(pStage->stateBits);
+        GL_State(backEnd.waterMask ? GLS_DEPTHMASK_TRUE : pStage->stateBits);
         if ((pStage->stateBits & GLS_ATEST_BITS) == GLS_ATEST_GT_0) {
             GLSL_SetUniformInt(sp, UNIFORM_ALPHATEST, 1);
         } else if ((pStage->stateBits & GLS_ATEST_BITS) == GLS_ATEST_LT_80) {

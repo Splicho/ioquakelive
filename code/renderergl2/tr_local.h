@@ -662,6 +662,10 @@ typedef enum {
 
     UNIFORM_HAZEPARAMS,
 
+    UNIFORM_WATERDEPTHMAP,
+    UNIFORM_EFFECTRECT,
+    UNIFORM_EFFECTPARAMS,
+
     UNIFORM_COUNT
 } uniform_t;
 
@@ -1324,6 +1328,8 @@ typedef struct {
     FBO_t* last2DFBO;
     qboolean colorMask[4];
     qboolean depthFill;
+    qboolean waterMask;      /* the depth fill in progress draws water surfaces only */
+    qboolean waterMaskDrawn; /* and it found some */
 
     GLsync frameFences[MAX_FRAME_FENCES];
     int fenceIndex;
@@ -1363,6 +1369,7 @@ typedef struct {
     image_t* renderImage;
     image_t* sunRaysImage;
     image_t* renderDepthImage;
+    image_t* waterDepthImage;
     image_t* pshadowMaps[MAX_DRAWN_PSHADOWS];
     image_t* screenScratchImage;
     image_t* textureScratchImage[2];
@@ -1384,6 +1391,7 @@ typedef struct {
     FBO_t* depthFbo;
     FBO_t* pshadowFbos[MAX_DRAWN_PSHADOWS];
     FBO_t* screenScratchFbo;
+    FBO_t* waterDepthFbo;
     FBO_t* textureScratchFbo[2];
     FBO_t* quarterFbo[2];
     FBO_t* calcLevelsFbo;
@@ -1433,6 +1441,7 @@ typedef struct {
     shaderProgram_t shadowmaskShader;
     shaderProgram_t ssaoShader;
     shaderProgram_t depthHazeShader;
+    shaderProgram_t refractShader;
     shaderProgram_t depthBlurShader[4];
     shaderProgram_t testcubeShader;
 
@@ -1621,6 +1630,8 @@ extern cvar_t* r_depthHazeAmount;
 extern cvar_t* r_depthHazeNear;
 extern cvar_t* r_depthHazeFar;
 
+extern cvar_t* r_waterRefraction;
+
 extern cvar_t* r_normalMapping;
 extern cvar_t* r_specularMapping;
 extern cvar_t* r_deluxeMapping;
@@ -1797,6 +1808,8 @@ qboolean R_GetEntityToken(char* buffer, int size);
 model_t* R_AllocModel(void);
 
 void R_Init(void);
+qboolean R_EffectActive(const cvar_t* cv);
+qboolean R_ScenePassWanted(void);
 void R_UpdateSubImage(image_t* image, byte* pic, int x, int y, int width, int height, GLenum picFormat);
 
 void R_SetColorMappings(void);
@@ -2176,6 +2189,12 @@ qboolean R_CaptureGammaCorrect(void);
 /* distance haze */
 void R_DepthHazeInit(void);
 void RB_DepthHaze(FBO_t* dstFbo, ivec4_t dstBox);
+
+/* water refraction */
+void R_WaterRefractionInit(void);
+void RB_RenderDrawSurfList(drawSurf_t* drawSurfs, int numDrawSurfs);
+void RB_WaterMask(drawSurf_t* drawSurfs, int numDrawSurfs);
+void RB_WaterRefraction(FBO_t* fbo, ivec4_t box);
 
 #define MAX_POLYS 600
 #define MAX_POLYVERTS 3000

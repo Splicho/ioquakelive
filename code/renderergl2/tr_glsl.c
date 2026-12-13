@@ -53,6 +53,7 @@ extern const char* fallbackShader_tonemap_vp;
 extern const char* fallbackShader_tonemap_fp;
 extern const char* fallbackShader_depthhaze_vp;
 extern const char* fallbackShader_depthhaze_fp;
+extern const char* fallbackShader_refract_fp;
 extern const char* fallbackShader_qlpost_vp;
 extern const char* fallbackShader_qlcolorcorrect_fp;
 extern const char* fallbackShader_qlbrightpass_fp;
@@ -165,6 +166,10 @@ static uniformInfo_t uniformsInfo[] =
         {"u_ColorBlind2", GLSL_VEC3},
 
         {"u_HazeParams", GLSL_VEC4},
+
+        {"u_WaterDepthMap", GLSL_INT},
+        {"u_EffectRect", GLSL_VEC4},
+        {"u_EffectParams", GLSL_VEC4},
 };
 
 typedef enum {
@@ -1217,6 +1222,26 @@ void GLSL_InitGPUShaders(void) {
 
     numEtcShaders++;
 
+    /* water refraction: optional, so it is only built when enabled at startup */
+    if (r_waterRefraction->integer) {
+        attribs = ATTR_POSITION | ATTR_TEXCOORD;
+        extradefines[0] = '\0';
+
+        if (!GLSL_InitGPUShader(&tr.refractShader, "refract", attribs, qtrue, extradefines, qtrue, fallbackShader_qlpost_vp, fallbackShader_refract_fp)) {
+            ri.Error(ERR_FATAL, "Could not load refract shader!");
+        }
+
+        GLSL_InitUniforms(&tr.refractShader);
+
+        GLSL_SetUniformInt(&tr.refractShader, UNIFORM_TEXTUREMAP, TB_COLORMAP);
+        GLSL_SetUniformInt(&tr.refractShader, UNIFORM_SCREENDEPTHMAP, TB_LIGHTMAP);
+        GLSL_SetUniformInt(&tr.refractShader, UNIFORM_WATERDEPTHMAP, TB_NORMALMAP);
+
+        GLSL_FinishGPUShader(&tr.refractShader);
+
+        numEtcShaders++;
+    }
+
     if (r_colorCorrectActive->integer) {
         attribs = ATTR_POSITION | ATTR_TEXCOORD;
 
@@ -1471,6 +1496,7 @@ void GLSL_ShutdownGPUShaders(void) {
     GLSL_DeleteGPUShader(&tr.down4xShader);
     GLSL_DeleteGPUShader(&tr.bokehShader);
     GLSL_DeleteGPUShader(&tr.tonemapShader);
+    GLSL_DeleteGPUShader(&tr.refractShader);
     for (i = 0; i < 4; i++)
         GLSL_DeleteGPUShader(&tr.qlColorCorrectShader[i]);
 

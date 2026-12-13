@@ -236,7 +236,7 @@ void FBO_Init(void) {
         FBO_AttachImage(tr.msaaResolveFbo, tr.renderImage, GL_COLOR_ATTACHMENT0, 0);
         FBO_AttachImage(tr.msaaResolveFbo, tr.renderDepthImage, GL_DEPTH_ATTACHMENT, 0);
         R_CheckFBO(tr.msaaResolveFbo);
-    } else if (r_hdr->integer || r_postProcessActive->integer) {
+    } else if (r_hdr->integer || r_postProcessActive->integer || R_ScenePassWanted()) {
         tr.renderFbo = FBO_Create("_render", tr.renderDepthImage->width, tr.renderDepthImage->height);
         FBO_AttachImage(tr.renderFbo, tr.renderImage, GL_COLOR_ATTACHMENT0, 0);
         FBO_AttachImage(tr.renderFbo, tr.renderDepthImage, GL_DEPTH_ATTACHMENT, 0);
@@ -262,6 +262,16 @@ void FBO_Init(void) {
         FBO_AttachImage(tr.sunRaysFbo, tr.sunRaysImage, GL_COLOR_ATTACHMENT0, 0);
         FBO_AttachImage(tr.sunRaysFbo, tr.renderDepthImage, GL_DEPTH_ATTACHMENT, 0);
         R_CheckFBO(tr.sunRaysFbo);
+    }
+
+    if (tr.waterDepthImage) {
+        tr.waterDepthFbo = FBO_Create("_waterdepth", tr.waterDepthImage->width, tr.waterDepthImage->height);
+        FBO_CreateBuffer(tr.waterDepthFbo, GL_RGBA8, 0, 0);
+        FBO_AttachImage(tr.waterDepthFbo, tr.waterDepthImage, GL_DEPTH_ATTACHMENT, 0);
+        R_CheckFBO(tr.waterDepthFbo);
+
+        GL_BindFramebuffer(GL_FRAMEBUFFER, tr.waterDepthFbo->frameBuffer);
+        qglClear(GL_DEPTH_BUFFER_BIT);
     }
 
     if (MAX_DRAWN_PSHADOWS && tr.pshadowMaps[0]) {

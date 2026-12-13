@@ -1095,6 +1095,24 @@ void GfxMemInfo_f(void) {
     }
 }
 
+static cvar_t* cl_demoPlaying;
+
+/*
+Effects that are worth watching but not always worth playing with share one
+convention: 1 is always on, 2 is on only while a demo is playing.
+*/
+qboolean R_EffectActive(const cvar_t* cv) {
+    return cv->integer == 1 || (cv->integer == 2 && cl_demoPlaying->integer);
+}
+
+/*
+Water refraction rewrites the finished scene, which takes an off screen render
+target and a scratch copy of it.
+*/
+qboolean R_ScenePassWanted(void) {
+    return r_waterRefraction->integer;
+}
+
 void R_Register(void) {
     r_allowExtensions = ri.Cvar_Get("r_allowExtensions", "1", CVAR_ARCHIVE | CVAR_LATCH);
     r_ext_compressed_textures = ri.Cvar_Get("r_ext_compressed_textures", "0", CVAR_ARCHIVE | CVAR_LATCH | CVAR_USERSAVE);
@@ -1300,6 +1318,8 @@ void R_Register(void) {
     r_noportals = ri.Cvar_Get("r_noportals", "0", CVAR_CHEAT);
     r_shadows = ri.Cvar_Get("cg_shadows", "1", 0);
 
+    cl_demoPlaying = ri.Cvar_Get("cl_demoPlaying", "0", CVAR_ROM);
+
     r_marksOnTriangleMeshes = ri.Cvar_Get("r_marksOnTriangleMeshes", "0", CVAR_ARCHIVE);
 
     r_aviMotionJpegQuality = ri.Cvar_Get("r_aviMotionJpegQuality", "90", CVAR_ARCHIVE);
@@ -1416,6 +1436,7 @@ void R_Init(void) {
     InitOpenGL();
 
     R_DepthHazeInit();
+    R_WaterRefractionInit();
 
     R_QLPostInit();
 
