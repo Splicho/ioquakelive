@@ -662,6 +662,9 @@ typedef enum {
 
     UNIFORM_HAZEPARAMS,
 
+    UNIFORM_EFFECTRECT,
+    UNIFORM_EFFECTPARAMS,
+
     UNIFORM_COUNT
 } uniform_t;
 
@@ -1433,6 +1436,7 @@ typedef struct {
     shaderProgram_t shadowmaskShader;
     shaderProgram_t ssaoShader;
     shaderProgram_t depthHazeShader;
+    shaderProgram_t dofShader;
     shaderProgram_t depthBlurShader[4];
     shaderProgram_t testcubeShader;
 
@@ -1621,6 +1625,8 @@ extern cvar_t* r_depthHazeAmount;
 extern cvar_t* r_depthHazeNear;
 extern cvar_t* r_depthHazeFar;
 
+extern cvar_t* r_dof;
+
 extern cvar_t* r_normalMapping;
 extern cvar_t* r_specularMapping;
 extern cvar_t* r_deluxeMapping;
@@ -1797,6 +1803,8 @@ qboolean R_GetEntityToken(char* buffer, int size);
 model_t* R_AllocModel(void);
 
 void R_Init(void);
+qboolean R_EffectActive(const cvar_t* cv);
+qboolean R_ScenePassWanted(void);
 void R_UpdateSubImage(image_t* image, byte* pic, int x, int y, int width, int height, GLenum picFormat);
 
 void R_SetColorMappings(void);
@@ -2176,6 +2184,10 @@ qboolean R_CaptureGammaCorrect(void);
 /* distance haze */
 void R_DepthHazeInit(void);
 void RB_DepthHaze(FBO_t* dstFbo, ivec4_t dstBox);
+
+/* depth of field */
+void R_DofInit(void);
+void RB_Dof(FBO_t* fbo, ivec4_t box);
 
 #define MAX_POLYS 600
 #define MAX_POLYVERTS 3000

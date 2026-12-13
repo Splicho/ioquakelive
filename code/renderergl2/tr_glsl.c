@@ -53,6 +53,7 @@ extern const char* fallbackShader_tonemap_vp;
 extern const char* fallbackShader_tonemap_fp;
 extern const char* fallbackShader_depthhaze_vp;
 extern const char* fallbackShader_depthhaze_fp;
+extern const char* fallbackShader_dof_fp;
 extern const char* fallbackShader_qlpost_vp;
 extern const char* fallbackShader_qlcolorcorrect_fp;
 extern const char* fallbackShader_qlbrightpass_fp;
@@ -165,6 +166,9 @@ static uniformInfo_t uniformsInfo[] =
         {"u_ColorBlind2", GLSL_VEC3},
 
         {"u_HazeParams", GLSL_VEC4},
+
+        {"u_EffectRect", GLSL_VEC4},
+        {"u_EffectParams", GLSL_VEC4},
 };
 
 typedef enum {
@@ -1217,6 +1221,25 @@ void GLSL_InitGPUShaders(void) {
 
     numEtcShaders++;
 
+    /* depth of field: optional, so it is only built when enabled at startup */
+    if (r_dof->integer) {
+        attribs = ATTR_POSITION | ATTR_TEXCOORD;
+        extradefines[0] = '\0';
+
+        if (!GLSL_InitGPUShader(&tr.dofShader, "dof", attribs, qtrue, extradefines, qtrue, fallbackShader_qlpost_vp, fallbackShader_dof_fp)) {
+            ri.Error(ERR_FATAL, "Could not load dof shader!");
+        }
+
+        GLSL_InitUniforms(&tr.dofShader);
+
+        GLSL_SetUniformInt(&tr.dofShader, UNIFORM_TEXTUREMAP, TB_COLORMAP);
+        GLSL_SetUniformInt(&tr.dofShader, UNIFORM_SCREENDEPTHMAP, TB_LIGHTMAP);
+
+        GLSL_FinishGPUShader(&tr.dofShader);
+
+        numEtcShaders++;
+    }
+
     if (r_colorCorrectActive->integer) {
         attribs = ATTR_POSITION | ATTR_TEXCOORD;
 
@@ -1471,6 +1494,7 @@ void GLSL_ShutdownGPUShaders(void) {
     GLSL_DeleteGPUShader(&tr.down4xShader);
     GLSL_DeleteGPUShader(&tr.bokehShader);
     GLSL_DeleteGPUShader(&tr.tonemapShader);
+    GLSL_DeleteGPUShader(&tr.dofShader);
     for (i = 0; i < 4; i++)
         GLSL_DeleteGPUShader(&tr.qlColorCorrectShader[i]);
 

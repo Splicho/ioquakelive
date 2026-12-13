@@ -144,6 +144,7 @@ cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\depthhaze_fp.glsl ..\
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\depthhaze_vp.glsl ..\..\build\dynamic\renderergl2\depthhaze_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlight_fp.glsl ..\..\build\dynamic\renderergl2\dlight_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlight_vp.glsl ..\..\build\dynamic\renderergl2\dlight_vp.c
+cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dof_fp.glsl ..\..\build\dynamic\renderergl2\dof_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\down4x_fp.glsl ..\..\build\dynamic\renderergl2\down4x_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\down4x_vp.glsl ..\..\build\dynamic\renderergl2\down4x_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\fogpass_fp.glsl ..\..\build\dynamic\renderergl2\fogpass_fp.c
@@ -232,6 +233,7 @@ cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\depthhaze_fp.glsl ..\
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\depthhaze_vp.glsl ..\..\build\dynamic\renderergl2\depthhaze_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlight_fp.glsl ..\..\build\dynamic\renderergl2\dlight_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlight_vp.glsl ..\..\build\dynamic\renderergl2\dlight_vp.c
+cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dof_fp.glsl ..\..\build\dynamic\renderergl2\dof_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\down4x_fp.glsl ..\..\build\dynamic\renderergl2\down4x_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\down4x_vp.glsl ..\..\build\dynamic\renderergl2\down4x_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\fogpass_fp.glsl ..\..\build\dynamic\renderergl2\fogpass_fp.c
@@ -325,6 +327,7 @@ cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\depthhaze_fp.glsl ..\
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\depthhaze_vp.glsl ..\..\build\dynamic\renderergl2\depthhaze_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlight_fp.glsl ..\..\build\dynamic\renderergl2\dlight_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlight_vp.glsl ..\..\build\dynamic\renderergl2\dlight_vp.c
+cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dof_fp.glsl ..\..\build\dynamic\renderergl2\dof_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\down4x_fp.glsl ..\..\build\dynamic\renderergl2\down4x_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\down4x_vp.glsl ..\..\build\dynamic\renderergl2\down4x_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\fogpass_fp.glsl ..\..\build\dynamic\renderergl2\fogpass_fp.c
@@ -400,6 +403,7 @@ cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\depthhaze_fp.glsl ..\
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\depthhaze_vp.glsl ..\..\build\dynamic\renderergl2\depthhaze_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlight_fp.glsl ..\..\build\dynamic\renderergl2\dlight_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlight_vp.glsl ..\..\build\dynamic\renderergl2\dlight_vp.c
+cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dof_fp.glsl ..\..\build\dynamic\renderergl2\dof_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\down4x_fp.glsl ..\..\build\dynamic\renderergl2\down4x_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\down4x_vp.glsl ..\..\build\dynamic\renderergl2\down4x_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\fogpass_fp.glsl ..\..\build\dynamic\renderergl2\fogpass_fp.c
@@ -475,6 +479,7 @@ cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\depthhaze_fp.glsl ..\
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\depthhaze_vp.glsl ..\..\build\dynamic\renderergl2\depthhaze_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlight_fp.glsl ..\..\build\dynamic\renderergl2\dlight_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlight_vp.glsl ..\..\build\dynamic\renderergl2\dlight_vp.c
+cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dof_fp.glsl ..\..\build\dynamic\renderergl2\dof_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\down4x_fp.glsl ..\..\build\dynamic\renderergl2\down4x_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\down4x_vp.glsl ..\..\build\dynamic\renderergl2\down4x_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\fogpass_fp.glsl ..\..\build\dynamic\renderergl2\fogpass_fp.c
@@ -550,6 +555,7 @@ cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\depthhaze_fp.glsl ..\
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\depthhaze_vp.glsl ..\..\build\dynamic\renderergl2\depthhaze_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlight_fp.glsl ..\..\build\dynamic\renderergl2\dlight_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlight_vp.glsl ..\..\build\dynamic\renderergl2\dlight_vp.c
+cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dof_fp.glsl ..\..\build\dynamic\renderergl2\dof_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\down4x_fp.glsl ..\..\build\dynamic\renderergl2\down4x_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\down4x_vp.glsl ..\..\build\dynamic\renderergl2\down4x_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\fogpass_fp.glsl ..\..\build\dynamic\renderergl2\fogpass_fp.c
@@ -621,6 +627,7 @@ cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\qlcombine_fp.glsl ..\
     <ClCompile Include="..\..\build\dynamic\renderergl2\depthhaze_vp.c" />
     <ClCompile Include="..\..\build\dynamic\renderergl2\dlight_fp.c" />
     <ClCompile Include="..\..\build\dynamic\renderergl2\dlight_vp.c" />
+    <ClCompile Include="..\..\build\dynamic\renderergl2\dof_fp.c" />
     <ClCompile Include="..\..\build\dynamic\renderergl2\down4x_fp.c" />
     <ClCompile Include="..\..\build\dynamic\renderergl2\down4x_vp.c" />
     <ClCompile Include="..\..\build\dynamic\renderergl2\fogpass_fp.c" />
@@ -710,6 +717,7 @@ cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\qlcombine_fp.glsl ..\
     <ClCompile Include="..\..\code\renderergl2\tr_cmds.c" />
     <ClCompile Include="..\..\code\renderergl2\tr_curve.c" />
     <ClCompile Include="..\..\code\renderergl2\tr_depthhaze.c" />
+    <ClCompile Include="..\..\code\renderergl2\tr_dof.c" />
     <ClCompile Include="..\..\code\renderergl2\tr_dsa.c" />
     <ClCompile Include="..\..\code\renderergl2\tr_extensions.c" />
     <ClCompile Include="..\..\code\renderergl2\tr_extramath.c" />
