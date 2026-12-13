@@ -445,6 +445,14 @@ void main()
 
 #else
 
+  #if defined(USE_SHADOWMAP) && defined(SHADOWMAP_MODULATE)
+	// The fast path has no normals, so the sun's shadow simply scales the
+	// baked light: full where the sun reaches, the ambient share in shade.
+	float shadowValue = texture2D(u_ShadowMap, gl_FragCoord.xy * r_FBufScale).r;
+
+	lightColor *= shadowValue * (1.0 - u_PrimaryLightAmbient.r) + u_PrimaryLightAmbient.r;
+  #endif
+
 	gl_FragColor.rgb = diffuse.rgb * lightColor;
 
 #endif
