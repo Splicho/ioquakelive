@@ -1,8 +1,8 @@
 // Water refraction: what is seen through a water surface wobbles.
 //
 // The water surfaces of the view have been drawn into their own depth buffer.
-// Where that depth is in front of the scene the pixel is looking through
-// water, so the scene is fetched from a slightly displaced position.  The
+// Where that surface is visible the pixel is looking through water, so the
+// scene is fetched from a slightly displaced position.  The
 // displacement comes from ripples anchored to the world position of the
 // surface, which keeps them still when the camera turns.
 
@@ -26,26 +26,28 @@ float ViewDistance(float depth)
 	return u_ViewInfo.y / mix(u_ViewInfo.x, 1.0, depth);
 }
 
-// How much water the pixel looks through, in world units; 0 when it is not water.
-float WaterThickness(vec2 uv, out float waterZ)
+// Whether the pixel shows a water surface, with its distance in waterZ.
+// The scene may be at the surface itself when the water writes depth, or
+// further back when it does not; either way it is water unless something
+// solid stands in front of it.
+bool IsWater(vec2 uv, out float waterZ)
 {
 	float waterDepth = texture2D(u_WaterDepthMap, uv).r;
 
 	waterZ = ViewDistance(waterDepth);
 
 	if (waterDepth >= 1.0)
-		return 0.0;
+		return false;
 
-	return max(ViewDistance(texture2D(u_ScreenDepthMap, uv).r) * 0.999 - 0.5 - waterZ, 0.0);
+	return ViewDistance(texture2D(u_ScreenDepthMap, uv).r) > waterZ * 0.998 - 2.0;
 }
 
 void main()
 {
 	vec2  uv = var_TexCoords;
 	float waterZ;
-	float thickness = WaterThickness(uv, waterZ);
 
-	if (thickness > 0.0)
+	if (IsWater(uv, waterZ))
 	{
 		vec2 ndc = (uv - u_EffectRect.xy) * u_EffectRect.zw * 2.0 - 1.0;
 		vec3 pos = u_ViewOrigin + (u_ViewForward - u_ViewLeft * ndc.x + u_ViewUp * ndc.y) * waterZ;
@@ -57,8 +59,8 @@ void main()
 		vec2 ripple = vec2(sin(p.y + t * 1.7) + 0.5 * sin((p.x + p.y) * 2.3 - t * 2.3),
 		                   cos(p.x * 1.1 - t * 1.3) + 0.5 * cos((p.x - p.y) * 1.9 + t * 2.9)) / 1.5;
 
-		// Fade in from the shoreline, and shrink with distance like any detail does.
-		float amount = clamp(thickness / 48.0, 0.0, 1.0) * clamp(192.0 / waterZ, 0.15, 1.0);
+		// Shrink with distance like any detail does.
+		float amount = clamp(192.0 / waterZ, 0.15, 1.0);
 
 		vec2  inset = 0.5 * u_InvTexRes;
 		vec2  moved = clamp(uv + ripple * amount * u_EffectParams.x * u_InvTexRes,
@@ -67,7 +69,7 @@ void main()
 
 		// Only take the displaced sample if it is also behind water, so
 		// nothing standing in front of the water bleeds into it.
-		if (WaterThickness(moved, movedZ) > 0.0)
+		if (IsWater(moved, movedZ))
 			uv = moved;
 	}
 
