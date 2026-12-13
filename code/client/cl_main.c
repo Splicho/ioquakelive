@@ -1264,7 +1264,12 @@ static void CL_DemoSeek(int pos) {
 void CL_DemoSeekApply(void) {
 	int target, ahead;
 
-	if (!clc.demoplaying || clc.state != CA_ACTIVE || cl_timedemo->integer) {
+	if (!clc.demoplaying || clc.state != CA_ACTIVE) {
+		return;
+	}
+	if (cl_timedemo->integer) {
+		/* Tooling: keep the position current so scans can log demo times. */
+		Cvar_Set("cl_demoPos", va("%d", CL_DemoPos()));
 		return;
 	}
 	if (demoSeekTarget < 0 && demoPauses && !cl_freezeDemo->integer
