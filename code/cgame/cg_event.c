@@ -824,6 +824,8 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
         return;
     }
 
+    CG_DemoLogEvent(cent, event, position);
+
     clientNum = es->clientNum;
     if (clientNum < 0 || clientNum >= MAX_CLIENTS) {
         clientNum = 0;
