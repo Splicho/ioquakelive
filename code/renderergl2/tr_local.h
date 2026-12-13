@@ -1667,6 +1667,8 @@ extern cvar_t* r_baseGloss;
 extern cvar_t* r_glossType;
 extern cvar_t* r_dlightMode;
 extern cvar_t* r_pshadowDist;
+extern cvar_t* r_playerShadowSoftness;
+extern cvar_t* r_playerShadowStrength;
 extern cvar_t* r_mergeLightmaps;
 extern cvar_t* r_imageUpsample;
 extern cvar_t* r_imageUpsampleMaxSize;

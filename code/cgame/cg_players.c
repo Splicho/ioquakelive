@@ -1799,6 +1799,23 @@ static void CG_PlayerSprites(centity_t* cent) {
 }
 
 #define SHADOW_DISTANCE 128
+
+/*
+The OpenGL 2 renderer can project real shadows from players (r_playerShadows:
+1 always, 2 only in demos). When it does, the round blob would sit under the
+same player as a second shadow, so it is left out.
+*/
+static qboolean CG_ProjectedShadows(void) {
+    char renderer[16];
+    int mode = (int)trap_Cvar_VariableValue("r_playerShadows");
+
+    trap_Cvar_VariableStringBuffer("cl_renderer", renderer, sizeof(renderer));
+    if (Q_stricmp(renderer, "opengl2")) {
+        return qfalse;
+    }
+    return mode == 1 || (mode == 2 && cg.demoPlayback);
+}
+
 static qboolean CG_PlayerShadow(centity_t* cent, float* shadowPlane) {
     vec3_t end, mins = {-15, -15, 0}, maxs = {15, 15, 2};
     trace_t trace;
@@ -1825,7 +1842,7 @@ static qboolean CG_PlayerShadow(centity_t* cent, float* shadowPlane) {
 
     *shadowPlane = trace.endpos[2] + 1;
 
-    if (cg_shadows.integer != 1) {
+    if (cg_shadows.integer != 1 || CG_ProjectedShadows()) {
         return qtrue;
     }
 

@@ -5,6 +5,7 @@ uniform vec3      u_LightUp;
 uniform vec3      u_LightRight;
 uniform vec4      u_LightOrigin;
 uniform float     u_LightRadius;
+uniform vec4      u_EffectParams;  // x: blur radius in shadow map space, y: darkest opacity
 varying vec3      var_Position;
 varying vec3      var_Normal;
 
@@ -52,27 +53,26 @@ void main()
 
 	intensity *= fade;
 
-	float part;
-#if defined(USE_PCF)
-	part  = float(texture2D(u_ShadowMap, st + vec2(-1.0/512.0, -1.0/512.0)).r != 1.0);
-	part += float(texture2D(u_ShadowMap, st + vec2( 1.0/512.0, -1.0/512.0)).r != 1.0);
-	part += float(texture2D(u_ShadowMap, st + vec2(-1.0/512.0,  1.0/512.0)).r != 1.0);
-	part += float(texture2D(u_ShadowMap, st + vec2( 1.0/512.0,  1.0/512.0)).r != 1.0);
-#else
-	part  = float(texture2D(u_ShadowMap, st).r != 1.0);
-#endif
+	// How much of a disc around the point the silhouette covers: a wider
+	// disc gives the shadow a softer edge.  Golden angle spiral, 16 taps.
+	float part = 0.0;
+	float radius = max(u_EffectParams.x, 1.0 / 512.0);
+
+	for (int i = 0; i < 16; i++)
+	{
+		float r = sqrt((float(i) + 0.5) / 16.0) * radius;
+		float a = float(i) * 2.39996323;
+
+		part += float(texture2D(u_ShadowMap, st + r * vec2(cos(a), sin(a))).r != 1.0);
+	}
 
 	if (part <= 0.0)
 	{
 		discard;
 	}
 
-#if defined(USE_PCF)
-	intensity *= part * 0.25;
-#else
-	intensity *= part;
-#endif
+	intensity *= part / 16.0;
 
 	gl_FragColor.rgb = vec3(0);
-	gl_FragColor.a = clamp(intensity, 0.0, 0.75);
+	gl_FragColor.a = clamp(intensity, 0.0, 1.0) * u_EffectParams.y;
 }
