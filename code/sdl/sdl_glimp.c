@@ -678,6 +678,17 @@ static int GLimp_SetMode(int mode, int fullscreen, qboolean noborder, qboolean f
         SDL_GL_SetAttribute(SDL_GL_RED_SIZE, perChannelColorBits);
         SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, perChannelColorBits);
         SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, perChannelColorBits);
+
+        /*
+        A game window is opaque, so do not ask for an alpha channel.  With one,
+        whatever alpha the renderer leaves in the frame buffer is what window
+        capture tools see, and they composite the frame against black: the game
+        looks correct on screen while window capture, OBS previews and recorded
+        clips come out darker.  Desktop capture is unaffected, which makes the
+        symptom look tool specific when it is not.
+        */
+        SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 0);
+
         SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, testDepthBits);
         SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, testStencilBits);
 
