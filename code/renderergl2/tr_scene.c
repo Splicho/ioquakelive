@@ -351,7 +351,7 @@ void RE_RenderScene(const refdef_t* fd) {
         R_RenderDlightCubemaps(fd);
     }
 
-    if (glRefConfig.framebufferObject && !(fd->rdflags & RDF_NOWORLDMODEL) && r_shadows->integer == 4) {
+    if (glRefConfig.framebufferObject && !(fd->rdflags & RDF_NOWORLDMODEL) && (r_shadows->integer == 4 || R_EffectActive(r_playerShadows))) {
         R_RenderPshadowMaps(fd);
     }
 

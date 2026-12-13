@@ -776,6 +776,10 @@ static void ProjectPshadowVBOGLSL(void) {
 
         GLSL_SetUniformFloat(sp, UNIFORM_LIGHTRADIUS, radius);
 
+        VectorSet4(vector, Com_Clamp(0.0f, 1.0f, r_playerShadowSoftness->value) * 0.03f,
+                   Com_Clamp(0.0f, 1.0f, r_playerShadowStrength->value), 0.0f, 0.0f);
+        GLSL_SetUniformVec4(sp, UNIFORM_EFFECTPARAMS, vector);
+
         GL_State(GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA | GLS_DEPTHFUNC_EQUAL);
         GLSL_SetUniformInt(sp, UNIFORM_ALPHATEST, 0);
 
@@ -1321,7 +1325,7 @@ void RB_StageIteratorGeneric(void) {
 
     RB_IterateStagesGeneric(input);
 
-    if (glRefConfig.framebufferObject && r_shadows->integer == 4 && tess.pshadowBits && tess.shader->sort <= SS_OPAQUE && !(tess.shader->surfaceFlags & (SURF_NODLIGHT | SURF_SKY))) {
+    if (glRefConfig.framebufferObject && (r_shadows->integer == 4 || R_EffectActive(r_playerShadows)) && tess.pshadowBits && tess.shader->sort <= SS_OPAQUE && !(tess.shader->surfaceFlags & (SURF_NODLIGHT | SURF_SKY))) {
         ProjectPshadowVBOGLSL();
     }
 

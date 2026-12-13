@@ -45,6 +45,7 @@ static const stOption_t stOpts_r_texturemode[] = {{"Nearest", "GL_NEAREST_MIPMAP
 static const stOption_t stOpts_r_picmip[] = {{"Low", "8"}, {"Medium", "2"}, {"High", "0"}};
 static const stOption_t stOpts_r_enablebloom[] = {{"Off", "0"}, {"On (One Pass)", "1"}, {"On (Two Passes)", "2"}};
 static const stOption_t stOpts_cl_renderer[] = {{"OpenGL 1", "opengl1"}, {"OpenGL 2", "opengl2"}};
+static const stOption_t stOpts_effectmode[] = {{"Off", "0"}, {"Always", "1"}, {"Demos Only", "2"}};
 static const stOption_t stOpts_r_colorblind[] = {{"Off", "0"}, {"Protanopia", "1"}, {"Deuteranopia", "2"}, {"Tritanopia", "3"}};
 static const stOption_t stOpts_cg_announcer[] = {{"Default", "1"}, {"Vadrigar", "2"}, {"Daemia", "3"}, {"Classic", "4"}};
 static const stOption_t stOpts_cg_hitbeep[] = {{"None", "0"}, {"Single Pitch", "1"}, {"Ascending", "2"}, {"Descending", "3"},
@@ -380,6 +381,11 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_VIDEO, "Background FPS", "com_maxfpsunfocused", ST_RANGE, 0.0f, 250.0f, 5.0f, NULL, 0, NULL, 1},
     {ST_TAB_VIDEO, "Minimized FPS", "com_maxfpsminimized", ST_RANGE, 0.0f, 60.0f, 5.0f, NULL, 0, NULL, 1},
     {ST_TAB_VIDEO, "Quake 3 Gibs/Blood", "cg_useq3gibs", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Use Quake 3 body-part gibs and blood when the optional gore pack is installed.", 1},
+    {ST_TAB_VIDEO, "Lighting & Shadows", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Projected Player Shadows", "r_playerShadows", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_effectmode, 3, "Soft shadows cast by players and items onto the map, in place of the round blob. Demos Only keeps them off while you play.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Player Shadow Reach", "r_pshadowDist", ST_RANGE, 32.0f, 512.0f, 16.0f, NULL, 0, "How far a projected shadow reaches, in world units.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Player Shadow Softness", "r_playerShadowSoftness", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "How blurred the edges of projected player shadows are.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Player Shadow Darkness", "r_playerShadowStrength", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "How dark projected player shadows are.", 0, "cl_renderer", "opengl2"},
     {ST_TAB_SOUND, "Sound", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1},
     {ST_TAB_SOUND, "Master Volume", "s_volume", ST_RANGE, 0.0f, 2.0f, 0.1f, NULL, 0, "Adjust the master game volume.", 0},
     {ST_TAB_SOUND, "Music Volume", "s_musicvolume", ST_RANGE, 0.0f, 2.0f, 0.1f, NULL, 0, "Adjust the in-game music volume.", 0},

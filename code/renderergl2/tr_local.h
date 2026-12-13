@@ -662,6 +662,8 @@ typedef enum {
 
     UNIFORM_HAZEPARAMS,
 
+    UNIFORM_EFFECTPARAMS,
+
     UNIFORM_COUNT
 } uniform_t;
 
@@ -1639,6 +1641,9 @@ extern cvar_t* r_baseGloss;
 extern cvar_t* r_glossType;
 extern cvar_t* r_dlightMode;
 extern cvar_t* r_pshadowDist;
+extern cvar_t* r_playerShadows;
+extern cvar_t* r_playerShadowSoftness;
+extern cvar_t* r_playerShadowStrength;
 extern cvar_t* r_mergeLightmaps;
 extern cvar_t* r_imageUpsample;
 extern cvar_t* r_imageUpsampleMaxSize;
@@ -1797,6 +1802,7 @@ qboolean R_GetEntityToken(char* buffer, int size);
 model_t* R_AllocModel(void);
 
 void R_Init(void);
+qboolean R_EffectActive(const cvar_t* cv);
 void R_UpdateSubImage(image_t* image, byte* pic, int x, int y, int width, int height, GLenum picFormat);
 
 void R_SetColorMappings(void);

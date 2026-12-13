@@ -165,6 +165,8 @@ static uniformInfo_t uniformsInfo[] =
         {"u_ColorBlind2", GLSL_VEC3},
 
         {"u_HazeParams", GLSL_VEC4},
+
+        {"u_EffectParams", GLSL_VEC4},
 };
 
 typedef enum {

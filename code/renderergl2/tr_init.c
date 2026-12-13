@@ -142,6 +142,9 @@ cvar_t* r_glossType;
 cvar_t* r_mergeLightmaps;
 cvar_t* r_dlightMode;
 cvar_t* r_pshadowDist;
+cvar_t* r_playerShadows;
+cvar_t* r_playerShadowSoftness;
+cvar_t* r_playerShadowStrength;
 cvar_t* r_imageUpsample;
 cvar_t* r_imageUpsampleMaxSize;
 cvar_t* r_imageUpsampleType;
@@ -1095,6 +1098,16 @@ void GfxMemInfo_f(void) {
     }
 }
 
+static cvar_t* cl_demoPlaying;
+
+/*
+Effects that are worth watching but not always worth playing with share one
+convention: 1 is always on, 2 is on only while a demo is playing.
+*/
+qboolean R_EffectActive(const cvar_t* cv) {
+    return cv->integer == 1 || (cv->integer == 2 && cl_demoPlaying->integer);
+}
+
 void R_Register(void) {
     r_allowExtensions = ri.Cvar_Get("r_allowExtensions", "1", CVAR_ARCHIVE | CVAR_LATCH);
     r_ext_compressed_textures = ri.Cvar_Get("r_ext_compressed_textures", "0", CVAR_ARCHIVE | CVAR_LATCH | CVAR_USERSAVE);
@@ -1189,6 +1202,12 @@ void R_Register(void) {
     r_glossType = ri.Cvar_Get("r_glossType", "1", CVAR_ARCHIVE | CVAR_LATCH);
     r_dlightMode = ri.Cvar_Get("r_dlightMode", "0", CVAR_ARCHIVE | CVAR_LATCH);
     r_pshadowDist = ri.Cvar_Get("r_pshadowDist", "128", CVAR_ARCHIVE);
+    r_playerShadows = ri.Cvar_Get("r_playerShadows", "0", CVAR_ARCHIVE);
+    ri.Cvar_SetDescription(r_playerShadows, "Soft shadows projected by players and items onto the map.\n0 off, 1 always, 2 only while a demo is playing. r_pshadowDist sets how far they reach.");
+    r_playerShadowSoftness = ri.Cvar_Get("r_playerShadowSoftness", "0.5", CVAR_ARCHIVE);
+    ri.Cvar_SetDescription(r_playerShadowSoftness, "How blurred the edges of r_playerShadows are, 0 sharp to 1 very soft.");
+    r_playerShadowStrength = ri.Cvar_Get("r_playerShadowStrength", "0.6", CVAR_ARCHIVE);
+    ri.Cvar_SetDescription(r_playerShadowStrength, "How dark r_playerShadows are, 0 invisible to 1 black.");
     r_mergeLightmaps = ri.Cvar_Get("r_mergeLightmaps", "1", CVAR_ARCHIVE | CVAR_LATCH);
     r_imageUpsample = ri.Cvar_Get("r_imageUpsample", "0", CVAR_ARCHIVE | CVAR_LATCH);
     r_imageUpsampleMaxSize = ri.Cvar_Get("r_imageUpsampleMaxSize", "1024", CVAR_ARCHIVE | CVAR_LATCH);
@@ -1299,6 +1318,8 @@ void R_Register(void) {
     r_lockpvs = ri.Cvar_Get("r_lockpvs", "0", CVAR_CHEAT);
     r_noportals = ri.Cvar_Get("r_noportals", "0", CVAR_CHEAT);
     r_shadows = ri.Cvar_Get("cg_shadows", "1", 0);
+
+    cl_demoPlaying = ri.Cvar_Get("cl_demoPlaying", "0", CVAR_ROM);
 
     r_marksOnTriangleMeshes = ri.Cvar_Get("r_marksOnTriangleMeshes", "0", CVAR_ARCHIVE);
 
