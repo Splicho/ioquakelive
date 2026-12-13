@@ -776,7 +776,7 @@ static void ProjectPshadowVBOGLSL(void) {
 
         GLSL_SetUniformFloat(sp, UNIFORM_LIGHTRADIUS, radius);
 
-        VectorSet4(vector, Com_Clamp(0.0f, 1.0f, r_playerShadowSoftness->value) * 0.08f,
+        VectorSet4(vector, Com_Clamp(0.0f, 1.0f, r_playerShadowSoftness->value) * 0.03f,
                    Com_Clamp(0.0f, 1.0f, r_playerShadowStrength->value), 0.0f, 0.0f);
         GLSL_SetUniformVec4(sp, UNIFORM_EFFECTPARAMS, vector);
 
