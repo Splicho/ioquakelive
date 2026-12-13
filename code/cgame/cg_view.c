@@ -1213,11 +1213,12 @@ void CG_DrawActiveFrame(int serverTime, stereoFrame_t stereoView, qboolean demoP
 
     cg.renderingThirdPerson = ((cgs.svCheats || cg.demoPlayback) && cg_thirdPerson.integer) ||
                               cg.snap->ps.stats[STAT_HEALTH] <= 0;
-    if ((cg.demoPlayback && cg_freecam.integer) || CG_DemoCameraActive()) {
+    if ((cg.demoPlayback && cg_freecam.integer) || CG_DemoCameraActive() || CG_DirectorThirdPerson()) {
         cg.renderingThirdPerson = qtrue;
     }
 
     CG_CalcViewValues();
+    CG_DirectorView();
 
     CG_SplitBeginFrame();
 

@@ -2335,6 +2335,13 @@ void CG_DemoLogSnapshot(void);
 void CG_DemoLogEvent(centity_t* cent, int event, const vec3_t position);
 void CG_DemoLogClients(void);
 
+/* cg_director.c (tooling) */
+qboolean CG_DirectorActive(void);
+qboolean CG_DirectorThirdPerson(void);
+void CG_DirectorView(void);
+void CG_DirectorDraw2D(void);
+void CG_Director_f(void);
+
 int trap_Argc(void);
 void trap_Argv(int n, char* buffer, int bufferLength);
 void trap_Args(char* buffer, int bufferLength);
