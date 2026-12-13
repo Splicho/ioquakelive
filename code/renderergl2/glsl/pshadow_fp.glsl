@@ -71,7 +71,9 @@ void main()
 		discard;
 	}
 
-	intensity *= part / 16.0;
+	// Mostly covered is fully dark; only the outer edge fades, so a soft
+	// shadow keeps its weight instead of thinning out.
+	intensity *= smoothstep(0.0, 0.6, part / 16.0);
 
 	gl_FragColor.rgb = vec3(0);
 	gl_FragColor.a = clamp(intensity, 0.0, 1.0) * u_EffectParams.y;
