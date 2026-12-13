@@ -45,6 +45,8 @@ static const stOption_t stOpts_r_texturemode[] = {{"Nearest", "GL_NEAREST_MIPMAP
 static const stOption_t stOpts_r_picmip[] = {{"Low", "8"}, {"Medium", "2"}, {"High", "0"}};
 static const stOption_t stOpts_r_enablebloom[] = {{"Off", "0"}, {"On (One Pass)", "1"}, {"On (Two Passes)", "2"}};
 static const stOption_t stOpts_cl_renderer[] = {{"OpenGL 1", "opengl1"}, {"OpenGL 2", "opengl2"}};
+static const stOption_t stOpts_r_dlightmode[] = {{"Classic", "0"}, {"Per Pixel", "1"}, {"Per Pixel + Shadows", "2"}};
+static const stOption_t stOpts_r_ext_framebuffer_multisample[] = {{"Off", "0"}, {"2x", "2"}, {"4x", "4"}, {"8x", "8"}};
 static const stOption_t stOpts_r_colorblind[] = {{"Off", "0"}, {"Protanopia", "1"}, {"Deuteranopia", "2"}, {"Tritanopia", "3"}};
 static const stOption_t stOpts_cg_announcer[] = {{"Default", "1"}, {"Vadrigar", "2"}, {"Daemia", "3"}, {"Classic", "4"}};
 static const stOption_t stOpts_cg_hitbeep[] = {{"None", "0"}, {"Single Pitch", "1"}, {"Ascending", "2"}, {"Descending", "3"},
@@ -380,6 +382,13 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_VIDEO, "Background FPS", "com_maxfpsunfocused", ST_RANGE, 0.0f, 250.0f, 5.0f, NULL, 0, NULL, 1},
     {ST_TAB_VIDEO, "Minimized FPS", "com_maxfpsminimized", ST_RANGE, 0.0f, 60.0f, 5.0f, NULL, 0, NULL, 1},
     {ST_TAB_VIDEO, "Quake 3 Gibs/Blood", "cg_useq3gibs", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Use Quake 3 body-part gibs and blood when the optional gore pack is installed.", 1},
+    {ST_TAB_VIDEO, "Lighting & Shadows", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Dynamic Lights", "r_dlightmode", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_r_dlightmode, 3, "How rockets, plasma and other moving lights shade the map, and whether they cast shadows. Needs Dynamic Light. Press Apply video settings.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Sun Rays", "r_drawSunRays", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Light shafts around the sun when it is in view. Press Apply video settings.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "HDR Rendering", "r_hdr", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Render with extra brightness range. Tone Mapping needs it. Press Apply video settings.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Tone Mapping", "r_toneMap", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Compress bright areas along a film curve. Needs HDR Rendering.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Auto Exposure", "r_autoExposure", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Adapt brightness to the scene like an eye does. Needs Tone Mapping.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Antialiasing (OpenGL 2)", "r_ext_framebuffer_multisample", ST_SELECT, 0.0f, 8.0f, 0.0f, stOpts_r_ext_framebuffer_multisample, 4, "Multisampling of the OpenGL 2 render target. Press Apply video settings.", 1, "cl_renderer", "opengl2"},
     {ST_TAB_SOUND, "Sound", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1},
     {ST_TAB_SOUND, "Master Volume", "s_volume", ST_RANGE, 0.0f, 2.0f, 0.1f, NULL, 0, "Adjust the master game volume.", 0},
     {ST_TAB_SOUND, "Music Volume", "s_musicvolume", ST_RANGE, 0.0f, 2.0f, 0.1f, NULL, 0, "Adjust the in-game music volume.", 0},
