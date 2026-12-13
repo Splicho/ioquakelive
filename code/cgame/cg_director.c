@@ -300,6 +300,7 @@ void CG_DirectorView(void) {
 
     look = CG_ItemAt(t, 1 << DC_LOOK);
     if (look && moved && CG_TargetOrigin(&look->target, aim)) {
+        CG_ClipCamera(aim, origin);
         CG_AimAt(origin, aim, angles);
     }
 

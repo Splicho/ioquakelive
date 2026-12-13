@@ -3107,7 +3107,9 @@ void CL_Frame(int msec) {
 
     if (CL_VideoRecording() && cl_videoFrameRate->integer && msec) {
         if (clc.state == CA_ACTIVE || cl_forceavidemo->integer) {
-            float fps = MIN(cl_videoFrameRate->value * com_timescale->value, 1000.0f);
+            /* Tooling: each video frame is 1/fps of demo time scaled by timescale,
+               so lowering timescale while recording gives slow motion. */
+            float fps = MIN(cl_videoFrameRate->value, 1000.0f);
             float frameDuration = MAX(1000.0f / fps, 1.0f) + clc.aviVideoFrameRemainder;
 
             CL_TakeVideoFrame();
