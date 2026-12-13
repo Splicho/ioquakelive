@@ -776,6 +776,10 @@ static void ProjectPshadowVBOGLSL(void) {
 
         GLSL_SetUniformFloat(sp, UNIFORM_LIGHTRADIUS, radius);
 
+        VectorSet4(vector, Com_Clamp(0.0f, 1.0f, r_playerShadowSoftness->value) * 0.08f,
+                   Com_Clamp(0.0f, 1.0f, r_playerShadowStrength->value), 0.0f, 0.0f);
+        GLSL_SetUniformVec4(sp, UNIFORM_EFFECTPARAMS, vector);
+
         GL_State(GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA | GLS_DEPTHFUNC_EQUAL);
         GLSL_SetUniformInt(sp, UNIFORM_ALPHATEST, 0);
 
