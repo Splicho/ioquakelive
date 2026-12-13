@@ -392,6 +392,7 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_VIDEO, "Sharpen", "r_filmSharpen", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Counters the softness of antialiasing and bloom.", 1, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Vignette", "r_filmVignette", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Darkens the corners of the view.", 1, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Film Grain", "r_filmGrain", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Fine animated noise over the view.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Grain Size", "r_filmGrainSize", ST_RANGE, 1.0f, 4.0f, 0.25f, NULL, 0, "Size of the grain in pixels. Larger looks like coarser film stock.", 1, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Chromatic Aberration", "r_filmAberration", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Splits colours towards the corners of the view.", 1, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Lighting & Shadows", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Ambient Occlusion", "r_ssao", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Darkens corners and creases. Press Apply video settings.", 0, "cl_renderer", "opengl2"},
