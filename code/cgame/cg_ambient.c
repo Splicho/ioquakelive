@@ -3804,11 +3804,14 @@ static void Amb_Frame(void) {
 
     if (!mode) {
         // Only particles from other scripts are left.
+        double t0 = CG_EventFxClock();
         lastMode = 0;
         Amb_UpdateParticles(now, dt < 0 || dt > 0.5f ? 0 : dt, qfalse);
         Amb_SetupView(&view);
         Amb_DrawParticles(&view, now);
         statMotes = 0;
+        CG_EventFxProfileAdd(EFXP_PARTICLES, t0);
+        CG_EventFxProfileCount(-1, numParts);
         return;
     }
 

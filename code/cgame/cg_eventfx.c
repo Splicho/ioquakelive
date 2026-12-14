@@ -45,6 +45,11 @@ their inputs are documented in scripts/events/events.fx.
 
 A main .fx file (cg_fxfile) with player/teleportIn, player/teleportOut or
 player/jumpPad still takes over those events completely, as before.
+
+The scripts are read and their shaders registered while the map loads, and
+the sprites, sparks and arcs their emitters leave are drawn as batched
+polygons (see Drawing below).  cg_eventFxProfile 1 measures what it all
+costs; eventFxProfile prints it, as does the end of a demo.
 */
 
 #include "cg_local.h"
@@ -84,6 +89,7 @@ static vmCvar_t cg_eventFxLightning;
 static vmCvar_t cg_eventFxJumpPad;
 static vmCvar_t cg_eventFxDistance;
 static vmCvar_t cg_eventFxDebug;
+static vmCvar_t cg_eventFxProfile;
 static qboolean efxRegistered;
 
 // The last teleport out of each client, to tell a teleport from a respawn.
@@ -114,6 +120,7 @@ static void CG_EventFxRegister(void) {
         trap_Cvar_Register(&cg_eventFxJumpPad, "cg_eventFxJumpPad", "0", CVAR_ARCHIVE);
         trap_Cvar_Register(&cg_eventFxDistance, "cg_eventFxDistance", "3000", CVAR_ARCHIVE);
         trap_Cvar_Register(&cg_eventFxDebug, "cg_eventFxDebug", "0", 0);
+        trap_Cvar_Register(&cg_eventFxProfile, "cg_eventFxProfile", "0", 0);
         efxRegistered = qtrue;
     }
     // Updated on every call: a demo frozen at one cg.time still sees changes.
@@ -124,6 +131,7 @@ static void CG_EventFxRegister(void) {
     trap_Cvar_Update(&cg_eventFxJumpPad);
     trap_Cvar_Update(&cg_eventFxDistance);
     trap_Cvar_Update(&cg_eventFxDebug);
+    trap_Cvar_Update(&cg_eventFxProfile);
     if (efxFrameTime != cg.time) {
         efxFrameTime = cg.time;
         efxFrameImpacts = 0;
@@ -234,6 +242,37 @@ static void CG_EventFxLoad(void) {
     }
 }
 
+/*
+Loads the scripts and registers the shaders they name while the map loads,
+so that the first event does not stall the frame reading files and images.
+*/
+void CG_EventFxInit(void) {
+    int i;
+
+    CG_EventFxRegister();
+    CG_EventFxLoad();
+    for (i = 0; i < efxNumHooks; i++) {
+        char* p = efxHooks[i].script;
+        const char* tok;
+
+        if (efxHooks[i].empty || !p) {
+            continue;
+        }
+        while (p) {
+            tok = COM_ParseExt(&p, qtrue);
+            if (!tok[0]) {
+                break;
+            }
+            if (!Q_stricmp(tok, "shader")) {
+                tok = COM_ParseExt(&p, qfalse);
+                if (tok[0]) {
+                    trap_R_RegisterShader(tok);
+                }
+            }
+        }
+    }
+}
+
 static int CG_EventFxHook(const char* name) {
     if (!efxLoaded) {
         CG_EventFxLoad();
@@ -265,6 +304,109 @@ static double CG_EventFxMicroseconds(void) {
 #else
     return trap_Milliseconds() * 1000.0;
 #endif
+}
+
+/*
+=============================================================================
+Profile (cg_eventFxProfile 1)
+
+What the event effects cost on the CPU, frame by frame: the scripts run at
+each event (birth), the emitters they leave behind (updated every frame by
+cg_localents.c) and the native particle pool (cg_ambient.c).  eventFxProfile
+prints it, and so does the end of a demo when the cvar is on.
+=============================================================================
+*/
+
+typedef struct {
+    double us[EFXP_NUM];
+    double frameUs, maxFrameUs;
+    int frames, over1, over2, over5;
+    int lastFrame;
+    double hookUs[EFX_MAX_HOOKS];
+    int hookRuns[EFX_MAX_HOOKS];
+    double emitterFrames; // sum over frames of live emitters
+    double particleFrames;
+    int maxEmitters, maxParticles;
+} efxProfile_t;
+
+static efxProfile_t efxProf;
+static const char* const efxProfNames[EFXP_NUM] = {"births", "emitters", "particles"};
+
+double CG_EventFxClock(void) {
+    return efxRegistered && cg_eventFxProfile.integer ? CG_EventFxMicroseconds() : 0;
+}
+
+void CG_EventFxProfileAdd(int what, double t0) {
+    double us;
+
+    if (t0 <= 0 || what < 0 || what >= EFXP_NUM) {
+        return;
+    }
+    us = CG_EventFxMicroseconds() - t0;
+    efxProf.us[what] += us;
+    efxProf.frameUs += us;
+}
+
+// Either may be -1: not counted by this caller.
+void CG_EventFxProfileCount(int emitters, int particles) {
+    if (!efxRegistered || !cg_eventFxProfile.integer) {
+        return;
+    }
+    if (emitters >= 0) {
+        efxProf.emitterFrames += emitters;
+        efxProf.maxEmitters = MAX(efxProf.maxEmitters, emitters);
+    }
+    if (particles >= 0) {
+        efxProf.particleFrames += particles;
+        efxProf.maxParticles = MAX(efxProf.maxParticles, particles);
+    }
+}
+
+// Once a frame, after everything else.
+void CG_EventFxProfileFrame(void) {
+    if (!efxRegistered || !cg_eventFxProfile.integer || cg.clientFrame == efxProf.lastFrame) {
+        return;
+    }
+    efxProf.lastFrame = cg.clientFrame;
+    efxProf.frames++;
+    if (efxProf.frameUs > efxProf.maxFrameUs) {
+        efxProf.maxFrameUs = efxProf.frameUs;
+    }
+    efxProf.over1 += efxProf.frameUs > 1000.0;
+    efxProf.over2 += efxProf.frameUs > 2000.0;
+    efxProf.over5 += efxProf.frameUs > 5000.0;
+    efxProf.frameUs = 0;
+}
+
+void CG_EventFxProfile_f(void) {
+    int i, n = efxProf.frames ? efxProf.frames : 1;
+    double total = 0;
+
+    for (i = 0; i < EFXP_NUM; i++) {
+        total += efxProf.us[i];
+    }
+    CG_Printf("event fx profile: %i frames, %.3f ms/frame mean, worst frame %.2f ms, %i over 1 ms, %i over 2 ms, %i over 5 ms\n",
+              efxProf.frames, total / n / 1000.0, efxProf.maxFrameUs / 1000.0, efxProf.over1, efxProf.over2, efxProf.over5);
+    for (i = 0; i < EFXP_NUM; i++) {
+        CG_Printf("  %-10s %.3f ms/frame\n", efxProfNames[i], efxProf.us[i] / n / 1000.0);
+    }
+    CG_Printf("  live emitters %.1f mean, %i max; event particles %.1f mean, %i max\n", efxProf.emitterFrames / n,
+              efxProf.maxEmitters, efxProf.particleFrames / n, efxProf.maxParticles);
+    for (i = 0; i < efxNumHooks; i++) {
+        if (efxProf.hookRuns[i]) {
+            CG_Printf("  %-28s %5i runs, %6.1f us each\n", efxHooks[i].name, efxProf.hookRuns[i],
+                      efxProf.hookUs[i] / efxProf.hookRuns[i]);
+        }
+    }
+    if (trap_Argc() > 1 && !Q_stricmp(CG_Argv(1), "reset")) {
+        memset(&efxProf, 0, sizeof(efxProf));
+    }
+}
+
+void CG_EventFxShutdown(void) {
+    if (efxRegistered && cg_eventFxProfile.integer && efxProf.frames) {
+        CG_EventFxProfile_f();
+    }
 }
 
 static qboolean CG_EventFxRun(int hook, int clientNum, const vec3_t origin, const vec3_t dir, const efxExtra_t* x) {
@@ -328,8 +470,12 @@ static qboolean CG_EventFxRun(int hook, int clientNum, const vec3_t origin, cons
         }
     }
 
-    t0 = cg_eventFxDebug.integer ? CG_EventFxMicroseconds() : 0;
+    t0 = cg_eventFxDebug.integer || cg_eventFxProfile.integer ? CG_EventFxMicroseconds() : 0;
     failed = CG_RunQ3mmeScript(h->script, NULL);
+    if (cg_eventFxProfile.integer) {
+        efxProf.hookUs[hook] += CG_EventFxMicroseconds() - t0;
+        efxProf.hookRuns[hook]++;
+    }
     if (cg_eventFxDebug.integer) {
         // cg_eventFxDebug 1: which hook ran, when (server time), where and its cost.
         CG_Printf("event fx: %s at %i (%.0f %.0f %.0f), %.0f from the view, %.0f us\n", h->name, cg.time,
@@ -365,7 +511,7 @@ a teleport out at the old spot in the same frame as a teleport in, and a
 respawn has no teleport out: that tells them apart.  Returns qtrue when a
 script ran (the stock flash and sound still play).
 */
-qboolean CG_EventFxTeleport(int clientNum, const vec3_t origin, qboolean out) {
+static qboolean CG_EventFxTeleport2(int clientNum, const vec3_t origin, qboolean out) {
     int hook;
 
     CG_EventFxRegister();
@@ -388,7 +534,7 @@ qboolean CG_EventFxTeleport(int clientNum, const vec3_t origin, qboolean out) {
     return CG_EventFxRun(hook, clientNum, origin, NULL, NULL);
 }
 
-qboolean CG_EventFxJumpPad(centity_t* cent) {
+static qboolean CG_EventFxJumpPad2(centity_t* cent) {
     vec3_t up = {0, 0, 1};
     efxExtra_t x;
 
@@ -470,8 +616,8 @@ traced, since bullet impacts do not say.  Runs event/impact/<metal|stone>/
 <weapon>, or event/impact/<metal|stone> when there is no weapon block.
 Rail impacts go to event/rail/impact with the rail colour in color1.
 */
-void CG_EventFxImpact(int weapon, int clientNum, const vec3_t origin, const vec3_t dir, qboolean metal,
-                      const float* railColor) {
+static void CG_EventFxImpact2(int weapon, int clientNum, const vec3_t origin, const vec3_t dir, qboolean metal,
+                              const float* railColor) {
     efxExtra_t x;
     vec3_t light;
     char name[MAX_QPATH];
@@ -546,7 +692,7 @@ Lightning and rail hits on players
 The lightning beam of shooter is on target this frame, entering at point
 along forward.  A few times a second arcs crawl over the target.
 */
-void CG_EventFxLightningHit(int shooter, int target, const vec3_t point, const vec3_t forward) {
+static void CG_EventFxLightningHit2(int shooter, int target, const vec3_t point, const vec3_t forward) {
     centity_t* cent;
     efxExtra_t x;
     vec3_t centre;
@@ -738,4 +884,222 @@ void CG_EventFxTest_f(void) {
         x.width = trap_Argc() > 3 ? atof(CG_Argv(3)) : 1.0f;
     }
     CG_EventFxRun(hook, -1, pos, dir, &x);
+}
+
+qboolean CG_EventFxTeleport(int clientNum, const vec3_t origin, qboolean out) {
+    double t0 = CG_EventFxClock();
+    qboolean ran = CG_EventFxTeleport2(clientNum, origin, out);
+    CG_EventFxProfileAdd(EFXP_BIRTH, t0);
+    return ran;
+}
+
+qboolean CG_EventFxJumpPad(centity_t* cent) {
+    double t0 = CG_EventFxClock();
+    qboolean ran = CG_EventFxJumpPad2(cent);
+    CG_EventFxProfileAdd(EFXP_BIRTH, t0);
+    return ran;
+}
+
+void CG_EventFxImpact(int weapon, int clientNum, const vec3_t origin, const vec3_t dir, qboolean metal,
+                      const float* railColor) {
+    double t0 = CG_EventFxClock();
+    CG_EventFxImpact2(weapon, clientNum, origin, dir, metal, railColor);
+    CG_EventFxProfileAdd(EFXP_BIRTH, t0);
+}
+
+void CG_EventFxLightningHit(int shooter, int target, const vec3_t point, const vec3_t forward) {
+    double t0 = CG_EventFxClock();
+    CG_EventFxLightningHit2(shooter, target, point, forward);
+    CG_EventFxProfileAdd(EFXP_BIRTH, t0);
+}
+
+// Whether an emitter's script is one of ours, for the profile.
+qboolean CG_EventFxOwnsScript(const char* script) {
+    return (qboolean)(script >= efxScript && script < efxScript + sizeof(efxScript));
+}
+
+/*
+=============================================================================
+Drawing
+
+The emitters the scripts leave behind (sprites, sparks, arcs) would each be
+an entity of their own, a draw call each in the renderer and, in OpenGL 2,
+a stall on the vertex buffer each: a few hundred sparks cost milliseconds.
+They are drawn here instead as polygons, all of one shader in one batch,
+with the very quads the renderer builds for those entity types
+(RB_SurfaceSprite, RB_SurfaceSpark, RB_SurfaceSpriteFixed,
+RB_SurfaceBeamQ3mme), so they look the same.
+=============================================================================
+*/
+
+#define EFX_MAX_QUADS 4096
+
+typedef struct {
+    qhandle_t shader;
+    polyVert_t v[4];
+} efxQuad_t;
+
+static efxQuad_t efxQuads[EFX_MAX_QUADS];
+static int efxNumQuads;
+static polyVert_t efxBatch[EFX_MAX_QUADS * 4];
+
+// Diagnostics: cg_eventFxProfile 3 drops the lights, 5 the sprites, 9 draws
+// them as entities as before.
+qboolean CG_EventFxSkipLight(void) {
+    return (qboolean)(efxRegistered && (cg_eventFxProfile.integer & 2));
+}
+
+// RB_AddQuadStampExt: origin +-left +-up, st 0..1.
+static void CG_EventFxStamp(qhandle_t shader, const vec3_t o, const vec3_t left, const vec3_t up, const byte* rgba) {
+    efxQuad_t* q = &efxQuads[efxNumQuads++];
+    int k;
+
+    q->shader = shader;
+    for (k = 0; k < 3; k++) {
+        q->v[0].xyz[k] = o[k] + left[k] + up[k];
+        q->v[1].xyz[k] = o[k] - left[k] + up[k];
+        q->v[2].xyz[k] = o[k] - left[k] - up[k];
+        q->v[3].xyz[k] = o[k] + left[k] - up[k];
+    }
+    q->v[0].st[0] = 0; q->v[0].st[1] = 0;
+    q->v[1].st[0] = 1; q->v[1].st[1] = 0;
+    q->v[2].st[0] = 1; q->v[2].st[1] = 1;
+    q->v[3].st[0] = 0; q->v[3].st[1] = 1;
+    for (k = 0; k < 4; k++) {
+        q->v[k].modulate[0] = rgba[0];
+        q->v[k].modulate[1] = rgba[1];
+        q->v[k].modulate[2] = rgba[2];
+        q->v[k].modulate[3] = rgba[3];
+    }
+}
+
+static void CG_EventFxSprite(const refEntity_t* re) {
+    vec3_t left, up;
+    float radius = re->radius;
+
+    if (re->rotation == 0) {
+        VectorScale(cg.refdef.viewaxis[1], radius, left);
+        VectorScale(cg.refdef.viewaxis[2], radius, up);
+    } else {
+        float ang = M_PI * re->rotation / 180;
+        float s = sin(ang), c = cos(ang);
+
+        VectorScale(cg.refdef.viewaxis[1], c * radius, left);
+        VectorMA(left, -s * radius, cg.refdef.viewaxis[2], left);
+        VectorScale(cg.refdef.viewaxis[2], c * radius, up);
+        VectorMA(up, s * radius, cg.refdef.viewaxis[1], up);
+    }
+    CG_EventFxStamp(re->customShader, re->origin, left, up, re->shaderRGBA);
+}
+
+static void CG_EventFxSpriteFixed(const refEntity_t* re) {
+    vec3_t angles, axis[3];
+
+    vectoangles(re->oldorigin, angles);
+    AngleVectors(angles, axis[0], axis[1], axis[2]);
+    VectorSubtract(vec3_origin, axis[1], axis[1]);
+    RotateAroundDirection(axis, re->rotation);
+    VectorScale(axis[1], re->radius, axis[1]);
+    VectorScale(axis[2], re->radius, axis[2]);
+    CG_EventFxStamp(re->customShader, re->origin, axis[2], axis[1], re->shaderRGBA);
+}
+
+static void CG_EventFxSpark(const refEntity_t* re) {
+    vec3_t left, up, v, newForward;
+
+    VectorCopy(re->oldorigin, up);
+    VectorNormalize(up);
+    PointToPlane(v, cg.refdef.vieworg, re->origin, up);
+    VectorSubtract(v, re->origin, newForward);
+    VectorNormalize(newForward);
+    CrossProduct(up, newForward, left);
+    VectorNormalize(left);
+    VectorScale(left, -re->width * 0.5f, left);
+    VectorScale(up, -re->radius * 0.5f, up);
+    CG_EventFxStamp(re->customShader, re->origin, up, left, re->shaderRGBA);
+}
+
+static void CG_EventFxBeam(const refEntity_t* re) {
+    vec3_t angles, forward, left, up, v, newForward, origin;
+    int i, repetitions = re->rotation ? (int)(180.0f / re->rotation) : 1;
+    float radius = re->radius * 0.5f;
+    float width = VectorLength(re->oldorigin) * 0.5f;
+
+    vectoangles(re->oldorigin, angles);
+    for (i = 0; i < repetitions; i++) {
+        angles[ROLL] = i ? angles[ROLL] + re->rotation : angles[ROLL];
+        AngleVectors(angles, forward, left, up);
+        PointToPlane(v, cg.refdef.vieworg, re->origin, forward);
+        VectorSubtract(v, re->origin, newForward);
+        VectorNormalize(newForward);
+        CrossProduct(forward, newForward, left);
+        VectorScale(left, -radius, up);
+        VectorScale(forward, -width, left);
+        VectorMA(re->origin, width, forward, origin);
+        CG_EventFxStamp(re->customShader, origin, left, up, re->shaderRGBA);
+    }
+}
+
+// Takes an emitter's entity; qfalse leaves it to the renderer.
+qboolean CG_EventFxDrawRef(const refEntity_t* re) {
+    int quads;
+
+    if (efxRegistered && (cg_eventFxProfile.integer & 4)) {
+        return qtrue;
+    }
+    if (efxRegistered && (cg_eventFxProfile.integer & 8)) {
+        return qfalse;
+    }
+    if (!re->customShader || re->renderfx) {
+        return qfalse;
+    }
+    switch (re->reType) {
+        case RT_SPRITE:
+        case RT_SPRITE_FIXED:
+        case RT_SPARK:
+            quads = 1;
+            break;
+        case RT_BEAM_Q3MME:
+            quads = re->rotation ? (int)(180.0f / re->rotation) : 1;
+            break;
+        default:
+            return qfalse;
+    }
+    if (quads < 1 || efxNumQuads + quads > EFX_MAX_QUADS) {
+        return qfalse;
+    }
+    switch (re->reType) {
+        case RT_SPRITE: CG_EventFxSprite(re); break;
+        case RT_SPRITE_FIXED: CG_EventFxSpriteFixed(re); break;
+        case RT_SPARK: CG_EventFxSpark(re); break;
+        default: CG_EventFxBeam(re); break;
+    }
+    return qtrue;
+}
+
+// After the local entities: hands the quads to the renderer, a batch a shader.
+void CG_EventFxFlush(void) {
+    int i, j, n;
+    qhandle_t shader;
+
+    if (efxRegistered) {
+        trap_Cvar_Update(&cg_eventFxProfile);
+    }
+
+    for (i = 0; i < efxNumQuads; i++) {
+        shader = efxQuads[i].shader;
+        if (!shader) {
+            continue;
+        }
+        n = 0;
+        for (j = i; j < efxNumQuads; j++) {
+            if (efxQuads[j].shader == shader) {
+                memcpy(&efxBatch[n * 4], efxQuads[j].v, sizeof(efxQuads[j].v));
+                efxQuads[j].shader = 0;
+                n++;
+            }
+        }
+        trap_R_AddPolysToScene(shader, 4, efxBatch, n);
+    }
+    efxNumQuads = 0;
 }
