@@ -133,6 +133,7 @@ static cvar_t* cg_goreQuality;
 #define FLUID_WET_TEXELS 5
 #define FLUID_MAX_DLIGHTS 16
 #define FLUID_TIMERS 4
+#define FLUID_PASSES 4
 
 // texture units: 7 and up are private to the effects that use them
 enum {
@@ -261,10 +262,11 @@ static struct {
     // the stain layer, full resolution
     fluidTarget_t stain;
 
-    GLuint timer[FLUID_TIMERS];
+    // r_fluidStats: one query per pass (copy, stains, drops, mist) a frame
+    GLuint timer[FLUID_TIMERS][FLUID_PASSES];
     int timerFrame;
     qboolean timerRunning;
-    double statSum;
+    double statSum, statMax, statPass[FLUID_PASSES];
     int statFrames, statLast, statDrops, statMist, statWet;
 } fluid;
 
@@ -282,7 +284,7 @@ void R_FluidInit(void) {
     r_fluidCaps = ri.Cvar_Get("r_fluidCaps", "0", CVAR_ROM);
     ri.Cvar_SetDescription(r_fluidCaps, "1 when this renderer draws liquid gore (cg_goreQuality 1 and 2): screen space fluid blood, volumetric blood mist and wet stains. Read only.");
     r_fluidStats = ri.Cvar_Get("r_fluidStats", "0", CVAR_TEMP);
-    ri.Cvar_SetDescription(r_fluidStats, "1: print the GPU time of the liquid gore pass (cg_goreQuality) once a second.");
+    ri.Cvar_SetDescription(r_fluidStats, "1: print the GPU time of the liquid gore passes (cg_goreQuality) once a second, 2: also every frame.");
     r_fluidSkip = ri.Cvar_Get("r_fluidSkip", "0", CVAR_TEMP);
     ri.Cvar_SetDescription(r_fluidSkip, "Debugging the liquid gore: leave out the stains (1), the drops (2), the mist (4), or a sum of them.");
     cg_goreQuality = ri.Cvar_Get("cg_goreQuality", "1", CVAR_ARCHIVE);
@@ -352,8 +354,8 @@ void R_FluidShutdown(void) {
         if (fluid.wetTex)
             qglDeleteTextures(1, &fluid.wetTex);
         Fluid_DeleteTargets();
-        if (fluid.timer[0])
-            qglDeleteQueries(FLUID_TIMERS, fluid.timer);
+        if (fluid.timer[0][0])
+            qglDeleteQueries(FLUID_TIMERS * FLUID_PASSES, &fluid.timer[0][0]);
     }
     Com_Memset(&fluid, 0, sizeof(fluid));
     if (r_fluidCaps)
@@ -512,7 +514,7 @@ static qboolean Fluid_InitGL(void) {
     fluid.wetTex = Fluid_NewTexture(GL_NEAREST);
     qglTextureImage2DEXT(fluid.wetTex, GL_TEXTURE_2D, 0, GL_RGBA32F, FLUID_WET_TEXELS, FLUID_MAX_WET, 0, GL_RGBA, GL_FLOAT, NULL);
 
-    qglGenQueries(FLUID_TIMERS, fluid.timer);
+    qglGenQueries(FLUID_TIMERS * FLUID_PASSES, &fluid.timer[0][0]);
     return qtrue;
 }
 
@@ -1129,26 +1131,42 @@ static void Fluid_DrawMist(FBO_t* fbo, const ivec4_t box, const mat4_t mvp) {
 
 static void Fluid_Stats(void) {
     int now = ri.Milliseconds();
-    int slot = fluid.timerFrame % FLUID_TIMERS;
+    int slot = fluid.timerFrame % FLUID_TIMERS, i;
     GLuint available = 0, ns = 0;
+    double pass[FLUID_PASSES], total = 0.0;
 
-    // the query of FLUID_TIMERS - 1 frames ago
+    // the queries of FLUID_TIMERS - 1 frames ago
     if (fluid.timerFrame >= FLUID_TIMERS) {
-        qglGetQueryObjectuiv(fluid.timer[slot], GL_QUERY_RESULT_AVAILABLE, &available);
+        qglGetQueryObjectuiv(fluid.timer[slot][FLUID_PASSES - 1], GL_QUERY_RESULT_AVAILABLE, &available);
         if (available) {
-            qglGetQueryObjectuiv(fluid.timer[slot], GL_QUERY_RESULT, &ns);
-            fluid.statSum += ns / 1.0e6;
+            for (i = 0; i < FLUID_PASSES; i++) {
+                qglGetQueryObjectuiv(fluid.timer[slot][i], GL_QUERY_RESULT, &ns);
+                pass[i] = ns / 1.0e6;
+                fluid.statPass[i] += pass[i];
+                total += pass[i];
+            }
+            fluid.statSum += total;
+            if (total > fluid.statMax)
+                fluid.statMax = total;
             fluid.statFrames++;
+            if (r_fluidStats->integer >= 2)
+                ri.Printf(PRINT_ALL, "fluidf: %.3f ms GPU: copy %.3f stains %.3f drops %.3f mist %.3f\n", total, pass[0],
+                          pass[1], pass[2], pass[3]);
         }
     }
     fluid.statDrops += fluid.frameDrops;
     fluid.statMist += fluid.frameMist;
     fluid.statWet += fluid.frameWet;
     if (now - fluid.statLast >= 1000 && fluid.statFrames) {
-        ri.Printf(PRINT_ALL, "fluid: %.3f ms GPU, quality %d, per frame %d drops %d mist %d wet (%d frames)\n",
-                  fluid.statSum / fluid.statFrames, fluid.frameQuality, fluid.statDrops / fluid.statFrames,
+        ri.Printf(PRINT_ALL,
+                  "fluid: %.3f ms GPU (max %.3f; copy %.3f stains %.3f drops %.3f mist %.3f), quality %d, per frame %d drops %d "
+                  "mist %d wet (%d frames)\n",
+                  fluid.statSum / fluid.statFrames, fluid.statMax, fluid.statPass[0] / fluid.statFrames,
+                  fluid.statPass[1] / fluid.statFrames, fluid.statPass[2] / fluid.statFrames,
+                  fluid.statPass[3] / fluid.statFrames, fluid.frameQuality, fluid.statDrops / fluid.statFrames,
                   fluid.statMist / fluid.statFrames, fluid.statWet / fluid.statFrames, fluid.statFrames);
-        fluid.statSum = 0.0;
+        fluid.statSum = fluid.statMax = 0.0;
+        Com_Memset(fluid.statPass, 0, sizeof(fluid.statPass));
         fluid.statFrames = fluid.statDrops = fluid.statMist = fluid.statWet = 0;
         fluid.statLast = now;
     }
@@ -1168,10 +1186,10 @@ void RB_FluidMidScene(void) {
     if (!Fluid_EnsureTargets(fluid.frameQuality >= 2 ? 1 : 2))
         return;
 
-    timing = r_fluidStats->integer && fluid.timer[0];
+    timing = r_fluidStats->integer && fluid.timer[0][0];
     if (timing) {
         Fluid_Stats();
-        qglBeginQuery(GL_TIME_ELAPSED, fluid.timer[fluid.timerFrame % FLUID_TIMERS]);
+        qglBeginQuery(GL_TIME_ELAPSED, fluid.timer[fluid.timerFrame % FLUID_TIMERS][0]);
     }
 
     box[0] = backEnd.viewParms.viewportX;
@@ -1185,10 +1203,22 @@ void RB_FluidMidScene(void) {
     FBO_FastBlit(fbo, NULL, &fluid.copyFbo, NULL, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     FBO_FastBlit(fbo, NULL, &fluid.copyFbo, NULL, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
 
+    if (timing) {
+        qglEndQuery(GL_TIME_ELAPSED);
+        qglBeginQuery(GL_TIME_ELAPSED, fluid.timer[fluid.timerFrame % FLUID_TIMERS][1]);
+    }
     if (!(r_fluidSkip->integer & 1))
         Fluid_DrawWet(fbo, box, mvp);
+    if (timing) {
+        qglEndQuery(GL_TIME_ELAPSED);
+        qglBeginQuery(GL_TIME_ELAPSED, fluid.timer[fluid.timerFrame % FLUID_TIMERS][2]);
+    }
     if (!(r_fluidSkip->integer & 2))
         Fluid_DrawDrops(fbo, box, mvp);
+    if (timing) {
+        qglEndQuery(GL_TIME_ELAPSED);
+        qglBeginQuery(GL_TIME_ELAPSED, fluid.timer[fluid.timerFrame % FLUID_TIMERS][3]);
+    }
     if (!(r_fluidSkip->integer & 4))
         Fluid_DrawMist(fbo, box, mvp);
 

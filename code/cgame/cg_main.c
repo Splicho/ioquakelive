@@ -254,6 +254,13 @@ vmCvar_t cg_goreMarkTime;
 vmCvar_t cg_goreRun;
 vmCvar_t cg_goreWater;
 vmCvar_t cg_goreQuality;
+vmCvar_t cg_goreMaxDrops;
+vmCvar_t cg_goreMaxStains;
+vmCvar_t cg_goreDropLife;
+vmCvar_t cg_goreAmount;
+vmCvar_t cg_goreLodNear;
+vmCvar_t cg_goreLodFar;
+vmCvar_t cg_goreStats;
 vmCvar_t cg_gibSparksColor;
 vmCvar_t cg_gibSparksHighlight;
 vmCvar_t cg_gibFloatingVelocity;
@@ -662,6 +669,13 @@ static cvarTable_t cvarTable[] = {
     {&cg_goreRun, "cg_goreRun", "0", CVAR_ARCHIVE},
     {&cg_goreWater, "cg_goreWater", "0", CVAR_ARCHIVE},
     {&cg_goreQuality, "cg_goreQuality", "1", CVAR_ARCHIVE},
+    {&cg_goreMaxDrops, "cg_goreMaxDrops", "0", CVAR_ARCHIVE},
+    {&cg_goreMaxStains, "cg_goreMaxStains", "0", CVAR_ARCHIVE},
+    {&cg_goreDropLife, "cg_goreDropLife", "1", CVAR_ARCHIVE},
+    {&cg_goreAmount, "cg_goreAmount", "1", CVAR_ARCHIVE},
+    {&cg_goreLodNear, "cg_goreLodNear", "600", CVAR_ARCHIVE},
+    {&cg_goreLodFar, "cg_goreLodFar", "1600", CVAR_ARCHIVE},
+    {&cg_goreStats, "cg_goreStats", "0", CVAR_TEMP},
     {&cg_gibSparksColor, "cg_gibSparksColor", "", CVAR_ARCHIVE},
     {&cg_gibSparksHighlight, "cg_gibSparksHighlight", "", CVAR_ARCHIVE},
     {&cg_gibFloatingVelocity, "cg_gibFloatingVelocity", "125", CVAR_ARCHIVE},

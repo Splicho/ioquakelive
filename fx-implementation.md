@@ -43,6 +43,29 @@ If the reader needs the original failure analysis, sections 9-10 are retained be
 
 ---
 
+## Liquid gore (FX-17)
+
+`cg_goreQuality 1` (default, for play) or `2` (video capture) with `cg_gore >= 1`
+turns the blood of cg_gore into a liquid drawn by renderergl2 (`r_fluidCaps 1`):
+drops and lumps simulated in `cg_gorefluid.c`, screen-space fluid surfaces,
+one lit stain layer for every stain, run and pool (`cg_gorestain.c`), mist and
+dye as volumes (`tr_fluid.c`). `0` keeps the FX-16 sprites and decals.
+
+Cost controls (archived; a budget of 0 follows cg_goreQuality):
+
+| cvar | default | meaning |
+|---|---|---|
+| `cg_goreMaxDrops` | 0 (600 at q1, 1200 at q2) | drops and lumps simulated at once; over it up to 32 a frame of the farthest from the camera shrink away (0.5 s) for nearer new ones, and any other new drop only leaves its stain |
+| `cg_goreMaxStains` | 0 (1024 at q1, 1536 at q2; at most 1638) | stains in the stain layer; past 3/4 of it the oldest start their 5 s fade, and far past it a new stain is not made |
+| `cg_goreMarkTime` | 0 (cg_impactMarkTime) | stain life in ms, never under 15 s with liquid gore (the last 5 s it thins out, edges first, and dries) |
+| `cg_goreDropLife` | 1 | scale of how long a stuck drop or lump stays (up to 4) |
+| `cg_goreAmount` | 1 | how much blood, 0.25 .. 2: fewer and bigger drops below 1, bigger above |
+| `cg_goreLodNear` | 600 | up to here (units) every drop is simulated |
+| `cg_goreLodFar` | 1600 | up to here half the drops (each with the blood of two) and half the mist; beyond, out of the PVS or outside the view cone (past 160 units) no drop is simulated, only its stain is left where its arc lands, and no mist. New mist also stops while a frame already has 48 puffs (96 at q2) |
+| `cg_goreStats` | 0 (not saved) | 1: CPU time of the gore simulation, stains and bursts once a second; 2: every frame |
+| `r_fluidStats` | 0 (not saved) | 1: GPU time of the copy, stain, drop and mist passes once a second (average and worst); 2: every frame |
+| `r_fluidSkip` | 0 (not saved) | debug: 1 no stains, 2 no drops, 4 no mist |
+
 ## Ambient particles and the `particle` command (FX-01)
 
 Ambient particles (`cg_ambientParticles`, code/cgame/cg_ambient.c) are defined

@@ -152,6 +152,8 @@ static struct {
     int filmNext;
     goreWet_t wets[WET_MAX];
     int wetNext;
+    int wetLive, wetMax;  // stains not fading yet, and cg_goreMaxStains (last frame)
+    int wetTotal;         // all of them, fading too
     int lastTime;
     int capsTime, caps;
 } gs;
@@ -192,6 +194,13 @@ static goreWet_t* CG_GoreAllocWet(stainKind_t kind, qhandle_t shader, int time, 
     if (!CG_GoreFluidOn()) {
         return NULL;
     }
+    // far over cg_goreMaxStains (a huge burst in one frame): no new stain
+    // rather than an old one gone at once
+    if ((gs.wetMax && gs.wetLive >= gs.wetMax + gs.wetMax / 4) || gs.wetTotal >= WET_MAX - 64) {
+        return NULL;
+    }
+    gs.wetLive++;
+    gs.wetTotal++;
     // a free slot from the ring on; the oldest stains are faded out early
     // (CG_GoreDrawWets) long before the ring has to take a live one
     for (i = 0; i < WET_MAX; i++) {
@@ -993,16 +1002,33 @@ static void CG_GoreDrawFilms(void) {
 
 /* FX-17: the wet films of the stains, drying with them. */
 static void CG_GoreDrawWets(void) {
-    int i, age, live = 0, oldest;
+    int i, n, age, live = 0, total = 0, oldest, max;
     float wet, dry, fade, drain, k, g, h, L, x;
     vec3_t origin, u, v;
     float off[2], scale[2];
 
-    // nearly full: the oldest stain that is not fading yet starts to
+    // nearly full (cg_goreMaxStains): the oldest stains that are not
+    // fading yet start to, a few a frame
     for (i = 0; i < WET_MAX; i++) {
-        live += gs.wets[i].shader ? 1 : 0;
+        goreWet_t* w = &gs.wets[i];
+
+        if (w->shader) {
+            total++;
+            if (w->life - (cg.time - w->time) > WET_FADE_TIME) {
+                live++;
+            }
+        }
     }
-    if (live > WET_MAX * 3 / 4) {
+    max = cg_goreMaxStains.integer > 0 ? cg_goreMaxStains.integer : cg_goreQuality.integer >= 2 ? 1536 : 1024;
+    if (max > WET_MAX * 4 / 5) {
+        max = WET_MAX * 4 / 5;  // with what is fading, within the renderer's 2048
+    } else if (max < 64) {
+        max = 64;
+    }
+    gs.wetMax = max;
+    gs.wetLive = live;
+    gs.wetTotal = total;
+    for (n = 0; n < 8 && live > max * 3 / 4; n++, live--) {
         oldest = -1;
         for (i = 0; i < WET_MAX; i++) {
             goreWet_t* w = &gs.wets[i];
@@ -1012,9 +1038,10 @@ static void CG_GoreDrawWets(void) {
                 oldest = i;
             }
         }
-        if (oldest >= 0) {
-            gs.wets[oldest].life = cg.time - gs.wets[oldest].time + WET_FADE_TIME;
+        if (oldest < 0) {
+            break;
         }
+        gs.wets[oldest].life = cg.time - gs.wets[oldest].time + WET_FADE_TIME;
     }
 
     for (i = 0; i < WET_MAX; i++) {
@@ -1108,6 +1135,8 @@ static void CG_GoreDrawWets(void) {
 }
 
 void CG_AddGoreStains(void) {
+    double t0 = cg_goreStats.integer ? CG_GoreMicroseconds() : 0.0;
+
     if (cg.time < gs.lastTime) {
         CG_GoreStainClear();  // demo seek
     }
@@ -1128,4 +1157,5 @@ void CG_AddGoreStains(void) {
         CG_GoreDrawDye();
         CG_GoreDrawFilms();
     }
+    CG_GoreStatsFrame(cg_goreStats.integer ? CG_GoreMicroseconds() - t0 : 0.0);
 }

@@ -1751,6 +1751,13 @@ extern vmCvar_t cg_goreMarkTime;
 extern vmCvar_t cg_goreRun;
 extern vmCvar_t cg_goreWater;
 extern vmCvar_t cg_goreQuality;
+extern vmCvar_t cg_goreMaxDrops;
+extern vmCvar_t cg_goreMaxStains;
+extern vmCvar_t cg_goreDropLife;
+extern vmCvar_t cg_goreAmount;
+extern vmCvar_t cg_goreLodNear;
+extern vmCvar_t cg_goreLodFar;
+extern vmCvar_t cg_goreStats;
 extern vmCvar_t cg_gibSparksColor;
 extern vmCvar_t cg_gibSparksHighlight;
 extern vmCvar_t cg_gibFloatingVelocity;
@@ -2295,6 +2302,10 @@ void CG_GoreFluidMark(const vec3_t origin, const vec3_t normal, float radius, in
 // cg_gorefluid.c
 qboolean CG_GoreFluidOn(void);
 void CG_GoreFluidClear(void);
+double CG_GoreMicroseconds(void);
+qboolean CG_GoreFluidMistAllowed(const vec3_t origin);
+void CG_GoreStatsBurst(double us);
+void CG_GoreStatsFrame(double us);
 void CG_GoreFluidSpawn(const vec3_t origin, const vec3_t velocity, float radius, int kind, float light, int markKind,
                        int startTime);
 void CG_AddGoreFluid(void);

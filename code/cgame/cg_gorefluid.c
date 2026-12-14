@@ -21,6 +21,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 #include "cg_local.h"
 
+#ifndef Q3_VM
+#include <time.h>
+#endif
+
 /*
 =============================================================================
 
@@ -54,6 +58,24 @@ reflections in the renderer.
 Everything follows cg.time: slow motion and demos replay it; time going
 back (a seek) clears it.
 
+Cost control (all archived; 0 for a budget means "by cg_goreQuality"):
+  cg_goreMaxDrops    drops and lumps simulated at once (0: 600 at quality 1,
+                     1200 at 2). Over it, up to 32 a frame of the drops
+                     farthest from the camera shrink away for nearer new
+                     ones; any other new drop only leaves its stain.
+  cg_goreMaxStains   stains in the stain layer (cg_gorestain.c; 0: 1024 at
+                     quality 1, 1536 at 2); the oldest thin out early.
+  cg_goreDropLife    scale of how long a stuck drop or lump stays (1).
+  cg_goreAmount      how much blood: fewer, bigger drops below 1, bigger
+                     ones above (0.25 .. 2, 1).
+  cg_goreLodNear     up to here (units) every drop is simulated (600);
+  cg_goreLodFar      from cg_goreLodNear to here, half the drops, each a bit
+                     bigger (same blood); beyond it, out of the view or out
+                     of the PVS no drop is simulated: it only leaves the
+                     stain where it would land (1600).
+  cg_goreStats       1: CPU time of the gore simulation and stains once a
+                     second, 2: every frame (r_fluidStats for the GPU).
+
 =============================================================================
 */
 
@@ -79,11 +101,17 @@ typedef struct {
     int seed;
     int markKind;       // GORE_STAIN_*, or -1: no stain
     qboolean dripped;
+    int fadeStart;      // budget: taken back, it shrinks away from here (0: no)
     float trail;        // stuck on a wall: how far it has run since its last trail mark
     int next;           // merge grid chain
 } gfDrop_t;
 
 static struct {
+    double statUs, statMaxUs, burstUs;
+    // the budget: drops by distance, farthest first, made once a frame when needed
+    int farList[GF_MAX], farCount, farPos, farTime, active;
+    int mistFrame, mistLast, mistTime;
+    int statFrames, statLast, statActive;
     gfDrop_t d[GF_MAX];
     int next;
     int lastTime;
@@ -110,6 +138,141 @@ void CG_GoreFluidClear(void) {
     gf.lastTime = 0;
 }
 
+double CG_GoreMicroseconds(void) {
+#ifndef Q3_VM
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1e6 + ts.tv_nsec * 1e-3;
+#else
+    return trap_Milliseconds() * 1000.0;
+#endif
+}
+
+/* cg_goreStats: CPU time spent making a burst (CG_GoreExplode and friends). */
+void CG_GoreStatsBurst(double us) {
+    gf.burstUs += us;
+}
+
+static int CG_GoreFluidBudget(void) {
+    int n = cg_goreMaxDrops.integer;
+
+    if (n <= 0) {
+        n = cg_goreQuality.integer >= 2 ? 1200 : 600;
+    }
+    return n > GF_MAX ? GF_MAX : n < 16 ? 16 : n;
+}
+
+/*
+How much of a drop at `p` is worth simulating: 0 near, 1 at mid distance,
+2 not at all (far, out of the PVS, or out of view and not about to come in).
+*/
+static int CG_GoreFluidLod(const vec3_t p) {
+    vec3_t dir;
+    float dist, near = cg_goreLodNear.value, far = cg_goreLodFar.value, c;
+
+    VectorSubtract(p, cg.refdef.vieworg, dir);
+    dist = VectorNormalize(dir);
+    if (far < near) {
+        far = near;
+    }
+    if (dist > far || !trap_R_inPVS(cg.refdef.vieworg, p)) {
+        return 2;
+    }
+    if (dist > 160.0f) {
+        // outside the view cone, with a margin for what flies into it
+        c = (float)cos(DEG2RAD(0.5f * (cg.refdef.fov_x > cg.refdef.fov_y ? cg.refdef.fov_x : cg.refdef.fov_y) + 25.0f));
+        if (DotProduct(dir, cg.refdef.viewaxis[0]) < c) {
+            return 2;
+        }
+    }
+    return dist > near ? 1 : 0;
+}
+
+/*
+A drop that is not simulated still stains: where its arc meets something,
+followed in a few straight steps.
+*/
+static void CG_GoreFluidStainOnly(const vec3_t origin, const vec3_t velocity, float radius, int kind, int markKind) {
+    vec3_t a, b, v;
+    trace_t tr;
+    int i;
+
+    if (markKind < 0) {
+        return;
+    }
+    VectorCopy(origin, a);
+    VectorCopy(velocity, v);
+    for (i = 0; i < 6; i++) {
+        VectorMA(a, 0.15f, v, b);
+        b[2] -= 0.5f * GF_GRAVITY * 0.15f * 0.15f;
+        v[2] -= GF_GRAVITY * 0.15f;
+        CG_Trace(&tr, a, NULL, NULL, b, -1, CONTENTS_SOLID | CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA);
+        if (tr.fraction < 1.0f) {
+            if (!tr.startsolid && !(tr.contents & (CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA)) &&
+                !(CG_PointContents(tr.endpos, 0) & CONTENTS_NODROP)) {
+                CG_GoreFluidMark(tr.endpos, tr.plane.normal, radius * (kind == FLUID_LUMP ? 2.5f : 2.6f),
+                                 kind == FLUID_LUMP ? GORE_STAIN_CHUNK : markKind);
+            }
+            return;
+        }
+        VectorCopy(b, a);
+    }
+}
+
+static float gfSortDist[GF_MAX];
+
+static int QDECL CG_GoreFluidFarCmp(const void* a, const void* b) {
+    float da = gfSortDist[*(const int*)a], db = gfSortDist[*(const int*)b];
+
+    return da < db ? 1 : da > db ? -1 : 0;
+}
+
+/* Once a frame, when over the budget: the live drops, farthest first. */
+static void CG_GoreFluidSortFar(void) {
+    int i;
+
+    gf.farTime = cg.time;
+    gf.farCount = gf.farPos = gf.active = 0;
+    for (i = 0; i < GF_MAX; i++) {
+        if (gf.d[i].active && !gf.d[i].fadeStart) {
+            gf.active++;
+        }
+    }
+    if (gf.active < CG_GoreFluidBudget() - 64) {
+        return;  // room enough: no list
+    }
+    for (i = 0; i < GF_MAX; i++) {
+        if (gf.d[i].active && !gf.d[i].fadeStart) {
+            gfSortDist[i] = DistanceSquared(gf.d[i].pos, cg.refdef.vieworg);
+            gf.farList[gf.farCount++] = i;
+        }
+    }
+    qsort(gf.farList, gf.farCount, sizeof(gf.farList[0]), CG_GoreFluidFarCmp);
+}
+
+/*
+Mist of a burst (CG_GoreBlood): none far away or unseen, half at mid
+distance, and no new puffs while last frame had its budget's worth (a puff
+already out stays to the end of its short life: nothing pops).
+*/
+qboolean CG_GoreFluidMistAllowed(const vec3_t origin) {
+    int lod = CG_GoreFluidLod(origin), budget = cg_goreQuality.integer >= 2 ? 96 : 48;
+
+    if (lod == 2 || (lod == 1 && (rand() & 1))) {
+        return qfalse;
+    }
+    if (gf.mistTime != cg.time) {
+        gf.mistTime = cg.time;
+        gf.mistLast = gf.mistFrame;
+        gf.mistFrame = 0;
+    }
+    if (gf.mistLast >= budget) {
+        return qfalse;
+    }
+    gf.mistFrame += 4;  // a burst sends several at once: count them ahead
+    return qtrue;
+}
+
 static gfDrop_t* CG_GoreFluidAlloc(void) {
     gfDrop_t* d;
     int i;
@@ -134,8 +297,67 @@ leaves where it lands, -1 for none.
 */
 void CG_GoreFluidSpawn(const vec3_t origin, const vec3_t velocity, float radius, int kind, float light, int markKind,
                        int startTime) {
-    gfDrop_t* d = CG_GoreFluidAlloc();
+    gfDrop_t* d;
     vec3_t axis;
+    float amount = cg_goreAmount.value, dist;
+    int lod, far;
+
+    // how much blood: fewer drops, each bigger, below 1
+    if (amount < 0.25f) {
+        amount = 0.25f;
+    } else if (amount > 2.0f) {
+        amount = 2.0f;
+    }
+    if (amount < 1.0f) {
+        if (random() > amount) {
+            return;
+        }
+        radius *= (float)pow(1.0f / amount, 1.0f / 3.0f);
+    } else {
+        radius *= (float)pow(amount, 1.0f / 3.0f);
+    }
+
+    lod = CG_GoreFluidLod(origin);
+    if (lod == 2) {
+        CG_GoreFluidStainOnly(origin, velocity, radius, kind, markKind);
+        return;
+    }
+    if (lod == 1 && kind == FLUID_DROP) {
+        // half of them, each with the blood of two
+        if (rand() & 1) {
+            return;
+        }
+        radius *= 1.26f;
+    }
+
+    // the budget goes to the drops nearest the camera
+    dist = Distance(origin, cg.refdef.vieworg);
+    if (gf.farTime != cg.time) {
+        CG_GoreFluidSortFar();
+    }
+    if (gf.active >= CG_GoreFluidBudget()) {
+        far = -1;
+        while (gf.farPos < gf.farCount) {
+            far = gf.farList[gf.farPos];
+            if (gf.d[far].active && !gf.d[far].fadeStart) {
+                break;
+            }
+            far = -1;
+            gf.farPos++;
+        }
+        // a few a frame are taken back for nearer ones; past that a new drop
+        // only stains (a burst does not double what is simulated)
+        if (far < 0 || gf.farPos >= 32 || Distance(gf.d[far].pos, cg.refdef.vieworg) <= dist + 64.0f) {
+            CG_GoreFluidStainOnly(origin, velocity, radius, kind, markKind);
+            return;
+        }
+        gf.d[far].fadeStart = cg.time;  // it shrinks away (CG_AddGoreFluid)
+        gf.farPos++;
+    } else {
+        gf.active++;
+    }
+
+    d = CG_GoreFluidAlloc();
 
     memset(d, 0, sizeof(*d));
     d->active = qtrue;
@@ -249,6 +471,9 @@ static void CG_GoreFluidImpact(gfDrop_t* d, const trace_t* tr, int what) {
         d->life += 600;  // hangs from a ceiling before it lets go
     } else if (n[2] < 0.7f) {
         d->life += (int)(d->radius * 900.0f);  // on a wall it runs down a while
+    }
+    if (cg_goreDropLife.value > 0.0f) {
+        d->life = (int)(d->life * (cg_goreDropLife.value < 4.0f ? cg_goreDropLife.value : 4.0f));
     }
 }
 
@@ -526,6 +751,9 @@ static void CG_GoreFluidDraw(const gfDrop_t* d) {
     refEntity_t re;
     float r = d->radius, age;
 
+    if (d->fadeStart) {
+        r *= 1.0f - (cg.time - d->fadeStart) / 500.0f;
+    }
     memset(&re, 0, sizeof(re));
     re.reType = RT_FLUID;
     re.frame = d->kind;
@@ -571,6 +799,11 @@ void CG_AddGoreFluid(void) {
         gfDrop_t* d = &gf.d[i];
 
         if (!d->active || cg.time < d->born) {
+            continue;
+        }
+        if (d->fadeStart && cg.time - d->fadeStart >= 500) {
+            // taken back by the budget: gone after half a second of shrinking
+            CG_GoreFluidKill(d);
             continue;
         }
         // fixed steps of game time (a spurt born mid frame starts there)
@@ -630,6 +863,14 @@ void CG_GoreFluidMist(const vec3_t origin, float radius, float density, float li
     if (density <= 0.0f || radius <= 0.0f) {
         return;
     }
+    if (!water) {
+        if (gf.mistTime != cg.time) {
+            gf.mistTime = cg.time;
+            gf.mistLast = gf.mistFrame;
+            gf.mistFrame = 0;
+        }
+        gf.mistFrame++;
+    }
     memset(&re, 0, sizeof(re));
     re.reType = RT_FLUID;
     re.frame = FLUID_MIST;
@@ -676,4 +917,39 @@ void CG_GoreFluidWet(qhandle_t shader, const vec3_t origin, const vec3_t normal,
     re.radius = (float)sqrt(VectorLengthSquared(u) + VectorLengthSquared(v));
     re.width = drain >= 0.0f ? 1.0f + drain : 0.0f;
     trap_R_AddRefEntityToScene(&re);
+}
+
+/*
+cg_goreStats: the CPU time of the gore simulation and stains (called around
+CG_AddGoreStains), and of the bursts that spawn it.
+*/
+void CG_GoreStatsFrame(double us) {
+    int i, active = 0;
+
+    if (!cg_goreStats.integer) {
+        gf.statFrames = 0;
+        gf.burstUs = 0.0;
+        return;
+    }
+    for (i = 0; i < GF_MAX; i++) {
+        active += gf.d[i].active;
+    }
+    if (cg_goreStats.integer >= 2) {
+        CG_Printf("gorecpu: %.3f ms sim+stains %.3f ms bursts, %d drops\n", us * 0.001, gf.burstUs * 0.001, active);
+    }
+    us += gf.burstUs;
+    gf.burstUs = 0.0;
+    gf.statUs += us;
+    if (us > gf.statMaxUs) {
+        gf.statMaxUs = us;
+    }
+    gf.statActive += active;
+    gf.statFrames++;
+    if (cg.time - gf.statLast >= 1000 || cg.time < gf.statLast) {
+        CG_Printf("gore: %.3f ms CPU (max %.3f), %d drops, quality %d (%d frames)\n", gf.statUs * 0.001 / gf.statFrames,
+                  gf.statMaxUs * 0.001, gf.statActive / gf.statFrames, cg_goreQuality.integer, gf.statFrames);
+        gf.statUs = gf.statMaxUs = 0.0;
+        gf.statActive = gf.statFrames = 0;
+        gf.statLast = cg.time;
+    }
 }

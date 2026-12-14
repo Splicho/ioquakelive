@@ -1330,6 +1330,9 @@ static localEntity_t* CG_GoreBlood(const vec3_t origin, const vec3_t velocity, f
         CG_GoreFluidSpawn(origin, velocity, radius * 0.38f, FLUID_DROP, light, mark ? GORE_STAIN_DROP : -1, startTime);
         return NULL;
     }
+    if (mist && CG_GoreFluidOn() && !CG_GoreFluidMistAllowed(origin)) {
+        return NULL;  // FX-17: far, unseen or over the mist budget
+    }
 
     le = CG_AllocLocalEntity();
     re = &le->refEntity;
@@ -1963,7 +1966,19 @@ static void CG_GoreFluidBurst(const vec3_t origin, const vec3_t gibDir, float k,
     }
 }
 
+static void CG_GoreExplodeParts(const vec3_t bodyOrigin, const vec3_t dir, goreCause_t cause, qboolean metal);
+
+/* cg_goreStats counts the CPU time of a burst too. */
 static void CG_GoreExplode(const vec3_t bodyOrigin, const vec3_t dir, goreCause_t cause, qboolean metal) {
+    double t0 = cg_goreStats.integer ? CG_GoreMicroseconds() : 0.0;
+
+    CG_GoreExplodeParts(bodyOrigin, dir, cause, metal);
+    if (cg_goreStats.integer) {
+        CG_GoreStatsBurst(CG_GoreMicroseconds() - t0);
+    }
+}
+
+static void CG_GoreExplodeParts(const vec3_t bodyOrigin, const vec3_t dir, goreCause_t cause, qboolean metal) {
     vec3_t origin, gibDir, vel, end;
     float k, cone, speed, light, level;
     qhandle_t parts[10];
