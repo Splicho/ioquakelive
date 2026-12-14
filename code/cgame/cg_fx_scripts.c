@@ -607,12 +607,22 @@ static const char *PrintShort (const char *s, int len)
  * both source position and filename mode (slashes/minus signs tokenize differently).
  * Own token strings here so reloads do not leak into the UI string pool.
  */
-static const char *fxExtraBegin, *fxExtraEnd;
+#define FX_MAX_EXTRA_RANGES 4
+static const char *fxExtraBegin[FX_MAX_EXTRA_RANGES], *fxExtraEnd[FX_MAX_EXTRA_RANGES];
 
+/* Each buffer (ambient particles, event effects) registers its own range;
+   calling again with the same begin updates it. */
 void CG_FX_SetExtraScriptRange (const char *begin, const char *end)
 {
-	fxExtraBegin = begin;
-	fxExtraEnd = end;
+	int i;
+
+	for (i = 0; i < FX_MAX_EXTRA_RANGES; i++) {
+		if (fxExtraBegin[i] == begin || !fxExtraBegin[i]) {
+			fxExtraBegin[i] = begin;
+			fxExtraEnd[i] = end;
+			return;
+		}
+	}
 }
 
 static const char *CG_GetFxTokenExt (const char *inputString, char *token,
@@ -635,10 +645,12 @@ static const char *CG_GetFxTokenExt (const char *inputString, char *token,
         return NULL;
     }
     canCompile = address >= begin && address < end;
-    if (!canCompile && fxExtraBegin && address >= (uintptr_t)fxExtraBegin && address < (uintptr_t)fxExtraEnd) {
-        // Ambient scripts: the cache is keyed by address, any base will do.
-        begin = (uintptr_t)fxExtraBegin;
-        canCompile = qtrue;
+    for (i = 0; !canCompile && i < FX_MAX_EXTRA_RANGES && fxExtraBegin[i]; i++) {
+        if (address >= (uintptr_t)fxExtraBegin[i] && address < (uintptr_t)fxExtraEnd[i]) {
+            // Ambient and event scripts: the cache is keyed by address, any base will do.
+            begin = (uintptr_t)fxExtraBegin[i];
+            canCompile = qtrue;
+        }
     }
     if (canCompile) {
         uintptr_t offset = address - begin;

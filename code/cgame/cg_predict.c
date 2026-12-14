@@ -476,6 +476,7 @@ static void CG_CheckAutoFire(void) {
             CG_MissileHitWall(cg.predictedPlayerState.weapon,
                               cg.predictedPlayerEntity.currentState.clientNum,
                               trace.endpos, trace.plane.normal, IMPACTSOUND_DEFAULT);
+            CG_ShockwaveImpact(WP_RAILGUN, trace.endpos, trace.plane.normal);
         }
 
         cg.lastAutoFireTime = cg.time;
