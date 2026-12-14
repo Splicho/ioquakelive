@@ -1463,6 +1463,7 @@ Q3R2OBJ = \
   $(B)/renderergl2/tr_shadows.o \
   $(B)/renderergl2/tr_smoke.o \
   $(B)/renderergl2/tr_sky.o \
+  $(B)/renderergl2/tr_sunshafts.o \
   $(B)/renderergl2/tr_surface.o \
   $(B)/renderergl2/tr_vbo.o \
   $(B)/renderergl2/tr_world.o \
@@ -1504,6 +1505,9 @@ Q3R2STRINGOBJ = \
   $(B)/renderergl2/glsl/smoke_particle_vp.o \
   $(B)/renderergl2/glsl/smoke_sim_cp.o \
   $(B)/renderergl2/glsl/ssao_fp.o \
+  $(B)/renderergl2/glsl/sunshafts_march_fp.o \
+  $(B)/renderergl2/glsl/sunshafts_post_fp.o \
+  $(B)/renderergl2/glsl/sunshafts_vp.o \
   $(B)/renderergl2/glsl/ssao_vp.o \
   $(B)/renderergl2/glsl/texturecolor_fp.o \
   $(B)/renderergl2/glsl/texturecolor_vp.o \
