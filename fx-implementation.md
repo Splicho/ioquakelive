@@ -386,6 +386,10 @@ Ported functions (all three renderers):
 Implemented:
 
 - `EV_GIB_PLAYER` -> `CG_FX_GibPlayer` when `EffectScripts.gibbed` is non-empty; skips default gibs.
+  Without a `gibbed` script, `cg_gore 1|2` (and `cg_blood 1`) hands the gib to
+  `CG_GoreGibPlayer` (stock Q3 parts plus extras, or a full replacement of electro gibs) (cg_effects.c, C local entities, not .fx): blood spray/mist/drops with marks,
+  tumbling chunks, an eye with its nerve. Assets come from `code/tools/gen_gore_assets.py`.
+  `goretest [cause] [count] [metal] [dist]` spawns it in front of the view (demo or sv_cheats).
 - `EV_THAW_PLAYER` -> `thawed`.
 - `EV_JUMP_PAD` -> `jumpPad`.
 - `EV_PLAYER_TELEPORT_IN/OUT`.
