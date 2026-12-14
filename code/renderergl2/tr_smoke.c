@@ -571,6 +571,8 @@ static struct {
     GLuint colorTex;
     FBO_t colorFbo;
     int colorWidth, colorHeight;
+    FBO_t sceneColorFbo;           // the scene's colour without its depth, see Smoke_SceneColorOnly
+    const image_t* sceneColorImage;
 
     // the volume's march (colour and depths), and two histories
     GLuint volTex[4];
@@ -747,7 +749,7 @@ static void Smoke_FreeBsp(void) {
 void R_SmokeShutdown(void) {
     int i;
 
-    if (glState.currentFBO == &smoke.colorFbo || glState.currentFBO == &smoke.volFbo[0] ||
+    if (glState.currentFBO == &smoke.colorFbo || glState.currentFBO == &smoke.volFbo[0] || glState.currentFBO == &smoke.sceneColorFbo ||
         glState.currentFBO == &smoke.volFbo[1] || glState.currentFBO == &smoke.volFbo[2])
         FBO_Bind(NULL);
 
@@ -772,6 +774,8 @@ void R_SmokeShutdown(void) {
             qglDeleteTextures(1, &smoke.colorTex);
         if (smoke.colorFbo.frameBuffer)
             qglDeleteFramebuffers(1, &smoke.colorFbo.frameBuffer);
+        if (smoke.sceneColorFbo.frameBuffer)
+            qglDeleteFramebuffers(1, &smoke.sceneColorFbo.frameBuffer);
         Smoke_DeleteVolumeTargets();
         for (i = 0; i < 3; i++) {
             if (smoke.gridTex[i])
@@ -3142,6 +3146,51 @@ static void Smoke_FullscreenTriangle(void) {
 }
 
 /*
+The upsample weighs the smoke by the scene depth, which it reads from
+tr.renderDepthImage.  Without multisampling that is the depth attachment of
+the target itself, and a texture cannot be read while it is attached.  The
+upsample writes no depth, so it can draw through a framebuffer that holds
+only the target's colour.  Returns the framebuffer to draw the upsample
+into, or NULL when the scene depth cannot be read there.
+*/
+static FBO_t* Smoke_SceneColorOnly(FBO_t* fbo) {
+    image_t* color;
+
+    // multisampled: the depth was resolved into tr.renderDepthImage apart
+    if (fbo == tr.renderFbo && tr.msaaResolveFbo)
+        return fbo;
+    if (fbo != tr.msaaResolveFbo && fbo != tr.renderFbo)
+        return NULL;
+    color = fbo->colorImage[0];
+    if (!color)
+        return NULL;
+
+    if (smoke.sceneColorImage != color || !smoke.sceneColorFbo.frameBuffer) {
+        if (glState.currentFBO == &smoke.sceneColorFbo)
+            FBO_Bind(NULL);
+        if (smoke.sceneColorFbo.frameBuffer)
+            qglDeleteFramebuffers(1, &smoke.sceneColorFbo.frameBuffer);
+        Com_Memset(&smoke.sceneColorFbo, 0, sizeof(smoke.sceneColorFbo));
+        smoke.sceneColorImage = NULL;
+
+        Q_strncpyz(smoke.sceneColorFbo.name, "_smokeSceneColor", sizeof(smoke.sceneColorFbo.name));
+        smoke.sceneColorFbo.index = -1;
+        smoke.sceneColorFbo.width = fbo->width;
+        smoke.sceneColorFbo.height = fbo->height;
+        qglGenFramebuffers(1, &smoke.sceneColorFbo.frameBuffer);
+        qglNamedFramebufferTexture2DEXT(smoke.sceneColorFbo.frameBuffer, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color->texnum, 0);
+        if (qglCheckNamedFramebufferStatusEXT(smoke.sceneColorFbo.frameBuffer, GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            qglDeleteFramebuffers(1, &smoke.sceneColorFbo.frameBuffer);
+            Com_Memset(&smoke.sceneColorFbo, 0, sizeof(smoke.sceneColorFbo));
+            return NULL;
+        }
+        smoke.sceneColorFbo.colorImage[0] = color;
+        smoke.sceneColorImage = color;
+    }
+    return &smoke.sceneColorFbo;
+}
+
+/*
 Lights the volume, ray marches it at reduced resolution, folds the result
 into the history (reprojected) and puts it over the scene at full
 resolution along the depth edges.
@@ -3155,6 +3204,7 @@ static void Smoke_DrawVolume(FBO_t* fbo, ivec4_t box) {
     mat4_t viewProj;
     qboolean temporal = r_smokeTemporal->integer != 0;
     qboolean depthEdges;
+    FBO_t* upsampleFbo;
     GLuint result;
     int i, next;
 
@@ -3256,7 +3306,10 @@ static void Smoke_DrawVolume(FBO_t* fbo, ivec4_t box) {
 
     // over the scene; the depth aware weights read the scene depth, which
     // must not be the depth of the target being drawn
-    depthEdges = temporal && fbo != tr.msaaResolveFbo && !(fbo == tr.renderFbo && !tr.msaaResolveFbo);
+    upsampleFbo = temporal && sq->divisor > 1 ? Smoke_SceneColorOnly(fbo) : NULL;
+    depthEdges = upsampleFbo != NULL;
+    if (!upsampleFbo)
+        upsampleFbo = fbo;
 
     p = &smoke.upsampleProgram;
     Smoke_Use(p);
@@ -3265,12 +3318,12 @@ static void Smoke_DrawVolume(FBO_t* fbo, ivec4_t box) {
                   small[2] / (float)smoke.volWidth, small[3] / (float)smoke.volHeight);
     Smoke_SetVec4(p, SU_DEPTHRECT, box[0] / (float)glConfig.vidWidth, box[1] / (float)glConfig.vidHeight,
                   box[2] / (float)glConfig.vidWidth, box[3] / (float)glConfig.vidHeight);
-    Smoke_SetVec4(p, SU_BLEND, 0.0f, 0.0f, depthEdges && sq->divisor > 1 ? 1.0f : 0.0f, 0.0f);
+    Smoke_SetVec4(p, SU_BLEND, 0.0f, 0.0f, depthEdges ? 1.0f : 0.0f, 0.0f);
     Smoke_BindTexture(STMU_COLOR, GL_TEXTURE_2D, result);
     Smoke_BindTexture(STMU_INFO, GL_TEXTURE_2D, smoke.volTex[1]);
     Smoke_BindTexture(STMU_DEPTH, GL_TEXTURE_2D, tr.renderDepthImage->texnum);
 
-    FBO_Bind(fbo);
+    FBO_Bind(upsampleFbo);
     qglViewport(box[0], box[1], box[2], box[3]);
     qglScissor(box[0], box[1], box[2], box[3]);
     GL_State(GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA);
@@ -3470,6 +3523,8 @@ void RB_Smoke(FBO_t* fbo, ivec4_t box) {
     smoke.frameClear = qfalse;
     VectorClear(smoke.frameShift);
 
+    // the upsample may have drawn through a framebuffer of its own
+    FBO_Bind(fbo);
     GL_State(GLS_DEFAULT);
     qglViewport(backEnd.viewParms.viewportX, backEnd.viewParms.viewportY,
                 backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight);
