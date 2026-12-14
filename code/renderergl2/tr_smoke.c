@@ -154,6 +154,7 @@ cvar_t* r_smokeTestType;
 cvar_t* r_smokeInteraction;
 cvar_t* r_smokeSelfShadow;
 cvar_t* r_smokeTemporal;
+cvar_t* r_smokePrewarm;
 static cvar_t* cg_smoke;
 
 extern cvar_t* r_ambientScale;
@@ -626,6 +627,11 @@ void R_SmokeInit(void) {
 
     r_smokeTemporal = ri.Cvar_Get("r_smokeTemporal", "1", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_smokeTemporal, "Volumetric smoke (cg_smoke 2): 1 accumulates the ray march over frames, reprojected, and upsamples it to full resolution along depth edges (fewer steps, sharp and steady). 0: one frame, plain upsampling.");
+
+    // read by the client when it seeks a demo
+    r_smokePrewarm = ri.Cvar_Get("r_smokePrewarm", "3", CVAR_ARCHIVE);
+    ri.Cvar_SetDescription(r_smokePrewarm, "Seconds of a demo played again before the target of a seek, in short steps, so lit and volumetric missile smoke (cg_smoke 1 and 2) is already there when it gets there, 0 to 5. 0: a seek starts without smoke.");
+    ri.Cvar_CheckRange(r_smokePrewarm, 0, 5, qfalse);
 
     cg_smoke = ri.Cvar_Get("cg_smoke", "0", CVAR_ARCHIVE);
 
