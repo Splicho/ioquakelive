@@ -243,7 +243,7 @@ static void CG_GoreFluidImpact(gfDrop_t* d, const trace_t* tr, int what) {
         d->life = 1400 + (rand() & 1023);
     } else {
         // a drop soon becomes part of its stain (the renderer's stain layer)
-        d->life = 220 + (rand() & 255) + (int)(d->radius * 60.0f);
+        d->life = 900 + (rand() & 511) + (int)(d->radius * 300.0f);
     }
     if (n[2] < -0.7f) {
         d->life += 600;  // hangs from a ceiling before it lets go

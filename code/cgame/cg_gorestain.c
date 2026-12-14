@@ -71,6 +71,9 @@ going back (a seek) clears it.
 #define WET_MAX 2048
 
 #define STAIN_FADE_TIME 1000
+// liquid gore stains (the stain layer) leave slowly: they thin out, the
+// thin edges first, and dry on the way
+#define WET_FADE_TIME 5000
 #define STAIN_DRY_DELAY 1500
 #define STAIN_DRY_TAU 12000.0f
 
@@ -206,7 +209,8 @@ static goreWet_t* CG_GoreAllocWet(stainKind_t kind, qhandle_t shader, int time, 
     w->kind = kind;
     w->shader = shader;
     w->time = time;
-    w->life = life;
+    // never so short that it cannot run, dry and thin out
+    w->life = life < 3 * WET_FADE_TIME ? 3 * WET_FADE_TIME : life;
     VectorCopy(origin, w->origin);
     VectorCopy(normal, w->normal);
     VectorCopy(u, w->u);
@@ -1003,13 +1007,13 @@ static void CG_GoreDrawWets(void) {
         for (i = 0; i < WET_MAX; i++) {
             goreWet_t* w = &gs.wets[i];
 
-            if (w->shader && w->life - (cg.time - w->time) > STAIN_FADE_TIME &&
+            if (w->shader && w->life - (cg.time - w->time) > WET_FADE_TIME &&
                 (oldest < 0 || w->time < gs.wets[oldest].time)) {
                 oldest = i;
             }
         }
         if (oldest >= 0) {
-            gs.wets[oldest].life = cg.time - gs.wets[oldest].time + STAIN_FADE_TIME;
+            gs.wets[oldest].life = cg.time - gs.wets[oldest].time + WET_FADE_TIME;
         }
     }
 
@@ -1041,8 +1045,15 @@ static void CG_GoreDrawWets(void) {
         wet = age < STAIN_DRY_DELAY ? 1.0f : (float)exp(-(age - STAIN_DRY_DELAY) / (STAIN_DRY_TAU * 0.5f));
         dry = age < STAIN_DRY_DELAY ? 0.0f : 1.0f - (float)exp(-(age - STAIN_DRY_DELAY) / STAIN_DRY_TAU);
         fade = 1.0f;
-        if (w->life - age < STAIN_FADE_TIME) {
-            fade = (float)(w->life - age) / STAIN_FADE_TIME;
+        if (w->life - age < WET_FADE_TIME) {
+            // thinner and thinner (the edges go first, a pool shrinks),
+            // drying darker and duller as it goes
+            fade = (float)(w->life - age) / WET_FADE_TIME;
+            fade = fade * fade * (3.0f - 2.0f * fade);
+            wet *= fade;
+            if (dry < 1.0f - fade) {
+                dry = 1.0f - fade;
+            }
         }
 
         if (w->kind == STAIN_SPLAT) {
