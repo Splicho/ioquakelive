@@ -3129,7 +3129,12 @@ void CL_Frame(int msec) {
 
             msec = (int)frameDuration;
             clc.aviVideoFrameRemainder = frameDuration - msec;
+            /* Tooling: game time this video frame stands for, in ms, so the demo
+               camera director can run a clock while the demo is frozen. */
+            Cvar_Set("cl_frameMsec", va("%.4f", 1000.0f / fps * com_timescale->value));
         }
+    } else if (clc.demoplaying) {
+        Cvar_Set("cl_frameMsec", va("%d", msec));
     }
 
     if (cl_autoRecordDemo->integer) {
@@ -3921,6 +3926,7 @@ void CL_Init(void) {
     Cmd_AddCommand("fragback", CL_FragBack_f);
     Cvar_Get("cl_demoLength", "0", CVAR_ROM);
     Cvar_Get("cl_demoPos", "0", CVAR_ROM);
+    Cvar_Get("cl_frameMsec", "0", CVAR_ROM);
     Cvar_Get("cl_demoMarks", "", CVAR_ROM);
     Cvar_Get("cl_demoFrags", "", CVAR_ROM);
     Cvar_Get("cl_demoPauses", "", CVAR_ROM);

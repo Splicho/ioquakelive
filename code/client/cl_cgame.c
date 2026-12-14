@@ -1200,6 +1200,12 @@ void CL_SetCGameTime(void) {
             cl.smoothActive = qfalse;
             cl.serverTimeFraction = 0.0f;
             cl.serverTime = cls.realtime + cl.serverTimeDelta - tn;
+            /* Tooling: a video frame in slow motion can stand for less than a
+               millisecond; pass the part of a millisecond the frame clock is
+               ahead, so the cgame interpolates entities smoothly. */
+            if (clc.demoplaying && !cl_freezeDemo->integer && CL_VideoRecording()) {
+                cl.serverTimeFraction = clc.aviVideoFrameRemainder;
+            }
         }
         prevTimeNudge = tn;
 
