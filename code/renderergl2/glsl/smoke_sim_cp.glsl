@@ -102,7 +102,7 @@ void main()
 			// the puff expands away from the trail and keeps a little of
 			// the missile's speed
 			vec3 radial = off / max(length(off), 0.001);
-			vel = mix(vel, sv.xyz, w * 0.5) + radial * (w * sa.w * 3.0);
+			vel = mix(vel, sv.xyz, w * 0.5) + radial * (w * sa.w * 1.5);
 		}
 	}
 
@@ -118,7 +118,7 @@ void main()
 		s = vec2(0.0);
 	}
 
-	s = clamp(s, vec2(0.0), vec2(4.0, 2.0));
+	s = clamp(s, vec2(0.0), vec2(4.0, 1.0));
 	vel = clamp(vel, vec3(-2000.0), vec3(2000.0));
 
 	imageStore(u_OutVelocity, id, vec4(vel, 0.0));

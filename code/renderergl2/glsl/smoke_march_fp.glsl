@@ -42,8 +42,14 @@ uniform vec4 u_DepthRect;            // xy: viewport origin, zw: viewport size, 
 
 uniform vec3 u_VolumeMin;
 uniform vec3 u_VolumeInvSize;        // 1 / world extent
+uniform vec3 u_MarchMin;             // the part of the volume that can hold smoke
+uniform vec3 u_MarchMax;
 uniform vec4 u_MarchParams;          // x: steps, y: extinction per density per unit, z: jitter seed, w: emission
 uniform vec4 u_SmokeColor;           // rgb: albedo, a: detail noise amount
+
+#define MAX_SMOKE_HEADS 16
+uniform int  u_NumHeads;
+uniform vec4 u_Heads[MAX_SMOKE_HEADS];   // missiles in flight: xyz, radius
 
 in vec2 var_TexCoords;
 out vec4 out_Color;
@@ -80,14 +86,14 @@ float phaseHG(float cosTheta, float g)
 vec3 blackbody(float t)
 {
 	// dull red to orange to yellow white as it heats up
-	return vec3(1.0, 0.32, 0.06) * t * t + vec3(0.6, 0.55, 0.35) * t * t * t * t;
+	t = clamp(t, 0.0, 1.0);
+	return vec3(1.0, 0.35, 0.08) * t * t + vec3(0.5, 0.45, 0.3) * t * t * t * t;
 }
 
-float hash12(vec2 p)
+// interleaved gradient noise: a dither that the eye reads as fine grain
+float dither(vec2 p)
 {
-	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-	p3 += dot(p3, p3.yzx + 33.33);
-	return fract((p3.x + p3.y) * p3.z);
+	return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 
 void main()
@@ -100,11 +106,22 @@ void main()
 	vec2 depthUv = u_DepthRect.xy + var_TexCoords * u_DepthRect.zw;
 	float sceneT = ViewDistance(texture(u_ScreenDepthMap, depthUv).r);
 
+	// a missile's glow writes no depth: treat it as a solid ball, so the
+	// trail behind it does not swallow it
+	for (int h = 0; h < u_NumHeads; h++)
+	{
+		vec3 rel = u_Heads[h].xyz - u_ViewOrigin;
+		float th = dot(rel, dir) / dot(dir, dir);
+		vec3 off = rel - dir * th;
+		float r = u_Heads[h].w;
+		if (th > 0.0 && dot(off, off) < r * r)
+			sceneT = min(sceneT, th);
+	}
+
 	// clip the ray to the smoke volume
 	vec3 invDir = 1.0 / dir;
-	vec3 volMax = u_VolumeMin + 1.0 / u_VolumeInvSize;
-	vec3 t0 = (u_VolumeMin - u_ViewOrigin) * invDir;
-	vec3 t1 = (volMax - u_ViewOrigin) * invDir;
+	vec3 t0 = (u_MarchMin - u_ViewOrigin) * invDir;
+	vec3 t1 = (u_MarchMax - u_ViewOrigin) * invDir;
 	vec3 tmin = min(t0, t1);
 	vec3 tmax = max(t0, t1);
 	float tNear = max(max(tmin.x, tmin.y), max(tmin.z, 0.0));
@@ -120,7 +137,7 @@ void main()
 	float dt = (tFar - tNear) / steps;
 	float rayLen = length(dir);
 	float stepLen = dt * rayLen;
-	float jitter = hash12(gl_FragCoord.xy + u_MarchParams.z);
+	float jitter = dither(gl_FragCoord.xy + vec2(u_MarchParams.z * 5.588238, 0.0));
 
 	vec3 viewDir = dir / rayLen;
 	float transmittance = 1.0;
@@ -137,14 +154,16 @@ void main()
 			continue;
 
 		// break the voxels up with a little tiling noise
-		float detail = texture(u_Noise, pos * (1.0 / 192.0)).r;
-		float density = s.r * mix(1.0, detail * 2.0, u_SmokeColor.a);
+		float detail = texture(u_Noise, pos * (1.0 / 160.0)).r * 0.65 + texture(u_Noise, pos * (1.0 / 61.0)).g * 0.35;
+		float density = s.r * max(mix(1.0, detail * 2.2 - 0.1, u_SmokeColor.a), 0.0);
 
 		float sigma = density * u_MarchParams.y;
 		float stepT = exp(-sigma * stepLen);
 
-		vec3 scatter = vec3(u_LightParams.z);
-		if (u_LightParams.x > 0.0)
+		vec3 scatter = vec3(0.0);
+		if (u_LightParams.x <= 0.0)
+			scatter = vec3(u_LightParams.z);
+		else
 		{
 			vec3 tc = pos * u_GridScale + u_GridOffset;
 			vec3 directed = texture(u_GridDirected, tc).rgb;
@@ -154,7 +173,9 @@ void main()
 			if (u_SunParams.x > 0.0 && u_SunParams.y == 0.0)
 				directed *= mix(u_LightParams.w, 1.0, sunShadow(pos));
 
-			scatter += texture(u_GridAmbient, tc).rgb + directed * (0.35 + 0.65 * phase) * 0.6;
+			// weighted like the six way lit particles of cg_smoke 1, so the
+			// two modes sit at the same brightness
+			scatter += texture(u_GridAmbient, tc).rgb * 0.6 + directed * (0.3 + 0.7 * phase) * 0.45;
 		}
 		if (u_SunParams.y > 0.0)
 		{
@@ -164,7 +185,7 @@ void main()
 
 		// emission grows with density like scattering does, so both share
 		// the step integral below
-		vec3 src = scatter * lightScale * u_SmokeColor.rgb + blackbody(s.g) * u_MarchParams.w;
+		vec3 src = min(scatter * lightScale, vec3(1.0)) * u_SmokeColor.rgb + blackbody(s.g) * u_MarchParams.w;
 		light += transmittance * src * (1.0 - stepT);
 		transmittance *= stepT;
 

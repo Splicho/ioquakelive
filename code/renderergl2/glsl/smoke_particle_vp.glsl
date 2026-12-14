@@ -55,6 +55,7 @@ out vec3  var_LTop;
 out vec3  var_LBottom;
 out vec3  var_LFront;
 out vec3  var_LBack;
+out vec3  var_World;
 
 vec3 hash33(vec3 p)
 {
@@ -148,6 +149,7 @@ void main()
 
 	vec3 world = center + (c.x * g_right + c.y * g_up) * radius;
 	gl_Position = u_ModelViewProjection * vec4(world, 1.0);
+	var_World = world;
 
 	// flipbook: 4x4 frames, young to old, neighbours crossfaded
 	float frame = clamp(d2.x, 0.0, 1.0) * 15.0;
@@ -166,8 +168,10 @@ void main()
 	// light
 	var_LRight = var_LLeft = var_LTop = var_LBottom = var_LFront = var_LBack = vec3(0.0);
 
-	vec3 ambient = vec3(u_LightParams.z);
-	if (u_LightParams.x > 0.0)
+	vec3 ambient = vec3(0.0);
+	if (u_LightParams.x <= 0.0)
+		ambient = vec3(u_LightParams.z);
+	else
 	{
 		vec3 tc = center * u_GridScale + u_GridOffset;
 		vec3 directed = texture(u_GridDirected, tc).rgb;
@@ -197,9 +201,10 @@ void main()
 		vec3 delta = u_Dlights[i].xyz - center;
 		float dist = length(delta);
 		float r = u_Dlights[i].w;
-		// the falloff models get from dynamic lights, faded out at the radius
-		float atten = 16.0 * r * r / max(dist * dist, 32.0 * 32.0) / 255.0;
-		atten *= 1.0 - smoothstep(r * 0.75, r * 1.25, dist);
+		// the falloff models get from dynamic lights, softened (a puff is
+		// not a surface facing the light) and faded out at the radius
+		float atten = 4.0 * r * r / max(dist * dist, 64.0 * 64.0) / 255.0;
+		atten *= 1.0 - smoothstep(r * 0.5, r * 1.1, dist);
 		if (atten > 0.0)
 			addLight(delta / max(dist, 0.001), u_DlightColors[i].rgb * atten);
 	}

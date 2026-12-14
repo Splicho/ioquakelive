@@ -27,6 +27,13 @@ in vec3  var_LTop;
 in vec3  var_LBottom;
 in vec3  var_LFront;
 in vec3  var_LBack;
+in vec3  var_World;
+
+uniform vec3 u_ViewOrigin;
+
+#define MAX_SMOKE_HEADS 16
+uniform int  u_NumHeads;
+uniform vec4 u_Heads[MAX_SMOKE_HEADS];   // missiles in flight: xyz, radius
 
 out vec4 out_Color;
 
@@ -44,6 +51,19 @@ void main()
 	float soft = clamp((sceneZ - var_ViewDepth) / max(var_Radius * 0.6, 4.0), 0.0, 1.0);
 	// a puff the camera sits in would cover the screen: fade it on approach
 	soft *= clamp((var_ViewDepth - 4.0) / max(var_Radius, 8.0), 0.0, 1.0);
+
+	// a missile's glow writes no depth: keep puffs behind it off it
+	vec3 ray = var_World - u_ViewOrigin;
+	for (int h = 0; h < u_NumHeads; h++)
+	{
+		vec3 rel = u_Heads[h].xyz - u_ViewOrigin;
+		float th = dot(rel, ray) / dot(ray, ray);
+		if (th > 0.0 && th < 1.0)
+		{
+			float d = length(rel - ray * th);
+			soft *= smoothstep(u_Heads[h].w * 0.5, u_Heads[h].w, d);
+		}
+	}
 
 	float alpha = b.b * var_Alpha * soft * u_SmokeColor.a;
 	if (alpha < 0.002)
