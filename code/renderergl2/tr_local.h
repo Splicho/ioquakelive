@@ -706,6 +706,9 @@ typedef enum {
     UNIFORM_AOMAP,
     UNIFORM_AOPARAMS,
 
+    UNIFORM_EDGEWEARMAP,
+    UNIFORM_EDGEWEARPARAMS,
+
     UNIFORM_COUNT
 } uniform_t;
 
@@ -1745,7 +1748,7 @@ occlusion read the depth prepass.  Asking for either implies what it needs, so
 each works from a single switch and switching it off leaves nothing behind.
 */
 #define R_SUNLIGHT_MODE() (r_sunlightMode->integer ? r_sunlightMode->integer : (r_sunShadows->integer ? 1 : 0))
-#define R_DEPTH_PREPASS() (r_depthPrepass->integer || r_ssao->integer || r_sunShadows->integer || r_ssr->integer || r_ao->integer)
+#define R_DEPTH_PREPASS() (r_depthPrepass->integer || r_ssao->integer || r_sunShadows->integer || r_ssr->integer || r_ao->integer || R_EdgeWearWanted())
 extern cvar_t* r_shadowFilter;
 extern cvar_t* r_shadowBlur;
 extern cvar_t* r_shadowMapSize;
@@ -2346,6 +2349,20 @@ void RB_AoBindResult(void);
 void RB_AoEndView(void);
 void RB_AoPass(FBO_t* viewFbo);
 void RB_AoDebug(FBO_t* fbo);
+
+/* edge wear (tr_edgewear.c) */
+#define EDGEWEAR_TMU 15 /* the main pass reads the edge wear here; 16 and 17 are its own */
+extern cvar_t* r_edgeWear;
+void R_EdgeWearInit(void);
+void R_EdgeWearShutdown(void);
+void R_EdgeWearStartup(void);
+qboolean R_EdgeWearCompiled(void);
+qboolean R_EdgeWearWanted(void);
+qboolean R_EdgeWearActive(void);
+void RB_EdgeWearBindResult(void);
+void RB_EdgeWearEndView(void);
+void RB_EdgeWearPass(FBO_t* viewFbo);
+void RB_EdgeWearDebug(FBO_t* fbo);
 
 /* screen space reflections (tr_ssr.c) */
 void R_SsrInit(void);

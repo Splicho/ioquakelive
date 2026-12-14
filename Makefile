@@ -1471,6 +1471,7 @@ Q3R2OBJ = \
   $(B)/renderergl2/tr_sky.o \
   $(B)/renderergl2/tr_ssr.o \
   $(B)/renderergl2/tr_ao.o \
+  $(B)/renderergl2/tr_edgewear.o \
   $(B)/renderergl2/tr_sunshafts.o \
   $(B)/renderergl2/tr_surface.o \
   $(B)/renderergl2/tr_vbo.o \
@@ -1531,6 +1532,7 @@ Q3R2STRINGOBJ = \
   $(B)/renderergl2/glsl/ssr_fp.o \
   $(B)/renderergl2/glsl/ao_fp.o \
   $(B)/renderergl2/glsl/ao_vp.o \
+  $(B)/renderergl2/glsl/edgewear_fp.o \
   $(B)/renderergl2/glsl/ssr_vp.o \
   $(B)/renderergl2/glsl/ssrgbuffer_fp.o \
   $(B)/renderergl2/glsl/ssrgbuffer_vp.o \
