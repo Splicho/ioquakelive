@@ -181,6 +181,9 @@ static uniformInfo_t uniformsInfo[] =
         {"u_WaterDepthMap", GLSL_INT},
         {"u_EffectRect", GLSL_VEC4},
         {"u_EffectParams", GLSL_VEC4},
+
+        {"u_AoMap", GLSL_INT},
+        {"u_AoParams", GLSL_VEC4},
 };
 
 typedef enum {
@@ -372,6 +375,9 @@ static void GLSL_GetShaderHeader(GLenum shaderType, const GLchar* extra, char* d
 
     if (r_pbr->integer)
         Q_strcat(dest, size, "#define USE_PBR\n");
+
+    if (r_ao->integer)
+        Q_strcat(dest, size, "#define USE_AO\n");
 
     if (r_cubeMapping->integer) {
         int cubeMipSize = r_cubemapSize->integer;
@@ -916,6 +922,7 @@ void GLSL_InitGPUShaders(void) {
 
         GLSL_SetUniformInt(&tr.genericShader[i], UNIFORM_DIFFUSEMAP, TB_DIFFUSEMAP);
         GLSL_SetUniformInt(&tr.genericShader[i], UNIFORM_LIGHTMAP, TB_LIGHTMAP);
+        GLSL_SetUniformInt(&tr.genericShader[i], UNIFORM_AOMAP, AO_TMU);
 
         GLSL_FinishGPUShader(&tr.genericShader[i]);
 
@@ -1128,6 +1135,7 @@ void GLSL_InitGPUShaders(void) {
 
         GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_DIFFUSEMAP, TB_DIFFUSEMAP);
         GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_LIGHTMAP, TB_LIGHTMAP);
+        GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_AOMAP, AO_TMU);
         GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_NORMALMAP, TB_NORMALMAP);
         GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_DELUXEMAP, TB_DELUXEMAP);
         GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_SPECULARMAP, TB_SPECULARMAP);

@@ -1115,7 +1115,7 @@ The film look, depth of field, water refraction and shock waves each rewrite the
 scene, which takes an off screen render target and a scratch copy of it.
 */
 qboolean R_ScenePassWanted(void) {
-    return r_film->integer || r_dof->integer || r_waterRefraction->integer || r_shockwave->integer;
+    return r_film->integer || r_dof->integer || r_waterRefraction->integer || r_shockwave->integer || r_ao->integer;
 }
 
 void R_Register(void) {
@@ -1193,6 +1193,7 @@ void R_Register(void) {
 
     r_depthPrepass = ri.Cvar_Get("r_depthPrepass", "0", CVAR_ARCHIVE);
     r_ssao = ri.Cvar_Get("r_ssao", "0", CVAR_LATCH | CVAR_ARCHIVE);
+    R_AoInit();
 
     r_normalMapping = ri.Cvar_Get("r_normalMapping", "0", CVAR_ARCHIVE | CVAR_LATCH);
     r_specularMapping = ri.Cvar_Get("r_specularMapping", "0", CVAR_ARCHIVE | CVAR_LATCH);
@@ -1470,6 +1471,8 @@ void R_Init(void) {
 
     GLSL_InitGPUShaders();
 
+    R_AoStartup();
+
     R_InitVaos();
 
     R_InitShaders();
@@ -1516,6 +1519,7 @@ void RE_Shutdown(qboolean destroyWindow) {
         R_ShockwaveShutdown();
         R_SunShaftsShutdown();
         R_SsrShutdown();
+        R_AoShutdown();
         if (glRefConfig.framebufferObject)
             FBO_Shutdown();
         R_DeleteTextures();

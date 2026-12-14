@@ -691,6 +691,9 @@ typedef enum {
     UNIFORM_EFFECTRECT,
     UNIFORM_EFFECTPARAMS,
 
+    UNIFORM_AOMAP,
+    UNIFORM_AOPARAMS,
+
     UNIFORM_COUNT
 } uniform_t;
 
@@ -1661,6 +1664,9 @@ extern cvar_t* r_ssao;
 
 extern cvar_t* r_depthHaze;
 extern cvar_t* r_ssr;
+extern cvar_t* r_ao;
+extern cvar_t* r_aoDetail;
+extern cvar_t* r_aoMultiBounce;
 extern cvar_t* r_depthHazeAmount;
 extern cvar_t* r_depthHazeNear;
 extern cvar_t* r_depthHazeFar;
@@ -1722,7 +1728,7 @@ occlusion read the depth prepass.  Asking for either implies what it needs, so
 each works from a single switch and switching it off leaves nothing behind.
 */
 #define R_SUNLIGHT_MODE() (r_sunlightMode->integer ? r_sunlightMode->integer : (r_sunShadows->integer ? 1 : 0))
-#define R_DEPTH_PREPASS() (r_depthPrepass->integer || r_ssao->integer || r_sunShadows->integer || r_ssr->integer)
+#define R_DEPTH_PREPASS() (r_depthPrepass->integer || r_ssao->integer || r_sunShadows->integer || r_ssr->integer || r_ao->integer)
 extern cvar_t* r_shadowFilter;
 extern cvar_t* r_shadowBlur;
 extern cvar_t* r_shadowMapSize;
@@ -2293,6 +2299,17 @@ void RB_Shockwaves(FBO_t* fbo, ivec4_t box);
 void R_SunShaftsInit(void);
 void R_SunShaftsShutdown(void);
 void RB_SunShafts(FBO_t* fbo, ivec4_t box);
+
+/* ambient occlusion (tr_ao.c) */
+#define AO_TMU 7 /* the main pass reads the occlusion here; bound again before each draw */
+void R_AoInit(void);
+void R_AoShutdown(void);
+void R_AoStartup(void);
+qboolean R_AoActive(void);
+void RB_AoBindResult(void);
+void RB_AoEndView(void);
+void RB_AoPass(FBO_t* viewFbo);
+void RB_AoDebug(FBO_t* fbo);
 
 /* screen space reflections (tr_ssr.c) */
 void R_SsrInit(void);

@@ -928,6 +928,9 @@ const void* RB_DrawSurfs(const void* data) {
                 RB_InstantQuad2(quadVerts, texCoords);
             }
 
+            // ambient occlusion for the main pass, main view only
+            RB_AoPass(oldFbo);
+
             // the material pass of the screen space reflections, main view only
             RB_SsrMaterialPass(cmd->drawSurfs, cmd->numDrawSurfs, oldFbo);
         }
@@ -993,6 +996,8 @@ const void* RB_DrawSurfs(const void* data) {
         if (cubemap && cubemap->image)
             qglGenerateTextureMipmapEXT(cubemap->image->texnum, GL_TEXTURE_CUBE_MAP);
     }
+
+    RB_AoEndView();
 
     backEnd.viewParms.isMirror = qfalse;
     backEnd.viewParms.flags = 0;
@@ -1274,6 +1279,7 @@ const void* RB_PostProcess(const void* data) {
     }
     RB_SunShafts(srcFbo, srcBox);
     RB_DepthHaze(srcFbo, srcBox);
+    RB_AoDebug(srcFbo);
 
     if (srcFbo) {
         if (r_hdr->integer && (r_toneMap->integer || r_forceToneMap->integer)) {
