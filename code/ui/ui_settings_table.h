@@ -51,6 +51,8 @@ static const stOption_t stOpts_cg_smoke[] = {{"Classic", "0"}, {"Lit Particles",
 static const stOption_t stOpts_r_smokevolumequality[] = {{"Low", "1"}, {"Medium", "2"}, {"High", "3"}};
 static const stOption_t stOpts_r_sunshafts[] = {{"Off", "0"}, {"Shadow Traced", "1"}, {"Screen Space", "2"}};
 static const stOption_t stOpts_cg_gore[] = {{"Off", "0"}, {"Light", "1"}, {"Heavy", "2"}};
+static const stOption_t stOpts_r_lava[] = {{"Original", "0"}, {"Flowing Crust", "1"}, {"Crust + Bubbles", "2"}, {"Simulated Crust", "3"}};
+static const stOption_t stOpts_r_lavalook[] = {{"No Crust", "1"}, {"Drifting Floes", "2"}, {"Half Crusted", "3"}};
 static const stOption_t stOpts_r_ao[] = {{"Off", "0"}, {"Game (Half Res)", "1"}, {"Capture (Full Res)", "2"}};
 static const stOption_t stOpts_r_dlightmode[] = {{"Classic", "0"}, {"Per Pixel", "1"}, {"Per Pixel + Shadows", "2"}};
 static const stOption_t stOpts_r_sunshadows[] = {{"Off", "0"}, {"Maps Built For It", "1"}, {"Any Map With A Sun", "2"}};
@@ -444,7 +446,15 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_VIDEO, "Explosion Lights", "cg_lightFx", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Coloured explosion lights with a hot flash that cools as it fades, and a faint glow over players. Needs Dynamic Light.", 0},
     {ST_TAB_VIDEO, "Shock Waves", "r_shockwave", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_effectmode, 3, "Bend the view in an expanding ring around explosions and rail impacts. The first time you enable it, press Apply video settings.", 1, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Sun Shafts", "r_sunShafts", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_r_sunshafts, 3, "Soft beams of sunlight in the air. Shadow Traced follows Sun Shadows when they are drawn, else falls back to Screen Space.", 1, "cl_renderer", "opengl2"},
-    {ST_TAB_VIDEO, "Lava Heat Haze", "r_heatHaze", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_effectmode, 3, "Shimmer of the hot air over lava. The first time you enable it, press Apply video settings.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Lava & Slime", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Lava Surface", "r_lava", ST_SELECT, 0.0f, 3.0f, 0.0f, stOpts_r_lava, 4, "Modern lava: crust plates with glowing cracks that flow. Bubbles grow and burst; Simulated Crust also moves the crust of the pools.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Crust", "r_lavaLook", ST_SELECT, 1.0f, 3.0f, 0.0f, stOpts_r_lavalook, 3, "How much crust covers the modern lava.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Slime & Acid Too", "r_lavaSlime", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Draw slime and acid the modern way as well, with their own colour.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Lava Glow", "r_lavaGlow", ST_RANGE, 0.2f, 4.0f, 0.1f, NULL, 0, "Brightness of the lava's own light.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Flow Speed", "r_lavaSpeed", ST_RANGE, 0.0f, 4.0f, 0.1f, NULL, 0, NULL, 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Bubble Splashes", "cg_lavaBubbles", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Droplets, sparks and a flash where bubbles burst near you. Needs Crust + Bubbles or more.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Lava Lights", "cg_lavaLights", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Warm flickering light from the lava onto what is around it. Needs Crust + Bubbles or more.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Heat Haze", "r_heatHaze", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_effectmode, 3, "Shimmer of the hot air over lava. The first time you enable it, press Apply video settings.", 1, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Heat Haze Strength", "r_heatHazeStrength", ST_RANGE, 0.0f, 4.0f, 0.1f, NULL, 0, "How far the hot air bends the view.", 1, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Lava Smoke", "cg_lavaSmoke", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_effectmode, 3, "Smoke over lava, lit from below.", 1, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Event Effects", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1},
@@ -456,7 +466,7 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_VIDEO, "Gore", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1},
     {ST_TAB_VIDEO, "Enabled", "cg_gore", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_cg_gore, 3, "Blood spray, mist and drops on hits and gibs. Needs blood on. The options below need it too.", 0},
     {ST_TAB_VIDEO, "Blood Stain Time", "cg_goreMarkTime", ST_RANGE, 0.0f, 60000.0f, 1000.0f, NULL, 0, "Milliseconds blood marks stay, drying as they age. 0 uses the normal mark time.", 0},
-    {ST_TAB_VIDEO, "Keep Off Glass", "cg_goreMask", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Blood never paints over glass, water or the holes of grates.", 0},
+    {ST_TAB_VIDEO, "Keep Off Glass", "cg_goreMask", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_effectmode, 3, "Blood never paints over glass, water or the holes of grates. Demos Only keeps it off while you play.", 0},
     {ST_TAB_VIDEO, "Blood Runs", "cg_goreRun", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Blood crawls down walls, pools on floors and drips from ceilings.", 1},
     {ST_TAB_VIDEO, "Blood in Water", "cg_goreWater", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Blood that reaches water spreads as dark red clouds.", 1},
     {ST_TAB_VIDEO, "Materials & Reflections", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1, "cl_renderer", "opengl2"},
@@ -519,6 +529,8 @@ static const struct {
 } stLateCvars[] = {
     {"cg_lightFx", "0"},
     {"cg_lavaSmoke", "0"},
+    {"cg_lavaBubbles", "1"},
+    {"cg_lavaLights", "1"},
     {"cg_eventFxTeleport", "0"},
     {"cg_eventFxImpacts", "0"},
     {"cg_eventFxRail", "0"},
