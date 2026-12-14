@@ -108,17 +108,27 @@ Floe LavaFloe(vec2 p, float px, float threshold)
 	// the crust is thin and hot along the edge of each floe
 	f.rim = 1.0 - smoothstep(gap, gap + 0.22, edge);
 
-	// glowing pores and a net of fine cracks in the crust
-	vec2 id2;
-	vec2 G = Voronoi(p / 4.0 + rag * 2.0 + id * 5.0, id2);
-	float hedge = G.y - G.x;
-	float haa = fwidth(hedge) + px / 4.0 * 0.5;
-	float fine = (1.0 - smoothstep(0.02, 0.06 + haa, hedge)) * (1.0 - smoothstep(0.5, 1.5, px));
-	f.pores = max(smoothstep(0.72, 0.92, Noise(p / 2.7 + id * 7.0)) * smoothstep(0.35, 0.8, Noise(p / 13.0 + 2.0)), fine * 0.6 * Hash12(id2 + 1.7));
+	// glowing pores and a net of fine cracks in the crust; the cracks are
+	// gone from 1.5 units a pixel on (fine is 0 there), so their Voronoi
+	// only runs below that.  The test has a margin of the pixel's quad
+	// (fwidth): every neighbour of a pixel that needs the cracks runs it
+	// too, which keeps fwidth(hedge) defined.
+	f.pores = smoothstep(0.72, 0.92, Noise(p / 2.7 + id * 7.0)) * smoothstep(0.35, 0.8, Noise(p / 13.0 + 2.0));
+	if (px - 2.0 * fwidth(px) < 1.5)
+	{
+		vec2 id2;
+		vec2 G = Voronoi(p / 4.0 + rag * 2.0 + id * 5.0, id2);
+		float hedge = G.y - G.x;
+		float haa = fwidth(hedge) + px / 4.0 * 0.5;
+		float fine = (1.0 - smoothstep(0.02, 0.06 + haa, hedge)) * (1.0 - smoothstep(0.5, 1.5, px));
+		f.pores = max(f.pores, fine * 0.6 * Hash12(id2 + 1.7));
+	}
 
-	// rough, clinkery relief
+	// rough, clinkery relief (the fine noise only where lod is not 0)
 	float lod = 1.0 - smoothstep(0.25, 0.7, px);
-	float rough = Fbm(p / 3.0 + id * 3.0, px / 3.0, 4) + 0.3 * lod * Noise(p / 1.3);
+	float rough = Fbm(p / 3.0 + id * 3.0, px / 3.0, 4);
+	if (lod > 0.0)
+		rough += 0.3 * lod * Noise(p / 1.3);
 	f.height = f.crust * smoothstep(gap, gap + 0.35, edge) * (1.0 + 3.0 * rough) * (1.0 - 0.7 * f.pores);
 	return f;
 }
