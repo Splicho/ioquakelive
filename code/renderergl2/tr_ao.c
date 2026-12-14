@@ -31,7 +31,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // against floors and the floor under a player darken; a lit wall does not
 // turn grey.
 //
-//   1. the depth, linear, at half resolution (r_ao 1) or full (r_ao 2),
+//   1. the depth, linear, at half resolution (r_ao 1) or full (r_ao 2), and
+//      4 mips of it, for the far steps of the trace (XeGTAO),
 //   2. GTAO: a few slices per pixel, horizon search within r_aoRadius world
 //      units, cosine weighted visible arc against a normal rebuilt from the
 //      depth; slice angles and steps jittered by a blue noise tile that
@@ -98,6 +99,7 @@ enum {
 
 enum {
     AOP_DEPTH,
+    AOP_DEPTH_MIP,
     AOP_TRACE,
     AOP_TEMPORAL,
     AOP_BLUR,
@@ -107,7 +109,7 @@ enum {
 };
 
 static const char* aoPassDefines[AOP_COUNT] = {
-    "#define PASS_DEPTH\n", "#define PASS_TRACE\n", "#define PASS_TEMPORAL\n",
+    "#define PASS_DEPTH\n", "#define PASS_DEPTH_MIP\n", "#define PASS_TRACE\n", "#define PASS_TEMPORAL\n",
     "#define PASS_BLUR\n", "#define PASS_UPSAMPLE\n", "#define PASS_SHOW\n"};
 
 typedef struct {
@@ -121,6 +123,11 @@ typedef struct {
 } aoTarget_t;
 
 #define AO_NOISE_SIZE 64
+#define AO_DEPTH_MIPS 5 // levels of the depth pyramid, the full trace resolution included
+// the outer share of the radius over which an occluder fades out: the inner
+// 40% count in full, so the gradient out of a corner reaches across most of
+// the radius instead of thinning from the first unit (FX-19 faded over all of it)
+#define AO_FALLOFF 0.6f
 #define AO_MAX_SPHERES 16
 #define AO_QUERIES 4
 #define AO_SAMPLES 256
@@ -131,8 +138,9 @@ static struct {
     GLuint vao, noiseTex;
     aoUniform4fv_t uniform4fv;
 
-    // trace resolution: linear depth, the trace, the history pair, blur scratch
+    // trace resolution: linear depth (with its mips), the trace, the history pair, blur scratch
     aoTarget_t depth, trace, history[2], blur;
+    FBO_t depthMips[AO_DEPTH_MIPS]; // 1 and up: the mips of depth, each to draw into
     // full resolution: what the main pass reads
     aoTarget_t result;
     int width, height, traceWidth, traceHeight, scale;
@@ -461,6 +469,15 @@ static void AO_DeleteTarget(aoTarget_t* t) {
 }
 
 static void AO_DeleteTargets(void) {
+    int i;
+
+    for (i = 1; i < AO_DEPTH_MIPS; i++) {
+        if (glState.currentFBO == &ao.depthMips[i])
+            FBO_Bind(NULL);
+        if (ao.depthMips[i].frameBuffer)
+            qglDeleteFramebuffers(1, &ao.depthMips[i].frameBuffer);
+    }
+    Com_Memset(ao.depthMips, 0, sizeof(ao.depthMips));
     AO_DeleteTarget(&ao.depth);
     AO_DeleteTarget(&ao.trace);
     AO_DeleteTarget(&ao.history[0]);
@@ -492,6 +509,39 @@ static qboolean AO_NewTarget(aoTarget_t* t, const char* name, int w, int h, GLin
     return qtrue;
 }
 
+/*
+The mips of the depth: levels 1 and up of its texture, each with a
+framebuffer of its own.  A level is drawn from the one above it, with the
+texture's base and max level narrowed to that one, so it is never read and
+written at once.
+*/
+static qboolean AO_NewDepthMips(int w, int h) {
+    int i;
+
+    for (i = 1; i < AO_DEPTH_MIPS; i++) {
+        qglTextureImage2DEXT(ao.depth.tex, GL_TEXTURE_2D, i, GL_R32F, MAX(1, w >> i), MAX(1, h >> i), 0, GL_RED, GL_FLOAT, NULL);
+    }
+    qglTextureParameteriEXT(ao.depth.tex, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);
+    qglTextureParameteriEXT(ao.depth.tex, GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
+    qglTextureParameteriEXT(ao.depth.tex, GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, AO_DEPTH_MIPS - 1);
+
+    for (i = 1; i < AO_DEPTH_MIPS; i++) {
+        FBO_t* f = &ao.depthMips[i];
+
+        Com_sprintf(f->name, sizeof(f->name), "_aoDepthMip%d", i);
+        f->index = -1;
+        f->width = MAX(1, w >> i);
+        f->height = MAX(1, h >> i);
+        qglGenFramebuffers(1, &f->frameBuffer);
+        qglNamedFramebufferTexture2DEXT(f->frameBuffer, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ao.depth.tex, i);
+        if (qglCheckNamedFramebufferStatusEXT(f->frameBuffer, GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            ri.Printf(PRINT_WARNING, "ao target %s incomplete: ambient occlusion off\n", f->name);
+            return qfalse;
+        }
+    }
+    return qtrue;
+}
+
 static qboolean AO_EnsureTargets(void) {
     int w, h, scale, tw, th;
 
@@ -512,7 +562,7 @@ static qboolean AO_EnsureTargets(void) {
     tw = MAX(1, (w + scale - 1) / scale);
     th = MAX(1, (h + scale - 1) / scale);
 
-    if (!AO_NewTarget(&ao.depth, "_aoDepth", tw, th, GL_R32F, GL_RED, GL_FLOAT) ||
+    if (!AO_NewTarget(&ao.depth, "_aoDepth", tw, th, GL_R32F, GL_RED, GL_FLOAT) || !AO_NewDepthMips(tw, th) ||
         !AO_NewTarget(&ao.trace, "_aoTrace", tw, th, GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT) ||
         !AO_NewTarget(&ao.history[0], "_aoHistory0", tw, th, GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT) ||
         !AO_NewTarget(&ao.history[1], "_aoHistory1", tw, th, GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT) ||
@@ -602,11 +652,15 @@ static void AO_TimerEnd(void) {
     ao.queryIndex = (ao.queryIndex + 1) % AO_QUERIES;
 }
 
-static void AO_Draw(aoTarget_t* t) {
-    FBO_Bind(&t->fbo);
-    qglViewport(0, 0, t->fbo.width, t->fbo.height);
-    qglScissor(0, 0, t->fbo.width, t->fbo.height);
+static void AO_DrawFbo(FBO_t* fbo) {
+    FBO_Bind(fbo);
+    qglViewport(0, 0, fbo->width, fbo->height);
+    qglScissor(0, 0, fbo->width, fbo->height);
     qglDrawArrays(GL_TRIANGLES, 0, 3);
+}
+
+static void AO_Draw(aoTarget_t* t) {
+    AO_DrawFbo(&t->fbo);
 }
 
 /*
@@ -707,9 +761,9 @@ cube map face.
 */
 void RB_AoPass(FBO_t* viewFbo) {
     vec3_t right, up, forward;
-    float tanX, tanY, zFar, zNear, maxPixels;
+    float tanX, tanY, zFar, zNear, maxPixels, radius;
     float spheres[AO_MAX_SPHERES * 4];
-    int numSpheres, slices, steps, cur, prev, quality;
+    int numSpheres, slices, steps, cur, prev, quality, i;
     qboolean timing, temporal;
     aoProgram_t* p;
 
@@ -758,22 +812,39 @@ void RB_AoPass(FBO_t* viewFbo) {
         AO_SetVec4((prog), AOU_TEXSIZE, (inW), (inH), (outW), (outH));              \
     } while (0)
 
-    /* 1: linear depth at the trace resolution */
+    /* 1: linear depth at the trace resolution, and its mips */
+    radius = Com_Clamp(8.0f, 256.0f, r_aoRadius->value);
     p = &ao.programs[AOP_DEPTH];
     AO_COMMON(p, ao.width, ao.height, ao.traceWidth, ao.traceHeight);
     AO_SetVec4(p, AOU_PARAMS, ao.scale == 2 ? 1.0f : 0.0f, 0, 0, 0);
     AO_Draw(&ao.depth);
 
-    /* 2: GTAO */
-    slices = quality == 2 ? 4 : 2;
-    steps = quality == 2 ? 10 : 6;
-    maxPixels = 0.2f * ao.traceHeight;
+    p = &ao.programs[AOP_DEPTH_MIP];
+    GL_UseProgram(p->program);
+    AO_SetVec4(p, AOU_PARAMS, radius, 0, 0, 0);
     AO_Bind(AOTMU_INPUT, ao.depth.tex);
+    for (i = 1; i < AO_DEPTH_MIPS; i++) {
+        qglTextureParameteriEXT(ao.depth.tex, GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, i - 1);
+        qglTextureParameteriEXT(ao.depth.tex, GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, i - 1);
+        AO_DrawFbo(&ao.depthMips[i]);
+    }
+    qglTextureParameteriEXT(ao.depth.tex, GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
+    qglTextureParameteriEXT(ao.depth.tex, GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, AO_DEPTH_MIPS - 1);
+
+    /* 2: GTAO */
+    slices = quality == 2 ? 3 : 2;
+    steps = quality == 2 ? 10 : 8;
+    // the radius on screen is bounded only near the camera: at a fifth of the
+    // height (FX-19) every corner closer than ~700 units had its world radius
+    // cut down, to a few units right in front of the player.  The mips keep
+    // the long steps cheap.
+    maxPixels = 0.5f * ao.traceHeight;
     p = &ao.programs[AOP_TRACE];
     AO_COMMON(p, ao.traceWidth, ao.traceHeight, ao.traceWidth, ao.traceHeight);
-    AO_SetVec4(p, AOU_PARAMS, Com_Clamp(8.0f, 256.0f, r_aoRadius->value), (float)slices, (float)steps, maxPixels);
+    AO_SetVec4(p, AOU_PARAMS, radius, (float)slices, (float)steps, maxPixels);
     // R2 sequence: every frame a new, evenly spread shift of the noise
-    AO_SetVec4(p, AOU_PARAMS2, fmodf(ao.frame * 0.7548776662f, 1.0f), fmodf(ao.frame * 0.5698402910f, 1.0f), 1.0f, 0);
+    AO_SetVec4(p, AOU_PARAMS2, fmodf(ao.frame * 0.7548776662f, 1.0f), fmodf(ao.frame * 0.5698402910f, 1.0f),
+               AO_FALLOFF, ao.scale == 2 ? 2.3f : 3.3f);
     AO_Draw(&ao.trace);
 
     /* 3: temporal accumulation */
@@ -782,7 +853,6 @@ void RB_AoPass(FBO_t* viewFbo) {
     {
         vec3_t delta;
         float m[3][4];
-        int i;
 
         VectorSubtract(backEnd.viewParms.or.origin, ao.prevOrigin, delta);
         for (i = 0; i < 3; i++) {

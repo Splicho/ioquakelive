@@ -4,6 +4,7 @@
 // PASS_DEPTH     the prepass depth, linear (view distance), at the trace
 //                resolution: half (r_ao 1, the nearest of each 2x2) or full
 //                (r_ao 2).
+// PASS_DEPTH_MIP the mips of that depth, 4 more levels, for the far steps.
 // PASS_TRACE     per pixel, a few slices around the view vector; on each the
 //                highest horizon on both sides within a world space radius,
 //                and the cosine weighted visible arc between them, against
@@ -113,9 +114,32 @@ void main()
 }
 #endif
 
+#if defined(PASS_DEPTH_MIP)
+// u_Input: the depth pyramid, its base level set to the level above this one
+// u_Params.x: radius (world units)
+// The mips of the depth, for the far steps of the trace (XeGTAO): the mean
+// of the 2x2 below, each weighted by how near it is to the farthest of them,
+// so a foreground edge does not spread over what is behind it (halos).
+void main()
+{
+	ivec2 q = ivec2(gl_FragCoord.xy) * 2;
+	ivec2 last = textureSize(u_Input, 0) - 1;
+	float a = texelFetch(u_Input, min(q, last), 0).r;
+	float b = texelFetch(u_Input, min(q + ivec2(1, 0), last), 0).r;
+	float c = texelFetch(u_Input, min(q + ivec2(0, 1), last), 0).r;
+	float d = texelFetch(u_Input, min(q + ivec2(1, 1), last), 0).r;
+	float far = max(max(a, b), max(c, d));
+	float range = 0.75 * u_Params.x;
+	vec4 w = clamp(1.0 - (far - vec4(a, b, c, d)) / range, 0.0, 1.0);
+	out_Color = vec4(dot(w, vec4(a, b, c, d)) / dot(w, vec4(1.0)), 0.0, 0.0, 1.0);
+}
+#endif
+
 #if defined(PASS_TRACE)
-// u_Params:  x radius (world units), y slices, z steps per side, w largest radius in pixels
-// u_Params2: xy noise shift of this frame, z falloff share of the radius
+// u_Input: the depth pyramid
+// u_Params:  x radius (world units), y slices, z most steps per side, w largest radius in pixels
+// u_Params2: xy noise shift of this frame, z falloff share of the radius, w mip bias:
+//            a step reads mip floor(log2(its offset in pixels) - bias), 0 to 4
 float Fetch(ivec2 p)
 {
 	return texelFetch(u_Input, clamp(p, ivec2(0), ivec2(u_TexSize.xy) - 1), 0).r;
@@ -125,6 +149,18 @@ vec3 Position(ivec2 p)
 {
 	vec2 c = clamp(vec2(p), vec2(0.0), u_TexSize.xy - 1.0);
 	return ViewPosition((c + 0.5) / u_TexSize.xy, Fetch(p));
+}
+
+// a sample offset from the pixel, at the centre of the pixel it falls in;
+// its depth from a coarser mip the farther it is, so the far steps stay in
+// the cache.  w is 0 off screen: what is not on screen occludes nothing (the
+// border pixel repeated would read as a wall at the edge of the screen).
+vec4 Sample(vec2 pos, int mip)
+{
+	vec2 c = floor(pos) + 0.5;
+	ivec2 cell = min(ivec2(c) >> mip, textureSize(u_Input, mip) - 1);
+	float inside = all(greaterThanEqual(c, vec2(0.0))) && all(lessThan(c, u_TexSize.xy)) ? 1.0 : 0.0;
+	return vec4(ViewPosition(c / u_TexSize.xy, texelFetch(u_Input, max(cell, ivec2(0)), mip).r), inside);
 }
 
 void main()
@@ -168,16 +204,19 @@ void main()
 		radiusPixels = u_Params.w;
 	}
 
+	// full weight up to the start of the falloff, then a smooth step to 0
 	float falloffRange = u_Params2.z * radius;
 	float falloffMul = -1.0 / falloffRange;
-	float falloffAdd = (radius - falloffRange) / falloffRange + 1.0;
+	float falloffAdd = radius / falloffRange;
 
 	vec2 noise = fract(texelFetch(u_Noise, p & 63, 0).rg + u_Params2.xy);
 
 	int slices = int(u_Params.y);
-	int steps = int(u_Params.z);
+	// a small radius on screen needs few steps
+	int steps = int(clamp(radiusPixels / 6.0, 3.0, u_Params.z));
 	float minStep = 1.3 / radiusPixels;
 	float visibility = 0.0;
+	vec2 center = vec2(p) + 0.5;
 
 	for (int s = 0; s < slices; s++)
 	{
@@ -200,11 +239,13 @@ void main()
 		{
 			float t = (float(j) + fract(noise.y + float(j) * 0.618034)) / float(steps);
 			t = t * t + minStep;
-			vec2 offset = round(omega * t * radiusPixels);
-			ivec2 o = ivec2(offset);
+			vec2 offset = omega * t * radiusPixels;
+			int mip = int(clamp(log2(length(offset)) - u_Params2.w, 0.0, 4.0));
 
-			vec3 d0 = Position(p + o) - P;
-			vec3 d1 = Position(p - o) - P;
+			vec4 s0 = Sample(center + offset, mip);
+			vec4 s1 = Sample(center - offset, mip);
+			vec3 d0 = s0.xyz - P;
+			vec3 d1 = s1.xyz - P;
 			float l0 = length(d0), l1 = length(d1);
 			float c0 = dot(d0, V) / max(l0, 1e-4);
 			float c1 = dot(d1, V) / max(l1, 1e-4);
@@ -212,8 +253,8 @@ void main()
 			// ends, so the gradient out of a corner fades with no edge
 			float w0 = clamp(l0 * falloffMul + falloffAdd, 0.0, 1.0);
 			float w1 = clamp(l1 * falloffMul + falloffAdd, 0.0, 1.0);
-			w0 = w0 * w0 * (3.0 - 2.0 * w0);
-			w1 = w1 * w1 * (3.0 - 2.0 * w1);
+			w0 = w0 * w0 * (3.0 - 2.0 * w0) * s0.w;
+			w1 = w1 * w1 * (3.0 - 2.0 * w1) * s1.w;
 
 			h0 = max(h0, mix(low0, c0, w0));
 			h1 = max(h1, mix(low1, c1, w1));
