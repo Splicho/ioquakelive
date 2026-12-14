@@ -66,6 +66,68 @@ Cost controls (archived; a budget of 0 follows cg_goreQuality):
 | `r_fluidStats` | 0 (not saved) | 1: GPU time of the copy, stain, drop and mist passes once a second (average and worst); 2: every frame |
 | `r_fluidSkip` | 0 (not saved) | debug: 1 no stains, 2 no drops, 4 no mist |
 
+## Rail beam light (FX-24)
+
+`cg_lightFxRailBeam` (default `0`, archived; needs `cg_lightFx 1`) makes a rail
+beam light its whole length in the shooter's rail colour (the forced
+weapon/enemy colour when one is set, else `color1`) for the beam's life, and
+fade with it. `> 0` scales the level (`1` is the tuned value). It works live:
+`0` puts out beams already in the air, and turning it on lights them, so a
+still can compare the same frame. A black rail (index 27, or a forced black
+colour) gives no light. The impact keeps its own flash (`cg_lightFxRail`).
+
+- Dynamic lights are points, so a beam is a row of them at fixed places
+  (`cg_lightfx.c`, `lfxBeam_t`, 16 beams): one per 224 units, at most 8, each
+  `1.3 x` the spacing wide (150..400 units). GL2's dlight falloff is flat to
+  ~0.58 r, so the pools merge into an even band on a wall or floor 0..100
+  units away (measured: no visible hot spots or gaps on blackcathedral).
+  A capsule light was not used: GL2 draws dlights as a forward pass per
+  surface and the smoke and sun-shaft shaders only take point lights.
+- Level over age: attack 0.6 -> 1 in 16 ms, a white-hot flash
+  (`exp(-age / 45 ms)`, rail colour mixed 55 % towards white) over a body that
+  falls smoothly (`(1-u)^2 (1+2u)`, u = age / `cg_railTrailTime`) to zero just
+  as `LE_FADE_RGB` ends the beam. Per-light level 0.55; radius grows 15 % with
+  the flash. It follows `cg_railTrailTime`, not `cg_lightFxDuration`.
+- Rank 1.8 in the frame's ranking (explosions 2.0, missiles 1.5, players 1.0).
+  Beams fired along the same path share their light (same equaliser as
+  explosions) instead of stacking.
+- `CG_LightFxFlush` (all cg_lightFx lights): the budget edge (`cg_lightFxMax`)
+  has a soft knee. A light fades with its score's margin over the first light
+  left out, full at 1.6 x that score, but the knee never reaches above the
+  light 4 places over the edge (`max / 4`, 1..4): when many lights weigh about
+  the same (two beams, rocket spam) only the last few places fade, the top of
+  the budget stays full. The edge rises at once and eases back down over
+  ~150 ms. Under the budget nothing changes. Checked: 8..28 looping rocket
+  lights at `cg_lightFxMax 16` never get darker as more are added, and stay
+  steady frame to frame at 17.
+- `tr_smoke.c` `Smoke_SetDlights` (both `cg_smoke 1` particles and `cg_smoke 2`
+  volume take 16 dlights): the scene's dlights are ranked by what they give
+  the smoke (brightness, reach into the smoke's bounds: the puffs drawn this
+  frame, or the active volume) and those that cannot reach it are left out,
+  with the same 4-place soft knee at the 16 cap. A rail beam visibly tints
+  nearby smoke in both modes.
+- GL1 / Vulkan: the same point lights through their classic dlights; they
+  work but are much fainter (colour capped at 1, projected dlight model).
+
+`lightfxtest <n> beam` puts `n` (1..16) looping beams side by side from the
+view to where it looks, staggered through their life, in your `color1`, at
+`cg_lightFxRailBeam` (or 1 when it is 0); `lightfxtest 0` clears. Combine with
+`lightfxstats reset` / `lightfxstats` to measure.
+
+Cost (RTX 4070, 2560x1440, enhanced GL2 set, MSAA 8, `cg_lightFxMax 16`, frozen
+demo frame on blackcathedral; `com_maxfpsUnfocused 0`, two runs each):
+
+| case | avg frame | fastest half |
+|---|---|---|
+| cg_lightFx 1, no beams (16 lights already) | 4.8-5.1 ms | 3.7-4.4 ms |
+| 4 looping beams | 5.1-5.2 ms | 4.1-4.3 ms |
+| 16 looping beams (budget all beam lights, ~290 u each) | 6.2 ms | 5.9-6.0 ms |
+| 16 beams, `cg_lightFxMax 32` | 6.1-6.3 ms | 5.9-6.0 ms |
+
+The GPU cost is the dlight passes: the budget caps how many, wide beam lights
+touch more surfaces than the halos they replace. CPU: at most 16 x 8 lights
+and a 16-beam equaliser per light, negligible.
+
 ## Ambient particles and the `particle` command (FX-01)
 
 Ambient particles (`cg_ambientParticles`, code/cgame/cg_ambient.c) are defined
