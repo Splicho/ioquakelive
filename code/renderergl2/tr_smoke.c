@@ -2765,15 +2765,16 @@ hold more (a rail beam alone is a row of up to eight), so they are ranked by
 what they give the smoke: brightness, and how far their sphere reaches into
 the box that holds it (mins/maxs; empty: any box).  The ones that cannot reach
 it are left out, which also spares the shaders' loop.  Near the cap the last
-ones fade with their rank's margin over the first one left out, the same soft
-knee as cg_lightFx, so a light crossing the cap does not pop in the smoke.
+ones fade with their score's margin over the first one left out (at most the
+last four places), the same soft knee as cg_lightFx, so a light crossing the
+cap does not pop in the smoke.
 */
 static void Smoke_SetDlights(const smokeProgram_t* p, const vec3_t mins, const vec3_t maxs, qboolean bounded) {
     vec4_t dl[SMOKE_MAX_DLIGHTS], dc[SMOKE_MAX_DLIGHTS];
     float score[MAX_DLIGHTS];
     int order[MAX_DLIGHTS];
     int i, j, n = 0, numDl = 0;
-    float cut;
+    float cut, knee;
 
     for (i = 0; i < backEnd.refdef.num_dlights && i < MAX_DLIGHTS; i++) {
         const dlight_t* d = &backEnd.refdef.dlights[i];
@@ -2804,16 +2805,24 @@ static void Smoke_SetDlights(const smokeProgram_t* p, const vec3_t mins, const v
         n++;
     }
 
+    // the knee: 0.6 times the cut wide, but never above the light four
+    // places over it, so many lights of about the same weight do not all dim
     cut = n > SMOKE_MAX_DLIGHTS ? score[SMOKE_MAX_DLIGHTS] : 0.0f;
+    knee = cut > 0.0f ? MIN(0.6f * cut, score[SMOKE_MAX_DLIGHTS - 4] - cut) : 0.0f;
     for (i = 0; i < n && numDl < SMOKE_MAX_DLIGHTS; i++) {
         const dlight_t* d = &backEnd.refdef.dlights[order[i]];
         float f = 1.0f;
 
         if (cut > 0.0f) {
-            f = Com_Clamp(0.0f, 1.0f, (score[i] / cut - 1.0f) / 0.6f);
-            f = f * f * (3.0f - 2.0f * f);
+            f = score[i] - cut;
             if (f <= 0.0f)
                 continue;
+            if (f < knee) {
+                f /= knee;
+                f = f * f * (3.0f - 2.0f * f);
+            } else {
+                f = 1.0f;
+            }
         }
         VectorCopy(d->origin, dl[numDl]);
         dl[numDl][3] = d->radius;

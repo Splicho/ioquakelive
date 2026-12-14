@@ -103,7 +103,7 @@ typedef struct {
     qboolean hold; // lightfxtest: loop forever
     int startTime;
     float life;  // ms: the beam's visible life
-    float scale; // cvar product, taken when it fired
+    float scale; // lightfxtest level (live beams follow cg_lightFxRailBeam)
     vec3_t start, dir;
     float length;
     int numSamples;
@@ -286,13 +286,20 @@ two of about the same weight can swap every frame.  So the lights near the
 edge fade with how far they are above it (a soft knee), which reaches zero
 just where a light leaves, and the edge itself rises at once but falls back
 slowly when lights go, so the ones that were held down brighten smoothly.
+
+The knee is LFX_KNEE times the edge wide, but never reaches above the light
+LFX_KNEE_SLOTS places over the edge: when many lights weigh about the same
+(two rail beams side by side, rocket spam) a knee by ratio alone would dim
+nearly all of them; this way the top of the budget always stays full and
+only its last few places fade.
 */
-#define LFX_KNEE 0.6f     // lights 1.6 times the edge and above are full
+#define LFX_KNEE 0.6f       // lights 1.6 times the edge and above are full
+#define LFX_KNEE_SLOTS 4    // at most the last 4 places of the budget fade
 #define LFX_CUT_EASE 150.0f // ms
 
 static void CG_LightFxFlush(void) {
-    int i, n, max, dt;
-    float target;
+    int i, n, max, dt, slots;
+    float target, knee;
 
     n = lfx_numOut;
     max = cg_lightFxMax.integer > 0 ? cg_lightFxMax.integer : 0;
@@ -310,16 +317,30 @@ static void CG_LightFxFlush(void) {
     if (n > max) {
         n = max;
     }
+    knee = LFX_KNEE * lfx_cut;
+    slots = max / 4 < LFX_KNEE_SLOTS ? max / 4 : LFX_KNEE_SLOTS;
+    if (slots < 1) {
+        slots = 1;
+    }
+    if (lfx_cut > 0.0f && n > slots) {
+        // the light `slots` places above the edge is full
+        float top = lfx_out[n - slots].score - lfx_cut;
+
+        if (top < knee) {
+            knee = top;
+        }
+    }
     for (i = 0; i < n; i++) {
         lfxOut_t* o = &lfx_out[i];
-        float f = 1.0f;
+        float f;
 
         if (lfx_cut > 0.0f) {
-            f = (o->score / lfx_cut - 1.0f) / LFX_KNEE;
+            f = o->score - lfx_cut;
             if (f <= 0.0f) {
                 continue;
             }
-            if (f < 1.0f) {
+            if (f < knee) {
+                f /= knee;
                 f = f * f * (3.0f - 2.0f * f);
                 VectorScale(o->color, f, o->color);
             }
@@ -551,19 +572,23 @@ the impact.  The impact keeps its own flash (CG_LightFxImpact).
 */
 void CG_LightFxRailBeam(const vec3_t start, const vec3_t end, const float* railColor) {
     lfxBeam_t* b;
-    float scale;
 
-    if (!CG_LightFxOn() || cg_lightFxRailBeam.value <= 0.0f) {
+    // kept even while cg_lightFxRailBeam is 0, so turning it on lights the
+    // beams already in the air (and stills can compare the same frame)
+    if (!CG_LightFxOn()) {
         return;
     }
-    scale = cg_lightFxRailBeam.value;
+    // a black rail gives no light
+    if (railColor && railColor[0] < 0.01f && railColor[1] < 0.01f && railColor[2] < 0.01f) {
+        return;
+    }
     b = CG_LightFxBeamAlloc();
     memset(b, 0, sizeof(*b));
     b->active = qtrue;
     b->startTime = cg.time;
     // The beam's own life: LE_FADE_RGB over cg_railTrailTime.
     b->life = cg_railTrailTime.value > 50.0f ? cg_railTrailTime.value : 50.0f;
-    b->scale = scale;
+    b->scale = 1.0f;
     CG_LightFxBeamSet(b, start, end, railColor);
 }
 
@@ -608,7 +633,7 @@ static void CG_LightFxBeamShade(int index, float scale) {
     body = (1.0f - u) * (1.0f - u) * (1.0f + 2.0f * u);
     flash = (float)exp(-age / 45.0f);
     attack = age < 16 ? 0.6f + 0.4f * (age / 16.0f) : 1.0f;
-    level = 0.55f * scale * b->scale * attack;
+    level = 0.55f * scale * (b->hold ? b->scale : cg_lightFxRailBeam.value) * attack;
     for (i = 0; i < 3; i++) {
         c[i] = (b->color[i] * body * (1.0f - 0.5f * flash) + b->hot[i] * flash) * level;
     }
@@ -877,7 +902,8 @@ void CG_AddLightFx(void) {
         }
     }
     for (i = 0; i < LFX_MAX_BEAMS; i++) {
-        if (lfx_beams[i].active) {
+        // the cvar works live: 0 puts out the beams already in the air
+        if (lfx_beams[i].active && (lfx_beams[i].hold || cg_lightFxRailBeam.value > 0.0f)) {
             CG_LightFxBeamShade(i, scale);
         }
     }

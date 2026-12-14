@@ -375,6 +375,13 @@ Cvars that have broken bits:
                                          brightening. (default)
                                      1 - Actual lighting, no shadows.
                                      2 - Light and shadows. (broken)
+                                     The smoke (cg_smoke 1 and 2) takes 16 of
+                                     the scene's dlights: those that give it
+                                     most (brightness and reach into the
+                                     smoke's bounds), with a soft fade at the
+                                     cap so a light crossing it does not pop.
+                                     A rail beam with cg_lightFxRailBeam is a
+                                     row of up to 8 point lights along it.
 
 *  `r_pshadowDist`                  - Virtual camera distance when creating shadowmaps for projected shadows.  Deprecated.
 
