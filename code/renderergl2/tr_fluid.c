@@ -514,7 +514,20 @@ static qboolean Fluid_InitGL(void) {
     fluid.wetTex = Fluid_NewTexture(GL_NEAREST);
     qglTextureImage2DEXT(fluid.wetTex, GL_TEXTURE_2D, 0, GL_RGBA32F, FLUID_WET_TEXELS, FLUID_MAX_WET, 0, GL_RGBA, GL_FLOAT, NULL);
 
-    qglGenQueries(FLUID_TIMERS * FLUID_PASSES, &fluid.timer[0][0]);
+    {
+        // a driver can have the entry point and still count nothing (Apple's
+        // OpenGL reports 0 bits): r_fluidStats then shows no GPU time
+        typedef void(APIENTRY * getQueryiv_t)(GLenum, GLenum, GLint*);
+        getQueryiv_t getQueryiv = (getQueryiv_t)SDL_GL_GetProcAddress("glGetQueryiv");
+        GLint bits = 0;
+
+        if (getQueryiv)
+            getQueryiv(GL_TIME_ELAPSED, 0x8864 /* GL_QUERY_COUNTER_BITS */, &bits);
+        if (bits > 0)
+            qglGenQueries(FLUID_TIMERS * FLUID_PASSES, &fluid.timer[0][0]);
+        else
+            ri.Printf(PRINT_DEVELOPER, "fluid: no GPU timer queries on this driver, r_fluidStats shows no GPU time\n");
+    }
     return qtrue;
 }
 
@@ -1135,8 +1148,10 @@ static void Fluid_Stats(void) {
     GLuint available = 0, ns = 0;
     double pass[FLUID_PASSES], total = 0.0;
 
-    // the queries of FLUID_TIMERS - 1 frames ago
-    if (fluid.timerFrame >= FLUID_TIMERS) {
+    if (!fluid.timer[0][0]) {
+        fluid.statFrames++;  // no GPU time: the counts only
+    } else if (fluid.timerFrame >= FLUID_TIMERS) {
+        // the queries of FLUID_TIMERS - 1 frames ago
         qglGetQueryObjectuiv(fluid.timer[slot][FLUID_PASSES - 1], GL_QUERY_RESULT_AVAILABLE, &available);
         if (available) {
             for (i = 0; i < FLUID_PASSES; i++) {
@@ -1157,7 +1172,13 @@ static void Fluid_Stats(void) {
     fluid.statDrops += fluid.frameDrops;
     fluid.statMist += fluid.frameMist;
     fluid.statWet += fluid.frameWet;
-    if (now - fluid.statLast >= 1000 && fluid.statFrames) {
+    if (now - fluid.statLast >= 1000 && fluid.statFrames && !fluid.timer[0][0]) {
+        ri.Printf(PRINT_ALL, "fluid: GPU time n/a (no timer queries), quality %d, per frame %d drops %d mist %d wet\n",
+                  fluid.frameQuality, fluid.statDrops / fluid.statFrames, fluid.statMist / fluid.statFrames,
+                  fluid.statWet / fluid.statFrames);
+        fluid.statFrames = fluid.statDrops = fluid.statMist = fluid.statWet = 0;
+        fluid.statLast = now;
+    } else if (now - fluid.statLast >= 1000 && fluid.statFrames) {
         ri.Printf(PRINT_ALL,
                   "fluid: %.3f ms GPU (max %.3f; copy %.3f stains %.3f drops %.3f mist %.3f), quality %d, per frame %d drops %d "
                   "mist %d wet (%d frames)\n",
@@ -1186,9 +1207,10 @@ void RB_FluidMidScene(void) {
     if (!Fluid_EnsureTargets(fluid.frameQuality >= 2 ? 1 : 2))
         return;
 
+    if (r_fluidStats->integer)
+        Fluid_Stats();
     timing = r_fluidStats->integer && fluid.timer[0][0];
     if (timing) {
-        Fluid_Stats();
         qglBeginQuery(GL_TIME_ELAPSED, fluid.timer[fluid.timerFrame % FLUID_TIMERS][0]);
     }
 
