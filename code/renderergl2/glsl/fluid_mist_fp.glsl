@@ -3,7 +3,10 @@
 // instead of cutting through them and has depth when the camera moves.
 // The integral is analytic; its density is broken up by 3D noise at the
 // ray's closest approach, and HIGH_QUALITY marches it instead, with the
-// noise at every step.  Premultiplied into the half resolution mist target.
+// noise at every step (fewer steps on a short chord).  Premultiplied into
+// the half resolution mist target.
+
+uniform sampler3D u_Noise;   // tileable value noise, an octave in each of r, g, b (tr_fluid.c)
 
 in vec3 var_World;
 flat in vec4 var_Center;
@@ -11,6 +14,16 @@ flat in vec4 var_Color;
 flat in vec4 var_Info;
 
 out vec4 out_Color;
+
+// three octaves of value noise, -1..1: the tile holds 16 cells of the first.
+// Filtering smooths the finer octaves (2 and 1 texels a cell): each is scaled
+// back to the spread of the hashed noise it replaces (std 0.37 an octave), so
+// weights 0.55, 0.3, 0.15 times 1.06, 1.18, 1.18
+float Fbm3(vec3 p)
+{
+	vec3 n = texture(u_Noise, p * 0.0625).rgb;
+	return dot(n, vec3(1.165, 0.708, 0.353)) - 1.113;
+}
 
 float Erf(float x)
 {
@@ -46,10 +59,12 @@ void main()
 	vec3 drift = vec3(0.0, 0.0, -age * (water ? 0.15 : 0.35)) + seed;
 
 #ifdef HIGH_QUALITY
-	const int STEPS = 10;
-	float dt = (t1 - t0) / float(STEPS);
+	// about one step per 0.6 sigma of chord: a ray through the middle takes
+	// 10, one that only grazes the puff or ends on a wall close behind far fewer
+	int steps = int(clamp(ceil((t1 - t0) / (0.6 * s)), 4.0, 10.0));
+	float dt = (t1 - t0) / float(steps);
 	float sum = 0.0;
-	for (int i = 0; i < STEPS; i++)
+	for (int i = 0; i < steps; i++)
 	{
 		float t = t0 + (float(i) + 0.5) * dt;
 		vec3 p = u_ViewOrigin + rd * t;

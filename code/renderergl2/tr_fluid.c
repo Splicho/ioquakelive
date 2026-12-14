@@ -47,6 +47,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 //   6. ray integrates the blood mist and the dye clouds in water: gaussian
 //      volumes, integrated analytically up to the scene depth (quality 2
 //      marches them through 3D noise), lit by the grid and dynamic lights.
+//      The noise is a tileable 3D texture made here, three octaves in three
+//      channels: one fetch where a hashed value noise took 24 hashes.
 //
 // cg_goreQuality (read here) 1: drops at half resolution, one smoothing
 // iteration; 2: full resolution, two wider iterations, screen space
@@ -75,6 +77,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #endif
 #ifndef GL_TEXTURE_3D
 #define GL_TEXTURE_3D 0x806F
+#endif
+#ifndef GL_TEXTURE_WRAP_R
+#define GL_TEXTURE_WRAP_R 0x8072
 #endif
 #ifndef GL_TEXTURE_CUBE_MAP
 #define GL_TEXTURE_CUBE_MAP 0x8513
@@ -109,9 +114,11 @@ extern const char* fallbackShader_fluid_stain_fp;
 
 typedef void(APIENTRY* fluidUniform4fv_t)(GLint, GLsizei, const GLfloat*);
 typedef void(APIENTRY* fluidBlendEquation_t)(GLenum);
+typedef void(APIENTRY* fluidTexImage3D_t)(GLenum, GLint, GLint, GLsizei, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*);
 
 static fluidUniform4fv_t fUniform4fv;
 static fluidBlendEquation_t fBlendEquation;
+static fluidTexImage3D_t fTexImage3D;
 
 #ifndef GL_FUNC_ADD
 #define GL_FUNC_ADD 0x8006
@@ -134,6 +141,7 @@ static cvar_t* cg_goreQuality;
 #define FLUID_MAX_DLIGHTS 16
 #define FLUID_TIMERS 4
 #define FLUID_PASSES 4
+#define FLUID_NOISE_SIZE 64     // the mist's noise texture, texels a side
 
 // texture units: 7 and up are private to the effects that use them
 enum {
@@ -147,7 +155,8 @@ enum {
     FTMU_GRID_DIR,
     FTMU_CUBE,
     FTMU_MASK,
-    FTMU_MIST
+    FTMU_MIST,
+    FTMU_NOISE
 };
 
 enum {
@@ -162,6 +171,7 @@ enum {
     FU_CUBE,
     FU_MASK,
     FU_MIST,
+    FU_NOISE,
     FU_MVP,
     FU_VIEWORIGIN,
     FU_VIEWFORWARD,
@@ -188,7 +198,7 @@ enum {
 
 static const char* fluidUniformNames[FU_COUNT] = {
     "u_Data", "u_SceneDepth", "u_SceneColor", "u_Fluid", "u_Thick", "u_GridAmbient", "u_GridDirected", "u_GridDir",
-    "u_Cube", "u_Mask", "u_Mist", "u_MVP", "u_ViewOrigin", "u_ViewForward", "u_ViewRight", "u_ViewUp", "u_ViewInfo",
+    "u_Cube", "u_Mask", "u_Mist", "u_Noise", "u_MVP", "u_ViewOrigin", "u_ViewForward", "u_ViewRight", "u_ViewUp", "u_ViewInfo",
     "u_Tan", "u_Rect", "u_SmallRect", "u_TexSize", "u_Dir", "u_First", "u_LightParams", "u_GridScale", "u_GridOffset",
     "u_NumDlights", "u_Dlights", "u_DlightColors", "u_CubeParams", "u_Params", "u_Clamp"};
 
@@ -244,6 +254,7 @@ static struct {
     fluidProgram_t programs[FP_COUNT];
     GLuint vao;
     GLuint dropTex, mistTex, wetTex;
+    GLuint noiseTex;
 
     // full resolution copies of the scene
     int copyWidth, copyHeight;
@@ -293,9 +304,10 @@ void R_FluidInit(void) {
 
     fUniform4fv = (fluidUniform4fv_t)SDL_GL_GetProcAddress("glUniform4fv");
     fBlendEquation = (fluidBlendEquation_t)SDL_GL_GetProcAddress("glBlendEquation");
+    fTexImage3D = (fluidTexImage3D_t)SDL_GL_GetProcAddress("glTexImage3D");
 
     ok = glRefConfig.framebufferObject && glRefConfig.framebufferBlit && qglesMajorVersion == 0 &&
-         QGL_VERSION_ATLEAST(3, 2) && r_postProcess->integer && fUniform4fv && fBlendEquation;
+         QGL_VERSION_ATLEAST(3, 2) && r_postProcess->integer && fUniform4fv && fBlendEquation && fTexImage3D;
     ri.Cvar_Set("r_fluidCaps", ok ? "1" : "0");
 }
 
@@ -353,6 +365,8 @@ void R_FluidShutdown(void) {
             qglDeleteTextures(1, &fluid.mistTex);
         if (fluid.wetTex)
             qglDeleteTextures(1, &fluid.wetTex);
+        if (fluid.noiseTex)
+            qglDeleteTextures(1, &fluid.noiseTex);
         Fluid_DeleteTargets();
         if (fluid.timer[0][0])
             qglDeleteQueries(FLUID_TIMERS * FLUID_PASSES, &fluid.timer[0][0]);
@@ -450,6 +464,7 @@ static qboolean Fluid_Link(fluidProgram_t* p, const char* name, const char* defi
     if (p->loc[FU_CUBE] >= 0) qglUniform1i(p->loc[FU_CUBE], FTMU_CUBE);
     if (p->loc[FU_MASK] >= 0) qglUniform1i(p->loc[FU_MASK], FTMU_MASK);
     if (p->loc[FU_MIST] >= 0) qglUniform1i(p->loc[FU_MIST], FTMU_MIST);
+    if (p->loc[FU_NOISE] >= 0) qglUniform1i(p->loc[FU_NOISE], FTMU_NOISE);
     return qtrue;
 }
 
@@ -466,6 +481,79 @@ static void Fluid_Vec3(const fluidProgram_t* p, int u, const vec3_t v) {
 static void Fluid_Int(const fluidProgram_t* p, int u, int v) {
     if (p->loc[u] >= 0)
         qglUniform1i(p->loc[u], v);
+}
+
+static unsigned int Fluid_Hash(int x, int y, int z, int c) {
+    unsigned int h = (unsigned int)x * 0x8DA6B343u ^ (unsigned int)y * 0xD8163841u ^ (unsigned int)z * 0xCB1AB31Fu ^
+                     (unsigned int)(c + 1) * 0x9E3779B1u;
+
+    h ^= h >> 15;
+    h *= 0x2C1B3C6Du;
+    h ^= h >> 12;
+    h *= 0x297A2D39u;
+    h ^= h >> 15;
+    return h;
+}
+
+/*
+The mist's noise: value noise like the hashed one it replaces (random values
+on a lattice, smoothstep between them), tileable, an octave in each of r, g
+and b with 16, 32 and 64 lattice cells across the tile (4, 2 and 1 texels a
+cell; trilinear filtering does the rest). The shader reads all three at once.
+*/
+static GLuint Fluid_NoiseTexture(void) {
+    const int n = FLUID_NOISE_SIZE;
+    byte* data = ri.Hunk_AllocateTempMemory(n * n * n * 4);
+    GLuint tex;
+    int c, x, y, z;
+
+    for (c = 0; c < 3; c++) {
+        int cell = 4 >> c, period = n / cell;
+
+        for (z = 0; z < n; z++) {
+            for (y = 0; y < n; y++) {
+                for (x = 0; x < n; x++) {
+                    int p[3] = {x, y, z}, i0[3], i1[3], k;
+                    float f[3], v = 0.0f;
+
+                    for (k = 0; k < 3; k++) {
+                        i0[k] = p[k] / cell;
+                        i1[k] = (i0[k] + 1) % period;
+                        f[k] = (float)(p[k] % cell) / cell;
+                        f[k] = f[k] * f[k] * (3.0f - 2.0f * f[k]);
+                    }
+                    for (k = 0; k < 8; k++) {
+                        float w = ((k & 1) ? f[0] : 1.0f - f[0]) * ((k & 2) ? f[1] : 1.0f - f[1]) *
+                                  ((k & 4) ? f[2] : 1.0f - f[2]);
+
+                        if (w > 0.0f)
+                            v += w * (Fluid_Hash((k & 1) ? i1[0] : i0[0], (k & 2) ? i1[1] : i0[1], (k & 4) ? i1[2] : i0[2], c) & 0xFFFF) /
+                                 65535.0f;
+                    }
+                    data[((z * n + y) * n + x) * 4 + c] = (byte)(v * 255.0f + 0.5f);
+                }
+            }
+        }
+    }
+    for (x = 0; x < n * n * n; x++)
+        data[x * 4 + 3] = 255;
+
+    qglGenTextures(1, &tex);
+    Fluid_Bind(FTMU_NOISE, GL_TEXTURE_3D, tex);
+    qglTextureParameteriEXT(tex, GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    qglTextureParameteriEXT(tex, GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    qglTextureParameteriEXT(tex, GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    qglTextureParameteriEXT(tex, GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    qglTextureParameteriEXT(tex, GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_REPEAT);
+    // no DSA form of glTexImage3D in the loader: the unit's binding takes it
+    // (as Smoke_Upload3D), and with real DSA the active unit goes back to 0
+    if (glRefConfig.directStateAccess)
+        qglActiveTexture(GL_TEXTURE0 + FTMU_NOISE);
+    fTexImage3D(GL_TEXTURE_3D, 0, GL_RGBA8, n, n, n, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+    if (glRefConfig.directStateAccess)
+        qglActiveTexture(GL_TEXTURE0);
+    ri.Hunk_FreeTempMemory(data);
+    return tex;
 }
 
 static qboolean Fluid_InitGL(void) {
@@ -513,6 +601,7 @@ static qboolean Fluid_InitGL(void) {
     qglTextureImage2DEXT(fluid.mistTex, GL_TEXTURE_2D, 0, GL_RGBA32F, FLUID_MIST_TEXELS, FLUID_MAX_MIST, 0, GL_RGBA, GL_FLOAT, NULL);
     fluid.wetTex = Fluid_NewTexture(GL_NEAREST);
     qglTextureImage2DEXT(fluid.wetTex, GL_TEXTURE_2D, 0, GL_RGBA32F, FLUID_WET_TEXELS, FLUID_MAX_WET, 0, GL_RGBA, GL_FLOAT, NULL);
+    fluid.noiseTex = Fluid_NoiseTexture();
 
     {
         // a driver can have the entry point and still count nothing (Apple's
@@ -1183,6 +1272,7 @@ static void Fluid_DrawMist(FBO_t* fbo, const ivec4_t box, const mat4_t mvp, cons
     Fluid_Light(p, pass);
     Fluid_Bind(FTMU_DATA, GL_TEXTURE_2D, fluid.mistTex);
     Fluid_Bind(FTMU_DEPTH, GL_TEXTURE_2D, fluid.copyDepth);
+    Fluid_Bind(FTMU_NOISE, GL_TEXTURE_3D, fluid.noiseTex);
     FBO_Bind(&fluid.mistTarget.fbo);
     qglViewport(box[0] / d, box[1] / d, MAX(1, box[2] / d), MAX(1, box[3] / d));
     Fluid_Scissor(r, d);
