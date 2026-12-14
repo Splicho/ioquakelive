@@ -30,6 +30,10 @@
 //                 light, dynamic lights, the missiles' motors), so the ray
 //                 march only has to read it back.  The light volume can be
 //                 coarser than the grid (half the resolution by default).
+//   PASS_OCCUPANCY  after the steps: the most density in each cell of
+//                 SMOKE_OCC_CELL^3 voxels and the voxels one past its sides,
+//                 all a trilinear read inside the cell can reach.  The ray
+//                 march hops over the cells where that is too thin to show.
 //
 // The grid follows the camera in steps of 8 voxels; u_Shift is how far it
 // moved since the previous step, so old contents are read from their new
@@ -573,6 +577,8 @@ uniform vec4 u_DlightColors[MAX_SMOKE_DLIGHTS];   // rgb, w unused
 uniform int  u_NumHeads;
 uniform vec4 u_Heads[MAX_SMOKE_HEADS];   // missiles in flight: xyz, radius
 
+uniform sampler3D u_Occupancy;       // see PASS_OCCUPANCY
+
 float sunShadow(vec3 pos)
 {
 	vec4 sp = u_ShadowMvp * vec4(pos, 1.0);
@@ -630,6 +636,27 @@ void main()
 	float cellSize = u_VoxelSize * float(u_GridSize.x) / float(imageSize(u_OutLight).x);
 	invSize = 1.0 / (vec3(u_GridSize) * u_VoxelSize);
 	vec3 pos = u_GridMin + (vec3(id) + 0.5) * cellSize;
+
+	// The march reads this cell's light only at steps dense enough to
+	// shade, less than a cell away.  When the occupancy says there are none
+	// there, nothing will read what is worked out here.
+	{
+		float occCell = u_VoxelSize * float(SMOKE_OCC_CELL);
+		ivec3 last = textureSize(u_Occupancy, 0) - 1;
+		ivec3 a = clamp(ivec3(floor((pos - cellSize - u_GridMin) / occCell)), ivec3(0), last);
+		ivec3 b = clamp(ivec3(floor((pos + cellSize - u_GridMin) / occCell)), ivec3(0), last);
+		float most = 0.0;
+		for (int z = a.z; z <= b.z; z++)
+			for (int y = a.y; y <= b.y; y++)
+				for (int x = a.x; x <= b.x; x++)
+					most = max(most, texelFetch(u_Occupancy, ivec3(x, y, z), 0).r);
+		if (most < 0.0029)
+		{
+			imageStore(u_OutLight, id, vec4(0.0));
+			return;
+		}
+	}
+
 	vec3 viewDir = normalize(pos - u_ViewOrigin);
 
 	vec3 ambient, direct = vec3(0.0);
@@ -696,6 +723,30 @@ void main()
 	}
 
 	imageStore(u_OutLight, id, vec4(light, 1.0));
+}
+
+// ---------------------------------------------------------------------------
+#elif PASS == PASS_OCCUPANCY
+
+layout(r16f, binding = 6) writeonly uniform image3D u_OutOccupancy;
+
+uniform sampler3D u_Scalar;
+
+void main()
+{
+	ivec3 id = cellId();
+	if (any(greaterThanEqual(id, u_BoxMax)))
+		return;
+
+	ivec3 lo = max(id * SMOKE_OCC_CELL - 1, ivec3(0));
+	ivec3 hi = min(id * SMOKE_OCC_CELL + SMOKE_OCC_CELL, u_GridSize - 1);
+	float most = 0.0;
+	for (int z = lo.z; z <= hi.z; z++)
+		for (int y = lo.y; y <= hi.y; y++)
+			for (int x = lo.x; x <= hi.x; x++)
+				most = max(most, texelFetch(u_Scalar, ivec3(x, y, z), 0).r);
+
+	imageStore(u_OutOccupancy, id, vec4(most, 0.0, 0.0, 0.0));
 }
 
 #endif

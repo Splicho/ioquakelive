@@ -10,11 +10,19 @@
 // their shadows, the smoke shading itself towards them, dynamic lights and
 // the missiles' motors, all with a Henyey-Greenstein phase.  Hot smoke adds
 // its own glow.
+//
+// The steps are spread evenly over the part of the ray inside the volume.
+// Most of them land in empty air, so the ray first asks the occupancy volume
+// about each cell of it that it enters: where the cell holds nothing a step
+// would take, it goes straight to the first step past the cell.  The steps
+// it keeps are the same ones, so the picture does not change.
 
 uniform sampler2D u_ScreenDepthMap;
 uniform sampler3D u_Scalar;          // r: density, g: temperature
 uniform sampler3D u_LightVolume;     // rgb: light reaching the voxel towards the camera
 uniform sampler3D u_Noise;           // tiling detail noise
+uniform sampler3D u_Occupancy;       // r: the most density a read inside each cell can find
+uniform vec4 u_OccupancyParams;      // x: cell size, y: 1 / cell size
 
 uniform vec3 u_ViewOrigin;
 uniform vec3 u_ViewForward;
@@ -107,10 +115,34 @@ void main()
 	float depthSum = 0.0;
 	float halfT = -1.0;
 
-	for (float i = 0.0; i < steps; i += 1.0)
+	// where the ray leaves the occupancy cell it is in: on the far side of
+	// it on every axis (a ray flat along an axis never reaches that side)
+	vec3 cellDir = mix(dir, vec3(1e-6), lessThan(abs(dir), vec3(1e-6)));
+	vec3 cellInv = 1.0 / cellDir;
+	vec3 cellSide = step(0.0, cellDir);
+	ivec3 cellLast = textureSize(u_Occupancy, 0) - 1;
+	float cellEnd = -1.0;
+
+	float i = 0.0;
+	while (i < steps)
 	{
 		float t = tNear + (i + jitter) * dt;
 		vec3 pos = u_ViewOrigin + dir * t;
+
+		if (t >= cellEnd)
+		{
+			vec3 cell = floor((pos - u_VolumeMin) * u_OccupancyParams.y);
+			vec3 te = (u_VolumeMin + (cell + cellSide) * u_OccupancyParams.x - u_ViewOrigin) * cellInv;
+			cellEnd = min(min(te.x, te.y), te.z);
+			// a little under the 0.003 below, for the rounding of the filter
+			if (texelFetch(u_Occupancy, clamp(ivec3(cell), ivec3(0), cellLast), 0).r < 0.0029)
+			{
+				i = max(i + 1.0, ceil((cellEnd - tNear) / dt - jitter));
+				continue;
+			}
+		}
+		i += 1.0;
+
 		vec2 s = texture(u_Scalar, (pos - u_VolumeMin) * u_VolumeInvSize).rg;
 
 		if (s.r < 0.003)
