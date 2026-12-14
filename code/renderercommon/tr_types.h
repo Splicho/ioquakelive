@@ -73,6 +73,13 @@ typedef enum {
     RT_BEAM_Q3MME,
     RT_RAIL_RINGS_Q3MME,
 
+    // Missile smoke event for cg_smoke 1 and 2, consumed by renderergl2 (only
+    // sent when r_smokeCaps says the renderer takes it).  origin: puff
+    // position, oldorigin: missile velocity, radius: trail radius, frame:
+    // game time of the puff in ms, oldframe: lifetime in ms, skinNum: trail
+    // id (entity number), hModel: 1 rocket, 2 grenade.
+    RT_SMOKE,
+
     RT_MAX_REF_ENTITY_TYPE
 } refEntityType_t;
 
