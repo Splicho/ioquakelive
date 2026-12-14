@@ -3630,6 +3630,7 @@ void CG_Init(int serverMessageNum, int serverCommandSequence, int clientNum) {
     CG_InitMarkPolys();
 
     CG_AmbientInit();
+    CG_EventFxInit();
 
     cg.infoScreenText[0] = 0;
 
@@ -3654,6 +3655,7 @@ void CG_Init(int serverMessageNum, int serverCommandSequence, int clientNum) {
 }
 
 void CG_Shutdown(void) {
+    CG_EventFxShutdown();
     CG_FX_LogClose();
     trap_Cvar_Set("cg_weaponAvailability", "0");
 }

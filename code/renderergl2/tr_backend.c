@@ -928,6 +928,9 @@ const void* RB_DrawSurfs(const void* data) {
                 RB_InstantQuad2(quadVerts, texCoords);
             }
 
+            // ambient occlusion for the main pass, main view only
+            RB_AoPass(oldFbo);
+
             // the material pass of the screen space reflections, main view only
             RB_SsrMaterialPass(cmd->drawSurfs, cmd->numDrawSurfs, oldFbo);
         }
@@ -997,6 +1000,8 @@ const void* RB_DrawSurfs(const void* data) {
         if (cubemap && cubemap->image)
             qglGenerateTextureMipmapEXT(cubemap->image->texnum, GL_TEXTURE_CUBE_MAP);
     }
+
+    RB_AoEndView();
 
     backEnd.viewParms.isMirror = qfalse;
     backEnd.viewParms.flags = 0;
@@ -1277,6 +1282,8 @@ const void* RB_PostProcess(const void* data) {
         RB_Smoke(srcFbo, srcBox);
     }
     RB_SunShafts(srcFbo, srcBox);
+    // Smoke over lava sits in the air like the sun shafts, under the haze.
+    RB_LavaSmoke(srcFbo, srcBox);
     RB_DepthHaze(srcFbo, srcBox);
 
     if (srcFbo) {
@@ -1297,6 +1304,9 @@ const void* RB_PostProcess(const void* data) {
         }
     }
 
+    // r_aoDebug: the occlusion as it is, past the exposure and tone mapping
+    RB_AoDebug(srcFbo);
+
     // From here on the image is display-referred, which is what the passes
     // below expect: they go through an 8 bit scratch target.
     RB_WaterRefraction(srcFbo, srcBox);
@@ -1304,6 +1314,7 @@ const void* RB_PostProcess(const void* data) {
     // Shock waves bend what was just refracted, and before the blur and
     // depth of field so those soften their edges too.
     RB_Shockwaves(srcFbo, srcBox);
+    RB_HeatHaze(srcFbo, srcBox);
 
     if (r_drawSunRays->integer)
         RB_SunRays(srcFbo, srcBox, srcFbo, srcBox);

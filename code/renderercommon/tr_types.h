@@ -110,6 +110,10 @@ typedef enum {
     // shock wave is at origin.  radius is the ring radius now, width its
     // thickness, both in world units; shaderTexCoord[0] is the strength,
     // 0 to 1, already faded; frame is 0 for a ring, 1 for a heat shimmer.
+    // Frame 2 is a box of hot air over lava instead: origin its mins (z the
+    // lava surface), oldorigin its maxs (z as high as the heat reaches),
+    // shaderTexCoord[0] the shimmer strength and [1] the smoke density,
+    // shaderRGBA the lava's light on the smoke, radius the soft edge.
     // Renderers without that pass ignore it.
     RT_SHOCKWAVE,
 

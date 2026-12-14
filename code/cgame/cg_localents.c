@@ -28,7 +28,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 localEntity_t cg_localEntities[MAX_LOCAL_ENTITIES];
 localEntity_t cg_activeLocalEntities;
 localEntity_t* cg_freeLocalEntities;
-static localEntity_t *cg_fxUpdatingEntity, *cg_nextLocalEntity;
+localEntity_t* cg_fxUpdatingEntity; // the one CG_AddLocalEntities is updating
+static localEntity_t* cg_nextLocalEntity;
 unsigned int cg_localEntitySerial;
 
 void CG_InitLocalEntities(void) {
@@ -959,6 +960,9 @@ static void CG_Add_FX_Emitted_Light (localEntity_t *le)
 		EmitterScript = qfalse;
 		le->lastRunTime = cg.time;
 	}
+	if (CG_EventFxOwnsScript(le->emitterScript) && CG_EventFxSkipLight()) {
+		return;
+	}
 	trap_R_AddLightToScene(ScriptVars.origin, ScriptVars.size, ScriptVars.color[0], ScriptVars.color[1], ScriptVars.color[2]);
 }
 static void CG_Add_FX_Emitted_Sound (localEntity_t *le)
@@ -1009,6 +1013,8 @@ static void CG_Add_FX_Emitted_LoopSound (localEntity_t *le)
 
 void CG_AddLocalEntities(void) {
     localEntity_t *le;
+    qboolean profiling = CG_EventFxClock() > 0;
+    int efxEmitters = 0;
 
     le = cg_activeLocalEntities.prev;
     for (; le != &cg_activeLocalEntities; le = cg_nextLocalEntity) {
@@ -1024,13 +1030,22 @@ void CG_AddLocalEntities(void) {
             }
         }
 
-        switch (le->fxType) {
-            case LEFX_EMIT: CG_Add_FX_Emitted(le); continue;
-            case LEFX_SCRIPT: CG_Run_FX_Emitted_Script(le); continue;
-            case LEFX_EMIT_LIGHT: CG_Add_FX_Emitted_Light(le); continue;
-            case LEFX_EMIT_SOUND: CG_Add_FX_Emitted_Sound(le); continue;
-            case LEFX_EMIT_LOOPSOUND: CG_Add_FX_Emitted_LoopSound(le); continue;
-            default: break;
+        if (le->fxType >= LEFX_EMIT && le->fxType <= LEFX_EMIT_LOOPSOUND) {
+            double t0 = 0;
+            if (profiling && CG_EventFxOwnsScript(le->emitterScript)) {
+                t0 = CG_EventFxClock();
+                efxEmitters++;
+            }
+            switch (le->fxType) {
+                case LEFX_EMIT: CG_Add_FX_Emitted(le); break;
+                case LEFX_SCRIPT: CG_Run_FX_Emitted_Script(le); break;
+                case LEFX_EMIT_LIGHT: CG_Add_FX_Emitted_Light(le); break;
+                case LEFX_EMIT_SOUND: CG_Add_FX_Emitted_Sound(le); break;
+                case LEFX_EMIT_LOOPSOUND: CG_Add_FX_Emitted_LoopSound(le); break;
+                default: break;
+            }
+            CG_EventFxProfileAdd(EFXP_EMITTERS, t0);
+            continue;
         }
         switch (le->leType) {
             default:
@@ -1099,4 +1114,8 @@ void CG_AddLocalEntities(void) {
     }
     cg_fxUpdatingEntity = NULL;
     cg_nextLocalEntity = NULL;
+    CG_EventFxFlush();
+    if (profiling) {
+        CG_EventFxProfileCount(efxEmitters, -1);
+    }
 }

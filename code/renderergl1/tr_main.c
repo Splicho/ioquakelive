@@ -1237,6 +1237,7 @@ static void R_AddEntitySurfaces( void ) {
 
 		switch ( ent->e.reType ) {
 		case RT_PORTALSURFACE:
+		case RT_SMOKE:
 		case RT_SHOCKWAVE:
 		case RT_FLUID:
 			break;

@@ -56,6 +56,18 @@ void GL_BindNullTextures(void) {
 int GL_BindMultiTexture(GLenum texunit, GLenum target, GLuint texture) {
     GLuint tmu = texunit - GL_TEXTURE0;
 
+    // Only units 0 to NUM_TEXTURE_BUNDLES - 1 are tracked.  Private effect
+    // units (smoke, sun shafts: 7 and up) are bound without the cache, and
+    // must not index past the array: with emulated DSA (no
+    // GL_EXT_direct_state_access, e.g. on macOS) that overwrote texunit and
+    // the rest of glDsaState and crashed.
+    if (tmu >= NUM_TEXTURE_BUNDLES) {
+        if (target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z)
+            target = GL_TEXTURE_CUBE_MAP;
+        qglBindMultiTextureEXT(texunit, target, texture);
+        return 1;
+    }
+
     if (glDsaState.textures[tmu] == texture)
         return 0;
 

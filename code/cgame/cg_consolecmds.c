@@ -1032,6 +1032,7 @@ static consoleCommand_t commands[] = {
     {"eventfxreload", CG_EventFxReload_f},
     {"eventfxlist", CG_EventFxList_f},
     {"eventfxtest", CG_EventFxTest_f},
+    {"eventfxprofile", CG_EventFxProfile_f},
 };
 
 qboolean CG_ConsoleCommand(void) {

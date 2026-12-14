@@ -32,6 +32,12 @@
 //     flat           1 lies flat on the water instead of facing the camera
 //     school, flee   fish only (zones.fx): how many are born together, and
 //                    how near a player or the camera scares them
+//     flake n        a flat flake turning in 3D instead of a sprite facing the
+//                    camera, one of n shapes side by side in the shader's
+//                    image (ioqlAmbientFlake has 8); tumble radians/s it turns
+//                    about an axis that wanders; curl how far its halves bend
+//     cool           seconds the colour and glow take to reach their end
+//                    values (an ember that dies early), instead of the life
 //   }
 //
 // Hooks:
@@ -69,35 +75,71 @@ ambient/dust {
 	}
 }
 
-// Ash over lava: small orange embers that rise erratically, cool and go
-// out as dark flakes.
+// Ash over lava (FX-18): small flakes of burnt paper, broken and ragged,
+// thin and a little crumpled, that rise from the surface on the hot air,
+// tumbling on every axis and carried by gusts and swirls (sideways drifts,
+// brief drops). Almost entirely black: only a thin stretch of the torn edge
+// still burns, and that ember dies early in the climb (cool); then they go
+// on as black ash and fade. Mostly tiny, a few larger. Tiny bright sparks
+// fly among them.
 ambient/lava {
-	size 0.6 + 0.6*rand
-	color 1 0.42 0.08
-	alpha 1.3 + 0.4*rand
-	velocity0 12*crand
-	velocity1 12*crand
-	velocity2 12 + 24*rand
+	shader ioqlAmbientFlake
+	size 0.22 + 0.8*rand*rand*rand
+	color 1 0.42 0.1
+	alpha 0.95 + 0.05*rand
+	velocity0 10*crand
+	velocity1 10*crand
+	velocity2 10 + 22*rand
 	particle {
-		life 2.5 + 3*rand
+		life 3 + 3.5*rand
 		endColor 0 0 0
 		endAlpha 1
-		endSize 1.1
-		glow 1
+		glow 0
 		endGlow 0
+		cool 0.5 + 0.9*rand
 		fadeIn 0.15
-		fadeOut 0.8
-		flicker 0.25
-		flickerFreq 17
-		gravity -5
-		drag 0.9
-		turbulence 60
-		turbulenceFreq 3.1
-		turbulenceZ 0.6
-		stretch 0.015
-		minPixels 2
+		fadeOut 1.2
+		gravity -9
+		drag 0.8
+		turbulence 80
+		turbulenceFreq 1.2 + 2.6*rand
+		turbulenceZ 0.9
+		drift 7
+		driftFreq 0.25 + 0.5*rand
+		tumble 2.5 + 6*rand
+		flake 8
+		curl 0.7
+		minPixels 1.5
 		minPixelsDim 0.5
-		rate 1.5
+		rate 2.5
+	}
+	// A tiny bright spark now and then.
+	if rand < 0.3 {
+		shader ioqlAmbientMote
+		size 0.22 + 0.22*rand
+		color 1 0.5 0.12
+		alpha 1 + 0.8*rand
+		velocity0 18*crand
+		velocity1 18*crand
+		velocity2 40 + 50*rand
+		particle {
+			life 0.6 + 1.2*rand
+			endColor 1 0.25 0.03
+			endAlpha 0
+			alphaCurve 1.4
+			fadeIn 0.05
+			flicker 0.35
+			flickerFreq 23
+			gravity -20
+			drag 0.7
+			turbulence 70
+			turbulenceFreq 3.3
+			turbulenceZ 0.5
+			stretch 0.025
+			minPixels 1.6
+			minPixelsDim 0.5
+			rate 2.5
+		}
 	}
 }
 
