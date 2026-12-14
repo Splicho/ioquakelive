@@ -40,6 +40,35 @@ Embers come from the map itself: at load the BSP is read for surfaces
 whose shader is lava or a flame, and while playing the ones around the
 camera emit at the rate their script asks for.
 
+Zones (FX-02) come from the map too, each family with its own cvar:
+
+  water and slime surfaces    ambient/water/steam, ambient/water/drip (born
+                              on the ceiling above the water, falls into it),
+                              ambient/water/insect, ambient/slime
+                              (cg_ambientWater)
+  inside water                ambient/underwater/bubble and .../speck, born
+                              anywhere in the water around the camera
+                              (cg_ambientUnderwater)
+  trigger_push                ambient/jumppad: dir is the push direction,
+                              parentVelocity the launch velocity and end
+                              where it lands (cg_ambientJumppads)
+  trigger_teleport            ambient/teleporter around the trigger and
+                              ambient/teleporter/exit at its destination;
+                              `swirl` turns them around its vertical axis
+                              (cg_ambientTeleporters)
+  trigger_hurt                ambient/hurt, born in the top of the volume:
+                              flies over pits and spikes (cg_ambientHurt)
+  under the sky               ambient/outdoor/dust, .../leaf, .../smoke, born
+                              in the open air around the camera where the
+                              sky is straight above (cg_ambientOutdoor)
+
+For all of these parentOrigin is the centre of the zone. Surface and
+trigger zones near the camera share one budget of births a second; the
+volume ones (underwater, outdoor) have their own, with `rate` counted per
+64x64x64 cell of qualifying space around the camera. For jump pads and
+teleporters `rate` is per trigger, for trigger_hurt per 64x64 of its
+footprint from 64x64 up to 256x256.
+
 The `particle` command also works in any other .fx script (an impact, a
 teleport), where the particle is born at the script's origin.
 ===========================================================================
@@ -57,19 +86,98 @@ teleport), where the particle is born at the script's origin.
 #define AMB_BASE_MOTES 600
 #define AMB_RANGE 224.0f  // half size of the box of motes around the camera
 
-#define AMB_MAX_PARTICLES 1024
-#define AMB_MAX_HOT 8192        // triangles of lava and flames kept from the map
+#define AMB_MAX_PARTICLES 2048
+#define AMB_MAX_HOT 8192        // triangles of lava, flames and water kept from the map
+#define AMB_MAX_BOXES 512       // jump pads, teleporters and hurt zones
+#define AMB_MAX_NEAR 8192       // (source, hook) pairs emitting around the camera
 #define AMB_EMBER_RANGE 1600.0f // emitters farther than this from the camera are idle
-#define AMB_EMBER_MAX_RATE 90.0f
+#define AMB_HURT_RANGE 640.0f   // hurt zones (often whole pits) are clipped to this
+#define AMB_EMBER_MAX_RATE 150.0f
 #define AMB_RATE_AREA 4096.0f   // `rate` is per 64x64 units of surface
+#define AMB_RATE_CELL 262144.0f // and per 64x64x64 units of volume
+#define AMB_VOL_MAX_RATE 120.0f // spawn attempts/s of one volume hook
+#define AMB_PUSH_GRAVITY 800.0f
 
-#define AMB_HOT_LAVA 1
-#define AMB_HOT_FIRE 2
+// Kinds of source: surfaces from the BSP, then trigger boxes.
+enum {
+    AMB_HOT_NONE,
+    AMB_HOT_LAVA,
+    AMB_HOT_FIRE,
+    AMB_HOT_WATER,
+    AMB_HOT_SLIME,
+    AMB_HOT_PUSH,
+    AMB_HOT_TELE,
+    AMB_HOT_TELEEXIT,
+    AMB_HOT_HURT,
+    // volumes around the camera
+    AMB_VOL_UNDERWATER,
+    AMB_VOL_OUTDOOR,
+    AMB_NUM_KINDS
+};
+
+// What switches a kind off: cg_ambientEmbers, or one of the zone cvars.
+enum {
+    AMB_FAM_EMBERS,
+    AMB_FAM_WATER,
+    AMB_FAM_UNDERWATER,
+    AMB_FAM_JUMPPADS,
+    AMB_FAM_TELEPORTERS,
+    AMB_FAM_HURT,
+    AMB_FAM_OUTDOOR,
+    AMB_NUM_FAMS
+};
+
+// Where a hook's particle is born.
+enum {
+    AMB_PLACE_SURFACE, // on the surface, a little above it
+    AMB_PLACE_CEILING, // on the ceiling above the surface (drips)
+    AMB_PLACE_BOTTOM,  // the bottom of a trigger (jump pads)
+    AMB_PLACE_BOX,     // anywhere in a trigger
+    AMB_PLACE_TOP,     // the top of a trigger (hurt)
+    AMB_PLACE_VOLUME   // the camera's volume
+};
+
+typedef struct {
+    int kind, place;
+    const char* name;
+} ambHookSpec_t;
+
+static const ambHookSpec_t hookSpecs[] = {
+    {AMB_HOT_LAVA, AMB_PLACE_SURFACE, "ambient/lava"},
+    {AMB_HOT_FIRE, AMB_PLACE_SURFACE, "ambient/flame"},
+    {AMB_HOT_WATER, AMB_PLACE_SURFACE, "ambient/water/steam"},
+    {AMB_HOT_WATER, AMB_PLACE_CEILING, "ambient/water/drip"},
+    {AMB_HOT_WATER, AMB_PLACE_SURFACE, "ambient/water/insect"},
+    {AMB_HOT_SLIME, AMB_PLACE_SURFACE, "ambient/slime"},
+    {AMB_HOT_PUSH, AMB_PLACE_BOTTOM, "ambient/jumppad"},
+    {AMB_HOT_TELE, AMB_PLACE_BOX, "ambient/teleporter"},
+    {AMB_HOT_TELEEXIT, AMB_PLACE_BOX, "ambient/teleporter/exit"},
+    {AMB_HOT_HURT, AMB_PLACE_TOP, "ambient/hurt"},
+    {AMB_VOL_UNDERWATER, AMB_PLACE_VOLUME, "ambient/underwater/bubble"},
+    {AMB_VOL_UNDERWATER, AMB_PLACE_VOLUME, "ambient/underwater/speck"},
+    {AMB_VOL_OUTDOOR, AMB_PLACE_VOLUME, "ambient/outdoor/dust"},
+    {AMB_VOL_OUTDOOR, AMB_PLACE_VOLUME, "ambient/outdoor/leaf"},
+    {AMB_VOL_OUTDOOR, AMB_PLACE_VOLUME, "ambient/outdoor/smoke"},
+};
+#define AMB_NUM_SPECS ARRAY_LEN(hookSpecs)
+
+static const int kindFamily[AMB_NUM_KINDS] = {
+    AMB_FAM_EMBERS, AMB_FAM_EMBERS, AMB_FAM_EMBERS, AMB_FAM_WATER, AMB_FAM_WATER, AMB_FAM_JUMPPADS,
+    AMB_FAM_TELEPORTERS, AMB_FAM_TELEPORTERS, AMB_FAM_HURT, AMB_FAM_UNDERWATER, AMB_FAM_OUTDOOR,
+};
+
+static const char* const famCvarNames[AMB_NUM_FAMS] = {
+    "cg_ambientEmbers", "cg_ambientWater", "cg_ambientUnderwater", "cg_ambientJumppads",
+    "cg_ambientTeleporters", "cg_ambientHurt", "cg_ambientOutdoor",
+};
+
+// The camera's box for volume hooks: half sizes.
+static const vec3_t volRange[2] = {{320, 320, 200}, {768, 768, 384}};
 
 #define AMB_SCRIPT_DIR "scripts/particles"
 #define AMB_SCRIPT_BUF (96 * 1024)
 #define AMB_MAX_HOOKS 64
-#define AMB_MAX_SHADERS 16
+#define AMB_MAX_SHADERS 24
 #define AMB_DEFAULT_SHADER "ioqlAmbientParticle"
 
 // Dust scripts run at most this often a frame; past that a mote copies one
@@ -89,6 +197,7 @@ typedef struct {
     qboolean broken; // the script failed: off until reloaded
     float rate;      // particles/s per 64x64 units, from its last particle; < 0 until then
     fxParticleDef_t variants[AMB_HOOK_VARIANTS];
+    const void* variantSrc[AMB_HOOK_VARIANTS]; // the trigger it came from
     int numVariants, nextVariant;
     unsigned int births;
 } ambHook_t;
@@ -129,22 +238,48 @@ typedef struct {
     float drift, driftFreq, breeze;
     float flicker, flickerFreq, twinkle, twinkleFreq;
     float stretch, minPx, minPxDim;
+    float swirl, spin;
+    vec2_t center;          // of the swirl
     byte shader, collide, ambient;
 } ambParticle_t;
 
+#define AMB_COLLIDE_SOLID 1 // dies in solids and liquids
+#define AMB_COLLIDE_WATER 2 // dies in solids and out of water
+
+// A surface triangle (v0, e1, e2) or a trigger box (mins, maxs).
 typedef struct {
     vec3_t v0, e1, e2, normal, center;
     float area;
     int type;
-    int hook;
+    int hook;               // its shader's own hook, or -1 for those of its type
+    vec3_t mins, maxs;
+    vec3_t end, vel;        // jump pads: landing spot and launch velocity
 } ambHot_t;
+
+// A source near the camera and one of its hooks.
+typedef struct {
+    const ambHot_t* h;
+    int hook, place;
+    float weight;           // running total
+    vec2_t mins, maxs;      // boxes: the part near the camera
+} ambNear_t;
 
 static char ambScript[AMB_SCRIPT_BUF];
 static int ambScriptUsed;
 static ambHook_t hooks[AMB_MAX_HOOKS];
 static int numHooks;
 static ambHook_t* pendingHook;
-static int hookDust = -1, hookLava = -1, hookFlame = -1;
+static int hookDust = -1;
+static int specHook[AMB_NUM_SPECS]; // hook of each spec, -1 if not loaded
+static vmCvar_t famCvars[AMB_NUM_FAMS];
+static int famCvarCount;            // sum of modification counts
+static qboolean mapHasWater, mapHasSky, mapSkyIsSpace;
+static float volAccum[AMB_NUM_SPECS];
+static int statVolTries, statVolBirths;
+
+// Is the sky straight above? Cached per 64 unit cell.
+#define AMB_SKY_CACHE 8192
+static unsigned int skyCache[AMB_SKY_CACHE];
 static int numScriptFiles;
 static qboolean haveMapScript;
 
@@ -164,8 +299,9 @@ static int numParts;
 
 static ambHot_t* hot;
 static int numHot;
-static int nearHot[AMB_MAX_HOT];
-static float nearWeight[AMB_MAX_HOT];
+static ambHot_t boxes[AMB_MAX_BOXES];
+static int numBoxes;
+static ambNear_t* nearSrc;
 static int numNearHot;
 static float nearRate;
 static int nextNearScan;
@@ -181,6 +317,8 @@ static float runBirth;
 static ambMote_t* runMote;
 static int runEmitted;
 static vec3_t runOrigin;
+static const void* runSrc;   // the trigger box a hook runs for, if any
+static vec3_t runCenter;     // its centre, for swirl
 
 static int lastTime;
 static qboolean needReset = qtrue;
@@ -332,8 +470,9 @@ static void Amb_LoadScripts(void) {
     Amb_FinishPendingHook();
 
     hookDust = Amb_FindHook("ambient/dust");
-    hookLava = Amb_FindHook("ambient/lava");
-    hookFlame = Amb_FindHook("ambient/flame");
+    for (i = 0; i < (int)AMB_NUM_SPECS; i++) {
+        specHook[i] = Amb_FindHook(hookSpecs[i].name);
+    }
 }
 
 static int Amb_ShaderIndex(const char* name) {
@@ -356,8 +495,10 @@ static int Amb_ShaderIndex(const char* name) {
 }
 
 // Runs a hook for a particle born at org. Its `particle` commands land in
-// runMote when set, else in the pool, born at runBirth.
-static qboolean Amb_RunHook(int hook, const vec3_t org, const vec3_t dir, float birth, ambMote_t* mote) {
+// runMote when set, else in the pool, born at runBirth. src is the zone it
+// is born in, if any: parentOrigin is its centre, and for jump pads
+// parentVelocity the launch velocity and end the landing spot.
+static qboolean Amb_RunHook(int hook, const vec3_t org, const vec3_t dir, float birth, ambMote_t* mote, const ambHot_t* src) {
     ambHook_t* h;
     double t0;
     qboolean failed;
@@ -371,7 +512,12 @@ static qboolean Amb_RunHook(int hook, const vec3_t org, const vec3_t dir, float 
     }
     CG_ResetScriptVars();
     VectorCopy(org, ScriptVars.origin);
-    VectorCopy(org, ScriptVars.parentOrigin);
+    VectorCopy(src ? src->center : org, ScriptVars.parentOrigin);
+    if (src) {
+        VectorCopy(src->vel, ScriptVars.parentVelocity);
+        VectorCopy(src->end, ScriptVars.end);
+        VectorCopy(src->end, ScriptVars.parentEnd);
+    }
     VectorCopy(dir, ScriptVars.dir);
     VectorCopy(dir, ScriptVars.parentDir);
     VectorCopy(org, ScriptVars.lastDistancePosition);
@@ -381,6 +527,8 @@ static qboolean Amb_RunHook(int hook, const vec3_t org, const vec3_t dir, float 
 
     runHook = hook;
     runBirth = birth;
+    runSrc = src;
+    VectorCopy(src ? src->center : org, runCenter);
     VectorCopy(org, runOrigin);
     runMote = mote;
     runEmitted = 0;
@@ -421,7 +569,7 @@ static void Amb_KillParticle(int i) {
     parts[i] = parts[--numParts];
 }
 
-static void Amb_AddParticle(const fxParticleDef_t* def, float birth, qboolean ambient) {
+static void Amb_AddParticle(const fxParticleDef_t* def, float birth, qboolean ambient, const vec3_t center) {
     ambParticle_t* p;
 
     if (def->life <= 0 || numParts >= AMB_MAX_PARTICLES) {
@@ -459,8 +607,30 @@ static void Amb_AddParticle(const fxParticleDef_t* def, float birth, qboolean am
     p->minPx = def->minPixels;
     p->minPxDim = def->minPixelsDim;
     p->shader = (byte)Amb_ShaderIndex(def->shader);
-    p->collide = def->collide != 0;
+    p->collide = def->collide >= 1.5f ? AMB_COLLIDE_WATER : def->collide != 0 ? AMB_COLLIDE_SOLID : 0;
     p->ambient = ambient;
+    p->swirl = def->swirl;
+    p->spin = def->spin;
+    p->center[0] = center[0];
+    p->center[1] = center[1];
+
+    // Take the colour of the light where it is born: leaves, smoke and
+    // flies that are not lights of their own.
+    if (def->lit > 0) {
+        vec3_t amb, dirLight, dir;
+        int k;
+        float lit = MIN(def->lit, 1.0f);
+        if (!trap_R_LightForPoint(p->org, amb, dirLight, dir)) {
+            VectorSet(amb, 96, 96, 96);
+            VectorClear(dirLight);
+        }
+        for (k = 0; k < 3; k++) {
+            float l = (amb[k] + 0.6f * dirLight[k]) * (1.0f / 160.0f);
+            l = 1.0f - lit + lit * MIN(l, 2.0f);
+            p->c0[k] *= l;
+            p->c1[k] *= l;
+        }
+    }
 }
 
 void CG_AmbientParticle(const fxParticleDef_t* def) {
@@ -472,7 +642,7 @@ void CG_AmbientParticle(const fxParticleDef_t* def) {
     }
     if (runHook < 0) {
         // From another script (an impact, a teleport...).
-        Amb_AddParticle(def, cg.time * 0.001f, qfalse);
+        Amb_AddParticle(def, cg.time * 0.001f, qfalse, ScriptVars.parentOrigin);
         return;
     }
     {
@@ -484,12 +654,13 @@ void CG_AmbientParticle(const fxParticleDef_t* def) {
         }
         *v = *def;
         VectorSubtract(def->origin, runOrigin, v->origin); // keep the offset from the birth spot
+        h->variantSrc[h->nextVariant] = runSrc;
         h->nextVariant = (h->nextVariant + 1) % AMB_HOOK_VARIANTS;
         if (h->numVariants < AMB_HOOK_VARIANTS) {
             h->numVariants++;
         }
     }
-    Amb_AddParticle(def, runBirth, qtrue);
+    Amb_AddParticle(def, runBirth, qtrue, runCenter);
 }
 
 /*
@@ -516,6 +687,10 @@ static int Amb_ClassifyShader(const dshader_t* s, int* hook) {
             type = AMB_HOT_LAVA;
         } else if (!Q_strncmp(base, "lava", 4) || strstr(base, "_lava") || strstr(base, "protolava")) {
             type = AMB_HOT_LAVA;
+        } else if ((s->contentFlags & CONTENTS_SLIME) || ((s->contentFlags & CONTENTS_WATER) && strstr(base, "slime"))) {
+            type = AMB_HOT_SLIME;
+        } else if (s->contentFlags & CONTENTS_WATER) {
+            type = AMB_HOT_WATER;
         }
     }
 
@@ -528,14 +703,11 @@ static int Amb_ClassifyShader(const dshader_t* s, int* hook) {
         if (!type) {
             type = (s->contentFlags & CONTENTS_LAVA) ? AMB_HOT_LAVA : AMB_HOT_FIRE;
         }
-    } else if (type == AMB_HOT_LAVA) {
-        *hook = hookLava;
-    } else if (type == AMB_HOT_FIRE) {
-        *hook = hookFlame;
+        if (hooks[custom].empty) {
+            return 0;
+        }
     }
-    if (*hook < 0 || hooks[*hook].empty) {
-        return 0;
-    }
+    // Otherwise the hooks of its type, chosen while playing.
     return type;
 }
 
@@ -575,8 +747,9 @@ static void Amb_AddHotTri(const drawVert_t* a, const drawVert_t* b, const drawVe
         VectorCopy(cr, n);
         VectorNormalize(n);
     }
-    // Embers only rise from the top of lava, not from the sides or the bottom.
-    if (type == AMB_HOT_LAVA && n[2] < 0.5f) {
+    // Embers and steam only rise from the top of a liquid, not from the
+    // sides or the bottom.
+    if (type != AMB_HOT_FIRE && n[2] < 0.5f) {
         return;
     }
 
@@ -602,6 +775,221 @@ static void Amb_AddHotTri(const drawVert_t* a, const drawVert_t* b, const drawVe
     h->hook = hook;
 }
 
+
+/*
+=============================================================================
+Trigger zones from the entity lump: jump pads, teleporters, hurt
+=============================================================================
+*/
+
+#define AMB_MAX_ENTS 2048
+
+typedef struct {
+    char classname[32];
+    char targetname[64];
+    char target[64];
+    vec3_t origin;
+    int model;      // inline model, -1 if none
+    int spawnflags;
+} ambEnt_t;
+
+static const ambEnt_t* Amb_FindTarget(const ambEnt_t* ents, int numEnts, const char* name) {
+    int i;
+
+    if (!name[0]) {
+        return NULL;
+    }
+    for (i = 0; i < numEnts; i++) {
+        if (!Q_stricmp(ents[i].targetname, name)) {
+            return &ents[i];
+        }
+    }
+    return NULL;
+}
+
+static ambHot_t* Amb_AddBox(int type, const vec3_t mins, const vec3_t maxs) {
+    ambHot_t* b;
+
+    if (numBoxes >= AMB_MAX_BOXES) {
+        return NULL;
+    }
+    b = &boxes[numBoxes++];
+    memset(b, 0, sizeof(*b));
+    b->type = type;
+    b->hook = -1;
+    VectorCopy(mins, b->mins);
+    VectorCopy(maxs, b->maxs);
+    VectorAdd(mins, maxs, b->center);
+    VectorScale(b->center, 0.5f, b->center);
+    VectorSet(b->normal, 0, 0, 1);
+    b->area = (maxs[0] - mins[0]) * (maxs[1] - mins[1]);
+    return b;
+}
+
+// The launch velocity of a jump pad, as the game works it out (AimAtTarget).
+static qboolean Amb_PushVelocity(const vec3_t from, const vec3_t to, vec3_t vel) {
+    float height = to[2] - from[2], time, dist;
+
+    if (height <= 0) {
+        return qfalse;
+    }
+    time = sqrt(height / (0.5f * AMB_PUSH_GRAVITY));
+    VectorSubtract(to, from, vel);
+    vel[2] = 0;
+    dist = VectorNormalize(vel);
+    VectorScale(vel, dist / time, vel);
+    vel[2] = time * AMB_PUSH_GRAVITY;
+    return qtrue;
+}
+
+static void Amb_LoadBoxes(fileHandle_t f, int fileLen, const dheader_t* header) {
+    char* text = NULL;
+    dmodel_t* models = NULL;
+    ambEnt_t* ents = NULL;
+    int numModels, numEnts = 0, i, n;
+    const char* p;
+
+    models = Amb_ReadLump(f, fileLen, &header->lumps[LUMP_MODELS], sizeof(dmodel_t), &numModels);
+    n = header->lumps[LUMP_ENTITIES].filelen;
+    if (!models || n <= 0 || header->lumps[LUMP_ENTITIES].fileofs < 0 || header->lumps[LUMP_ENTITIES].fileofs + n > fileLen) {
+        goto done;
+    }
+    text = CG_MallocMem(n + 1);
+    ents = CG_MallocMem(sizeof(ambEnt_t) * AMB_MAX_ENTS);
+    if (!text || !ents) {
+        goto done;
+    }
+    trap_FS_Seek(f, header->lumps[LUMP_ENTITIES].fileofs, FS_SEEK_SET);
+    trap_FS_Read(text, n, f);
+    text[n] = '\0';
+
+    // Only what is needed to find the triggers and their targets.
+    p = text;
+    while (numEnts < AMB_MAX_ENTS) {
+        char* tok = COM_Parse((char**)&p);
+        ambEnt_t* e;
+        if (!p || tok[0] != '{') {
+            break;
+        }
+        e = &ents[numEnts];
+        memset(e, 0, sizeof(*e));
+        e->model = -1;
+        while (1) {
+            char key[64];
+            tok = COM_Parse((char**)&p);
+            if (!p || !tok[0] || tok[0] == '}') {
+                break;
+            }
+            Q_strncpyz(key, tok, sizeof(key));
+            tok = COM_Parse((char**)&p);
+            if (!p) {
+                break;
+            }
+            if (!Q_stricmp(key, "classname")) {
+                Q_strncpyz(e->classname, tok, sizeof(e->classname));
+            } else if (!Q_stricmp(key, "targetname")) {
+                Q_strncpyz(e->targetname, tok, sizeof(e->targetname));
+            } else if (!Q_stricmp(key, "target")) {
+                Q_strncpyz(e->target, tok, sizeof(e->target));
+            } else if (!Q_stricmp(key, "origin")) {
+                char buf[64];
+                char* v = buf;
+                int k;
+                Q_strncpyz(buf, tok, sizeof(buf));
+                for (k = 0; k < 3; k++) {
+                    e->origin[k] = atof(COM_Parse(&v));
+                }
+            } else if (!Q_stricmp(key, "model") && tok[0] == '*') {
+                e->model = atoi(tok + 1);
+            } else if (!Q_stricmp(key, "spawnflags")) {
+                e->spawnflags = atoi(tok);
+            }
+        }
+        if (!p) {
+            break;
+        }
+        numEnts++;
+    }
+
+    for (i = 0; i < numEnts; i++) {
+        const ambEnt_t* e = &ents[i];
+        const ambEnt_t* t;
+        const dmodel_t* m;
+        ambHot_t* b;
+        vec3_t mins, maxs;
+
+        if (e->model <= 0 || e->model >= numModels) {
+            continue;
+        }
+        m = &models[e->model];
+        VectorCopy(m->mins, mins);
+        VectorCopy(m->maxs, maxs);
+        if (maxs[0] - mins[0] < 1 || maxs[1] - mins[1] < 1 || maxs[2] - mins[2] < 1) {
+            continue;
+        }
+
+        if (!Q_stricmp(e->classname, "trigger_push")) {
+            vec3_t c, vel;
+            t = Amb_FindTarget(ents, numEnts, e->target);
+            VectorAdd(mins, maxs, c);
+            VectorScale(c, 0.5f, c);
+            if (!t || !Amb_PushVelocity(c, t->origin, vel)) {
+                continue;
+            }
+            b = Amb_AddBox(AMB_HOT_PUSH, mins, maxs);
+            if (b) {
+                VectorCopy(vel, b->vel);
+                VectorCopy(t->origin, b->end);
+                VectorNormalize2(vel, b->normal);
+            }
+        } else if (!Q_stricmp(e->classname, "trigger_teleport")) {
+            if (e->spawnflags & 1) {
+                continue; // spectators only
+            }
+            t = Amb_FindTarget(ents, numEnts, e->target);
+            b = Amb_AddBox(AMB_HOT_TELE, mins, maxs);
+            if (b && t) {
+                VectorCopy(t->origin, b->end);
+            }
+            if (t) {
+                // Where players come out: about a player's size. Several
+                // teleporters may share one exit.
+                int k;
+                for (k = 0; k < numBoxes; k++) {
+                    if (boxes[k].type == AMB_HOT_TELEEXIT && VectorCompare(boxes[k].end, t->origin)) {
+                        break;
+                    }
+                }
+                if (k == numBoxes) {
+                    vec3_t emins = {-24, -24, -24}, emaxs = {24, 24, 48};
+                    VectorAdd(emins, t->origin, emins);
+                    VectorAdd(emaxs, t->origin, emaxs);
+                    b = Amb_AddBox(AMB_HOT_TELEEXIT, emins, emaxs);
+                    if (b) {
+                        VectorCopy(t->origin, b->end);
+                    }
+                }
+            }
+        } else if (!Q_stricmp(e->classname, "trigger_hurt")) {
+            vec3_t top;
+            if (e->spawnflags & 1) {
+                continue; // starts off
+            }
+            // Over lava or slime the liquid has its own particles.
+            VectorSet(top, (mins[0] + maxs[0]) * 0.5f, (mins[1] + maxs[1]) * 0.5f, maxs[2] - 4);
+            if (trap_CM_PointContents(top, 0) & (CONTENTS_LAVA | CONTENTS_SLIME)) {
+                continue;
+            }
+            Amb_AddBox(AMB_HOT_HURT, mins, maxs);
+        }
+    }
+
+done:
+    if (text) CG_FreeMem(text);
+    if (models) CG_FreeMem(models);
+    if (ents) CG_FreeMem(ents);
+}
+
 static void Amb_LoadHotSurfaces(void) {
     fileHandle_t f;
     int len, i, j, numShadersBsp, numSurfs, numVerts, numIndexes;
@@ -612,12 +1000,16 @@ static void Amb_LoadHotSurfaces(void) {
     int* indexes = NULL;
     byte* cls = NULL;
     int* clsHook = NULL;
-    int numLava = 0, numFire = 0;
+    int count[AMB_NUM_KINDS];
     qboolean any = qfalse;
 
     numHot = 0;
+    numBoxes = 0;
     numNearHot = 0;
     nearRate = 0;
+    mapHasWater = mapHasSky = mapSkyIsSpace = qfalse;
+    memset(count, 0, sizeof(count));
+    memset(skyCache, 0, sizeof(skyCache));
 
     len = trap_FS_FOpenFile(cgs.mapname, &f, FS_READ);
     if (!f) {
@@ -646,7 +1038,23 @@ static void Amb_LoadHotSurfaces(void) {
     }
     for (i = 0; i < numShadersBsp; i++) {
         cls[i] = Amb_ClassifyShader(&shaders[i], &clsHook[i]);
+        if (shaders[i].contentFlags & CONTENTS_WATER) {
+            mapHasWater = qtrue;
+        }
+        if (shaders[i].surfaceFlags & SURF_SKY) {
+            char sky[MAX_QPATH];
+            Q_strncpyz(sky, shaders[i].shader, sizeof(sky));
+            Q_strlwr(sky);
+            // Leaves and smoke make no sense under the stars of a space map.
+            if (strstr(sky, "space") || strstr(sky, "star") || strstr(sky, "nebula") || strstr(sky, "galax") ||
+                strstr(sky, "cosmic") || strstr(sky, "void")) {
+                mapSkyIsSpace = qtrue;
+            } else {
+                mapHasSky = qtrue;
+            }
+        }
     }
+    Amb_LoadBoxes(f, len, &header);
     for (i = 0; i < numSurfs; i++) {
         int s = surfs[i].shaderNum;
         if (s >= 0 && s < numShadersBsp && cls[s]) {
@@ -710,15 +1118,18 @@ static void Amb_LoadHotSurfaces(void) {
     }
 
     for (i = 0; i < numHot; i++) {
-        if (hot[i].type == AMB_HOT_LAVA) {
-            numLava++;
-        } else {
-            numFire++;
-        }
+        count[hot[i].type]++;
     }
-    CG_Printf("Ambient particles: %i lava and %i flame triangles\n", numLava, numFire);
 
 done:
+    for (i = 0; i < numBoxes; i++) {
+        count[boxes[i].type]++;
+    }
+    CG_Printf("Ambient particles: %i lava, %i flame, %i water, %i slime triangles; %i jump pads, %i teleporters (%i exits), "
+              "%i hurt zones;%s%s\n",
+              count[AMB_HOT_LAVA], count[AMB_HOT_FIRE], count[AMB_HOT_WATER], count[AMB_HOT_SLIME], count[AMB_HOT_PUSH],
+              count[AMB_HOT_TELE], count[AMB_HOT_TELEEXIT], count[AMB_HOT_HURT], mapHasWater ? " water" : "",
+              mapHasSky ? " sky" : mapSkyIsSpace ? " space sky" : "");
     trap_FS_FCloseFile(f);
     if (shaders) CG_FreeMem(shaders);
     if (surfs) CG_FreeMem(surfs);
@@ -810,7 +1221,7 @@ static void Amb_SpawnMote(ambMote_t* m, float now, qboolean scatter, qboolean un
     VectorCopy(p, m->org);
     if (!numDustTemplates || (dustRuns > 0 && (numDustTemplates < AMB_DUST_TEMPLATES || (dustBirths++ % AMB_SCRIPT_SHARE) == 0))) {
         dustRuns--;
-        if (!Amb_RunHook(hookDust, p, up, now, m)) {
+        if (!Amb_RunHook(hookDust, p, up, now, m, NULL)) {
             Amb_Park(m, now, 1.0f + Amb_Rand());
             return;
         }
@@ -984,6 +1395,53 @@ static float Amb_HookRate(int hook) {
     return hooks[hook].rate < 0 ? 1.0f : hooks[hook].rate;
 }
 
+static qboolean Amb_FamilyOn(int kind) {
+    return famCvars[kindFamily[kind]].integer != 0;
+}
+
+static qboolean Amb_HookLive(int hook) {
+    return hook >= 0 && !hooks[hook].broken && !hooks[hook].empty;
+}
+
+static void Amb_AddNear(const ambHot_t* h, int hook, int place, float w, float* total, const vec2_t mins, const vec2_t maxs) {
+    ambNear_t* n;
+
+    if (numNearHot >= AMB_MAX_NEAR || !Amb_HookLive(hook)) {
+        return;
+    }
+    w *= Amb_HookRate(hook);
+    if (w <= 0) {
+        return;
+    }
+    *total += w;
+    n = &nearSrc[numNearHot++];
+    n->h = h;
+    n->hook = hook;
+    n->place = place;
+    n->weight = *total;
+    if (mins) {
+        n->mins[0] = mins[0];
+        n->mins[1] = mins[1];
+        n->maxs[0] = maxs[0];
+        n->maxs[1] = maxs[1];
+    }
+}
+
+// The hooks of a source: its shader's own, or those of its type.
+static void Amb_AddSourceHooks(const ambHot_t* h, float area, float* total, const vec2_t mins, const vec2_t maxs) {
+    int k;
+
+    if (h->hook >= 0) {
+        Amb_AddNear(h, h->hook, AMB_PLACE_SURFACE, area, total, mins, maxs);
+        return;
+    }
+    for (k = 0; k < (int)AMB_NUM_SPECS; k++) {
+        if (hookSpecs[k].kind == h->type) {
+            Amb_AddNear(h, specHook[k], hookSpecs[k].place, area, total, mins, maxs);
+        }
+    }
+}
+
 static void Amb_ScanNearHot(void) {
     int i;
     float total = 0;
@@ -993,11 +1451,17 @@ static void Amb_ScanNearHot(void) {
     nearRate = 0;
     nextNearScan = cg.time + 400;
     VectorCopy(cg.refdef.vieworg, nearScanOrg);
+    if (!nearSrc) {
+        nearSrc = CG_MallocMem(sizeof(ambNear_t) * AMB_MAX_NEAR);
+        if (!nearSrc) {
+            return;
+        }
+    }
 
     for (i = 0; i < numHot; i++) {
         const ambHot_t* h = &hot[i];
         float w;
-        if (h->hook < 0 || hooks[h->hook].broken || hooks[h->hook].empty) {
+        if (!Amb_FamilyOn(h->type)) {
             continue;
         }
         if (DistanceSquared(h->center, cg.refdef.vieworg) > AMB_EMBER_RANGE * AMB_EMBER_RANGE) {
@@ -1009,84 +1473,206 @@ static void Amb_ScanNearHot(void) {
         }
         // Flames are small quads: big ones (whole walls) count as one torch.
         w = h->type == AMB_HOT_FIRE ? MIN(h->area, AMB_RATE_AREA) : h->area;
-        w *= Amb_HookRate(h->hook);
-        if (w <= 0) {
+        Amb_AddSourceHooks(h, w, &total, NULL, NULL);
+    }
+
+    for (i = 0; i < numBoxes; i++) {
+        const ambHot_t* b = &boxes[i];
+        float range = b->type == AMB_HOT_HURT ? AMB_HURT_RANGE : AMB_EMBER_RANGE;
+        vec2_t mins, maxs;
+        float w;
+        int j;
+
+        if (!Amb_FamilyOn(b->type)) {
             continue;
         }
-        total += w;
-        nearHot[numNearHot] = i;
-        nearWeight[numNearHot] = total;
-        numNearHot++;
+        // Only the part of the box near the camera, which matters for
+        // pits as wide as the map.
+        for (j = 0; j < 2; j++) {
+            mins[j] = MAX(b->mins[j], cg.refdef.vieworg[j] - range);
+            maxs[j] = MIN(b->maxs[j], cg.refdef.vieworg[j] + range);
+        }
+        if (mins[0] >= maxs[0] || mins[1] >= maxs[1]) {
+            continue;
+        }
+        p[0] = (mins[0] + maxs[0]) * 0.5f;
+        p[1] = (mins[1] + maxs[1]) * 0.5f;
+        p[2] = b->type == AMB_HOT_HURT ? b->maxs[2] - 8.0f : b->center[2];
+        if (fabs(p[2] - cg.refdef.vieworg[2]) > AMB_EMBER_RANGE || !trap_R_inPVS(cg.refdef.vieworg, p)) {
+            continue;
+        }
+        // Pads and teleporters emit per trigger, hurt zones per area from
+        // 64x64 (spikes) up to 256x256: a pit as wide as the map is not a
+        // cloud of flies.
+        w = b->type == AMB_HOT_HURT ? Com_Clamp(AMB_RATE_AREA, 16.0f * AMB_RATE_AREA, (maxs[0] - mins[0]) * (maxs[1] - mins[1]))
+                                    : AMB_RATE_AREA;
+        Amb_AddSourceHooks(b, w, &total, mins, maxs);
     }
+
     nearRate = total / AMB_RATE_AREA * cg_ambientParticleDensity.value;
     if (nearRate > AMB_EMBER_MAX_RATE) {
         nearRate = AMB_EMBER_MAX_RATE;
     }
 }
 
+// Births a particle of a hook at p: a copy of a recent result of its script
+// when there are enough of them, else a script run.
+static void Amb_Birth(int hook, const vec3_t p, const vec3_t dir, float now, const ambHot_t* src) {
+    ambHook_t* hk = &hooks[hook];
+
+    if (hk->numVariants >= AMB_HOOK_VARIANTS && (hk->births++ % AMB_SCRIPT_SHARE) != 0) {
+        int v = (int)(Amb_Rand() * hk->numVariants) % hk->numVariants;
+        // A trigger's particles fly its own way: only its own results do.
+        if (!src || hk->variantSrc[v] == src) {
+            fxParticleDef_t def = hk->variants[v];
+            VectorAdd(def.origin, p, def.origin);
+            Amb_AddParticle(&def, now, qtrue, src ? src->center : p);
+            return;
+        }
+    }
+    Amb_RunHook(hook, p, dir, now, NULL, src);
+}
+
+static qboolean Amb_SkyAbove(const vec3_t p) {
+    int cx = (int)floor(p[0] * (1.0f / 64.0f)), cy = (int)floor(p[1] * (1.0f / 64.0f)), cz = (int)floor(p[2] * (1.0f / 64.0f));
+    unsigned int key = ((unsigned int)cx & 0x3ff) | (((unsigned int)cy & 0x3ff) << 10) | (((unsigned int)cz & 0x3ff) << 20);
+    unsigned int slot = (key * 2654435761u) >> 19; // 13 bits
+    vec3_t start, end;
+    trace_t tr;
+    qboolean sky;
+
+    if ((skyCache[slot] & 0x3fffffffu) == key && (skyCache[slot] & 0x80000000u)) {
+        return (skyCache[slot] & 0x40000000u) != 0;
+    }
+    // From the point itself (the middle of the cell may be in the ground);
+    // the answer then stands for the whole cell.
+    VectorCopy(p, start);
+    VectorSet(end, start[0], start[1], start[2] + 8192.0f);
+    trap_CM_BoxTrace(&tr, start, end, NULL, NULL, 0, CONTENTS_SOLID);
+    sky = !tr.startsolid && tr.fraction < 1.0f && (tr.surfaceFlags & SURF_SKY);
+    skyCache[slot] = key | 0x80000000u | (sky ? 0x40000000u : 0);
+    return sky;
+}
+
+// Picks a spot for a source's particle; qfalse when there is none.
+static qboolean Amb_PlaceInSource(const ambNear_t* n, vec3_t p, vec3_t dir) {
+    const ambHot_t* h = n->h;
+    int c;
+
+    if (h->type >= AMB_HOT_PUSH) {
+        // A trigger box.
+        float zlo = h->mins[2], zhi = h->maxs[2];
+        p[0] = n->mins[0] + Amb_Rand() * (n->maxs[0] - n->mins[0]);
+        p[1] = n->mins[1] + Amb_Rand() * (n->maxs[1] - n->mins[1]);
+        if (n->place == AMB_PLACE_BOTTOM) {
+            zhi = MIN(zhi, zlo + 20.0f);
+            zlo += 2.0f;
+        } else if (n->place == AMB_PLACE_TOP) {
+            // Just above the deadly part, where it can be seen.
+            zlo = zhi - 16.0f;
+            zhi += 64.0f;
+        }
+        p[2] = zlo + Amb_Rand() * (zhi - zlo);
+        VectorCopy(h->normal, dir);
+        c = trap_CM_PointContents(p, 0);
+        if (c & CONTENTS_SOLID) {
+            // A pad's trigger often reaches into the pad itself.
+            p[2] += 12.0f;
+            c = trap_CM_PointContents(p, 0);
+        }
+        return !(c & (CONTENTS_SOLID | CONTENTS_LAVA | CONTENTS_SLIME));
+    } else {
+        float u = Amb_Rand(), v = Amb_Rand();
+        if (u + v > 1.0f) {
+            u = 1.0f - u;
+            v = 1.0f - v;
+        }
+        VectorMA(h->v0, u, h->e1, p);
+        VectorMA(p, v, h->e2, p);
+        VectorCopy(h->normal, dir);
+        if (h->type != AMB_HOT_FIRE) {
+            VectorMA(p, 3.0f, h->normal, p);
+        }
+        c = trap_CM_PointContents(p, 0);
+        if (h->type == AMB_HOT_LAVA && (c & CONTENTS_LAVA)) {
+            p[2] += 8.0f;
+            c = trap_CM_PointContents(p, 0) & ~CONTENTS_WATER;
+        } else if (h->type == AMB_HOT_WATER || h->type == AMB_HOT_SLIME) {
+            // Water surfaces sit a little above or below their brush.
+            if (c & (CONTENTS_WATER | CONTENTS_SLIME)) {
+                p[2] += 6.0f;
+                c = trap_CM_PointContents(p, 0);
+            }
+        }
+        if (c & (CONTENTS_SOLID | CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA)) {
+            return qfalse;
+        }
+        if (n->place == AMB_PLACE_CEILING) {
+            // Drips fall from whatever is above the water, if it is a roof
+            // close enough and not the sky.
+            vec3_t end;
+            trace_t tr;
+            VectorSet(end, p[0], p[1], p[2] + 640.0f);
+            trap_CM_BoxTrace(&tr, p, end, NULL, NULL, 0, CONTENTS_SOLID);
+            if (tr.startsolid || tr.fraction >= 1.0f || (tr.surfaceFlags & (SURF_SKY | SURF_NODRAW)) || tr.fraction * 640.0f < 40.0f) {
+                return qfalse;
+            }
+            VectorCopy(tr.endpos, p);
+            p[2] -= 2.0f;
+            VectorSet(dir, 0, 0, -1);
+        }
+        return qtrue;
+    }
+}
+
 static void Amb_SpawnEmber(float now) {
-    int lo, hi, c;
-    float r, u, v;
-    const ambHot_t* h;
-    ambHook_t* hk;
-    vec3_t p;
+    int lo, hi;
+    float r;
+    const ambNear_t* n;
+    vec3_t p, dir;
 
     if (!numNearHot || numParts >= AMB_MAX_PARTICLES) {
         return;
     }
 
-    r = Amb_Rand() * nearWeight[numNearHot - 1];
+    r = Amb_Rand() * nearSrc[numNearHot - 1].weight;
     lo = 0;
     hi = numNearHot - 1;
     while (lo < hi) {
         int mid = (lo + hi) >> 1;
-        if (nearWeight[mid] < r) {
+        if (nearSrc[mid].weight < r) {
             lo = mid + 1;
         } else {
             hi = mid;
         }
     }
-    h = &hot[nearHot[lo]];
+    n = &nearSrc[lo];
+    if (!Amb_PlaceInSource(n, p, dir)) {
+        return;
+    }
+    Amb_Birth(n->hook, p, dir, now, n->h->type >= AMB_HOT_PUSH ? n->h : NULL);
+}
 
-    u = Amb_Rand();
-    v = Amb_Rand();
-    if (u + v > 1.0f) {
-        u = 1.0f - u;
-        v = 1.0f - v;
+static int Amb_FamCount(void) {
+    int i, n = 0;
+
+    for (i = 0; i < AMB_NUM_FAMS; i++) {
+        trap_Cvar_Update(&famCvars[i]);
+        n += famCvars[i].modificationCount;
     }
-    VectorMA(h->v0, u, h->e1, p);
-    VectorMA(p, v, h->e2, p);
-    if (h->type == AMB_HOT_LAVA) {
-        VectorMA(p, 3.0f, h->normal, p);
-    }
-    c = trap_CM_PointContents(p, 0);
-    if (c & (CONTENTS_SOLID | CONTENTS_WATER | CONTENTS_SLIME)) {
-        return;
-    }
-    if (c & CONTENTS_LAVA) {
-        p[2] += 8.0f;
-        if (trap_CM_PointContents(p, 0) & (CONTENTS_SOLID | CONTENTS_LAVA)) {
-            return;
-        }
-    }
-    hk = &hooks[h->hook];
-    if (hk->numVariants >= AMB_HOOK_VARIANTS && (hk->births++ % AMB_SCRIPT_SHARE) != 0) {
-        fxParticleDef_t def = hk->variants[(int)(Amb_Rand() * hk->numVariants) % hk->numVariants];
-        VectorAdd(def.origin, p, def.origin);
-        Amb_AddParticle(&def, now, qtrue);
-        return;
-    }
-    Amb_RunHook(h->hook, p, h->normal, now, NULL);
+    return n;
 }
 
 static void Amb_EmitEmbers(float now, float dt) {
-    int n, rescan;
+    int n, rescan, fc;
 
-    if (dt <= 0 || !numHot) {
+    if (dt <= 0 || (!numHot && !numBoxes)) {
         return;
     }
-    rescan = rateChanged || cg.time >= nextNearScan || Distance(nearScanOrg, cg.refdef.vieworg) > 192.0f;
+    fc = Amb_FamCount();
+    rescan = rateChanged || fc != famCvarCount || cg.time >= nextNearScan || Distance(nearScanOrg, cg.refdef.vieworg) > 192.0f;
     rateChanged = qfalse;
+    famCvarCount = fc;
     if (rescan) {
         Amb_ScanNearHot();
     }
@@ -1107,6 +1693,70 @@ static void Amb_EmitEmbers(float now, float dt) {
 
 /*
 =============================================================================
+Volumes around the camera: water and open air
+=============================================================================
+*/
+
+static void Amb_EmitVolumes(float now, float dt) {
+    static const vec3_t up = {0, 0, 1};
+    int i, tries;
+
+    if (dt <= 0) {
+        return;
+    }
+    for (i = 0; i < (int)AMB_NUM_SPECS; i++) {
+        int kind = hookSpecs[i].kind, hook = specHook[i];
+        const float* range;
+        float cells, rate;
+
+        if (hookSpecs[i].place != AMB_PLACE_VOLUME || !Amb_HookLive(hook) || !Amb_FamilyOn(kind)) {
+            volAccum[i] = 0;
+            continue;
+        }
+        if ((kind == AMB_VOL_UNDERWATER && !mapHasWater) || (kind == AMB_VOL_OUTDOOR && !mapHasSky)) {
+            continue;
+        }
+        range = volRange[kind - AMB_VOL_UNDERWATER];
+        cells = 8.0f * range[0] * range[1] * range[2] / AMB_RATE_CELL;
+        rate = MIN(Amb_HookRate(hook) * cells * cg_ambientParticleDensity.value, AMB_VOL_MAX_RATE);
+        volAccum[i] += rate * dt;
+        for (tries = 0; volAccum[i] >= 1.0f && tries < 8; tries++) {
+            vec3_t p;
+            int c;
+
+            volAccum[i] -= 1.0f;
+            if (numParts >= AMB_MAX_PARTICLES) {
+                break;
+            }
+            statVolTries++;
+            p[0] = cg.refdef.vieworg[0] + Amb_CRand() * range[0];
+            p[1] = cg.refdef.vieworg[1] + Amb_CRand() * range[1];
+            p[2] = cg.refdef.vieworg[2] + Amb_CRand() * range[2];
+            c = trap_CM_PointContents(p, 0);
+            if (kind == AMB_VOL_UNDERWATER) {
+                if ((c & (CONTENTS_SOLID | CONTENTS_LAVA | CONTENTS_SLIME)) || !(c & CONTENTS_WATER)) {
+                    continue;
+                }
+            } else if (c & (CONTENTS_SOLID | CONTENTS_WATER | CONTENTS_LAVA | CONTENTS_SLIME)) {
+                continue;
+            }
+            if (!trap_R_inPVS(cg.refdef.vieworg, p)) {
+                continue;
+            }
+            if (kind == AMB_VOL_OUTDOOR && !Amb_SkyAbove(p)) {
+                continue;
+            }
+            statVolBirths++;
+            Amb_Birth(hook, p, up, now, NULL);
+        }
+        if (volAccum[i] > 4.0f) {
+            volAccum[i] = 0;
+        }
+    }
+}
+
+/*
+=============================================================================
 The particle pool
 =============================================================================
 */
@@ -1114,6 +1764,7 @@ The particle pool
 static void Amb_UpdateParticles(float now, float dt, qboolean keepAmbient) {
     int i;
     float lastDrag = -1, dragScale = 1; // particles mostly share their drag
+    float lastSwirl = 0, swirlCos = 1, swirlSin = 0;
 
     if (dt <= 0) {
         return;
@@ -1144,6 +1795,23 @@ static void Amb_UpdateParticles(float now, float dt, qboolean keepAmbient) {
             VectorScale(p->vel, dragScale, p->vel);
         }
         VectorMA(p->org, dt, p->vel, p->org);
+        if (p->swirl != 0) {
+            // Turn around the vertical axis through the emitter, velocity too.
+            float x, y;
+            if (p->swirl != lastSwirl) {
+                lastSwirl = p->swirl;
+                swirlCos = (float)cos(p->swirl * dt);
+                swirlSin = (float)sin(p->swirl * dt);
+            }
+            x = p->org[0] - p->center[0];
+            y = p->org[1] - p->center[1];
+            p->org[0] = p->center[0] + x * swirlCos - y * swirlSin;
+            p->org[1] = p->center[1] + x * swirlSin + y * swirlCos;
+            x = p->vel[0];
+            y = p->vel[1];
+            p->vel[0] = x * swirlCos - y * swirlSin;
+            p->vel[1] = x * swirlSin + y * swirlCos;
+        }
         if (p->drift != 0 || p->breeze != 0) {
             vec3_t dr;
             float ph[3];
@@ -1155,9 +1823,12 @@ static void Amb_UpdateParticles(float now, float dt, qboolean keepAmbient) {
             VectorMA(p->org, dt, dr, p->org);
         }
         // A quarter of them each frame is plenty at these speeds.
-        if (p->collide && ((i + cg.clientFrame) & 3) == 0 &&
-            (trap_CM_PointContents(p->org, 0) & (CONTENTS_SOLID | CONTENTS_WATER | CONTENTS_SLIME))) {
-            Amb_KillParticle(i--);
+        if (p->collide && ((i + cg.clientFrame) & 3) == 0) {
+            int c = trap_CM_PointContents(p->org, 0);
+            if (p->collide == AMB_COLLIDE_WATER ? (c & CONTENTS_SOLID) || !(c & CONTENTS_WATER)
+                                                : (c & (CONTENTS_SOLID | CONTENTS_WATER | CONTENTS_SLIME)) != 0) {
+                Amb_KillParticle(i--);
+            }
         }
     }
 }
@@ -1408,6 +2079,14 @@ static void Amb_DrawParticles(const ambView_t* v, float now) {
                 VectorScale(ax, size, ax);
                 VectorScale(vp, len, ay);
                 VectorMA(p->org, -len * 0.5f, vp, c);
+            } else if (p->spin != 0) {
+                // Turned on screen: leaves, flies.
+                float ang = p->ph + p->spin * age, sa = Amb_Sin(ang), ca = Amb_Sin(ang + 1.5707963f);
+                VectorScale(cg.refdef.viewaxis[1], ca * size, ax);
+                VectorMA(ax, sa * size, cg.refdef.viewaxis[2], ax);
+                VectorScale(cg.refdef.viewaxis[2], ca * size, ay);
+                VectorMA(ay, -sa * size, cg.refdef.viewaxis[1], ay);
+                VectorCopy(p->org, c);
             } else {
                 VectorScale(cg.refdef.viewaxis[1], size, ax);
                 VectorScale(cg.refdef.viewaxis[2], size, ay);
@@ -1449,11 +2128,18 @@ static void Amb_ClearState(void) {
     nextDustTemplate = 0;
     emberAccum = 0;
     nextNearScan = 0;
+    memset(volAccum, 0, sizeof(volAccum));
     needReset = qtrue;
 }
 
 void CG_AmbientInit(void) {
+    int i;
+
     trap_Cvar_Register(&cg_ambientParticleDebug, "cg_ambientParticleDebug", "0", 0);
+    for (i = 0; i < AMB_NUM_FAMS; i++) {
+        trap_Cvar_Register(&famCvars[i], famCvarNames[i], "1", CVAR_ARCHIVE);
+    }
+    famCvarCount = -1;
     rngState ^= (unsigned int)trap_Milliseconds();
     numShaders = 0;
     Amb_ShaderIndex(AMB_DEFAULT_SHADER);
@@ -1479,8 +2165,84 @@ void CG_AmbientReload(void) {
               haveMapScript ? " and a map override" : "");
 }
 
+// Somewhere to look at a zone from: a clear spot 120 to 320 units away
+// that sees the target, printed as a setviewpos command.
+static void Amb_PrintViewpoint(const char* label, const vec3_t target) {
+    static const float dists[] = {320, 240, 160, 120};
+    int d, k;
+
+    for (d = 0; d < (int)ARRAY_LEN(dists); d++) {
+        for (k = 0; k < 16; k++) {
+            float yaw = k * (float)M_PI / 8.0f;
+            vec3_t eye;
+            trace_t tr;
+            eye[0] = target[0] - cos(yaw) * dists[d];
+            eye[1] = target[1] - sin(yaw) * dists[d];
+            eye[2] = target[2] + 40.0f;
+            if (trap_CM_PointContents(eye, 0) & (CONTENTS_SOLID | CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA)) {
+                continue;
+            }
+            trap_CM_BoxTrace(&tr, eye, target, NULL, NULL, 0, CONTENTS_SOLID);
+            if (tr.fraction < 0.98f || !trap_R_inPVS(eye, target)) {
+                continue;
+            }
+            CG_Printf("%-12s %6.0f %6.0f %6.0f   setviewpos %.0f %.0f %.0f %.0f\n", label, target[0], target[1], target[2], eye[0],
+                      eye[1], eye[2] - DEFAULT_VIEWHEIGHT, RAD2DEG(yaw));
+            return;
+        }
+    }
+    CG_Printf("%-12s %6.0f %6.0f %6.0f   (no clear view)\n", label, target[0], target[1], target[2]);
+}
+
+// particlesList zones: every zone of the map and a spot to look at it from.
+static void Amb_ListZones(void) {
+    static const char* const names[] = {"", "lava", "flame", "water", "slime", "jumppad", "teleporter", "tele exit", "hurt"};
+    int i, j, shown = 0;
+    vec3_t t, seen[16];
+    int numSeen = 0;
+
+    for (i = 0; i < numBoxes; i++) {
+        const ambHot_t* b = &boxes[i];
+        VectorCopy(b->center, t);
+        if (b->type == AMB_HOT_PUSH) {
+            t[2] = b->mins[2] + 24.0f;
+        } else if (b->type == AMB_HOT_HURT) {
+            t[2] = b->maxs[2] - 24.0f;
+        }
+        Amb_PrintViewpoint(names[b->type], t);
+    }
+    // Liquids: one line per 512 unit cell.
+    for (i = 0; i < numHot && shown < 16; i++) {
+        const ambHot_t* h = &hot[i];
+        if (h->type != AMB_HOT_WATER && h->type != AMB_HOT_SLIME && h->type != AMB_HOT_LAVA) {
+            continue;
+        }
+        for (j = 0; j < numSeen; j++) {
+            if (Distance(seen[j], h->center) < 512.0f) {
+                break;
+            }
+        }
+        if (j < numSeen || numSeen >= (int)ARRAY_LEN(seen)) {
+            continue;
+        }
+        VectorCopy(h->center, seen[numSeen++]);
+        VectorMA(h->center, 16.0f, h->normal, t);
+        Amb_PrintViewpoint(names[h->type], t);
+        shown++;
+    }
+}
+
 void CG_AmbientList(void) {
     int i;
+
+    if (trap_Argc() > 1) {
+        char arg[16];
+        trap_Argv(1, arg, sizeof(arg));
+        if (!Q_stricmp(arg, "zones")) {
+            Amb_ListZones();
+            return;
+        }
+    }
 
     for (i = 0; i < numHooks; i++) {
         const ambHook_t* h = &hooks[i];
@@ -1516,13 +2278,17 @@ static void Amb_Reset(float now, qboolean underwater) {
     emberAccum = 0;
     nextNearScan = 0;
 
-    // Run the embers for a while so a seek or a screenshot finds them in
-    // flight, not just being born.
-    if (numHot && cg_ambientEmbers.integer) {
+    memset(volAccum, 0, sizeof(volAccum));
+
+    // Run the embers and zones for a while so a seek or a screenshot finds
+    // them in flight, not just being born.
+    if (numHot || numBoxes || mapHasWater || mapHasSky) {
+        Amb_FamCount();
         Amb_ScanNearHot();
         for (i = 0; i < 60; i++) {
             float t = now - 3.0f + i * 0.05f;
             Amb_EmitEmbers(t, 0.05f);
+            Amb_EmitVolumes(t, 0.05f);
             Amb_UpdateParticles(t, 0.05f, qtrue);
         }
     }
@@ -1532,7 +2298,7 @@ static void Amb_Frame(void) {
     static float lastDensity;
     static qboolean wasUnderwater;
     float now, dt;
-    qboolean underwater, embers;
+    qboolean underwater;
     ambView_t view;
     int mode = Amb_Active() ? 1 : 0;
 
@@ -1549,6 +2315,7 @@ static void Amb_Frame(void) {
     lastTime = cg.time;
     Amb_SetBreeze(now);
     statRuns = 0;
+    statVolTries = statVolBirths = 0;
 
     if (!mode) {
         // Only particles from other scripts are left.
@@ -1580,11 +2347,9 @@ static void Amb_Frame(void) {
     spawnBudget = 256;
     dustRuns = AMB_DUST_RUNS_PER_FRAME;
     Amb_UpdateMotes(now, dt, underwater);
-    embers = cg_ambientEmbers.integer && numHot;
-    if (embers) {
-        Amb_EmitEmbers(now, dt);
-    }
-    Amb_UpdateParticles(now, dt, embers);
+    Amb_EmitEmbers(now, dt);
+    Amb_EmitVolumes(now, dt);
+    Amb_UpdateParticles(now, dt, qtrue);
 
     Amb_SetupView(&view);
     Amb_DrawMotes(&view, now);
@@ -1603,7 +2368,7 @@ static double Amb_Microseconds(void) {
 
 void CG_AddAmbientParticles(void) {
     static double sumUs, avgUs;
-    static int frames, sumRuns;
+    static int frames, sumRuns, sumVolTries, sumVolBirths;
     double t0;
 
     if (!Amb_Active()) {
@@ -1623,6 +2388,8 @@ void CG_AddAmbientParticles(void) {
     Amb_Frame();
     sumUs += Amb_Microseconds() - t0;
     sumRuns += statRuns;
+    sumVolTries += statVolTries;
+    sumVolBirths += statVolBirths;
     if (++frames >= 120) {
         avgUs = sumUs / frames;
         sumUs = 0;
@@ -1646,11 +2413,12 @@ void CG_AddAmbientParticles(void) {
                 }
             }
         }
-        CG_Printf("ambient: %.0f us/frame, %i motes (%i parked, %i lit, mean light %.3f), drawn %i motes %i/%i particles (%i embers), "
-                  "%i hot tris near, rate %.1f/s, %i script runs (%.1f us each)\n",
+        CG_Printf("ambient: %.0f us/frame, %i motes (%i parked, %i lit, mean light %.3f), drawn %i motes %i/%i particles (%i ambient), "
+                  "%i sources near, rate %.1f/s, volumes %i births of %i tries, %i script runs (%.1f us each)\n",
                   avgUs, numMotes, parked, lit, numMotes > parked ? sum / (numMotes - parked) : 0, statMotes, statParts, numParts, embers,
-                  numNearHot, nearRate, sumRuns, sumRuns ? statRunUs / sumRuns : 0.0);
+                  numNearHot, nearRate, sumVolBirths, sumVolTries, sumRuns, sumRuns ? statRunUs / sumRuns : 0.0);
         sumRuns = 0;
+        sumVolTries = sumVolBirths = 0;
         statRunUs = 0;
         if (cg_ambientParticleDebug.integer != 2) {
             trap_Cvar_Set("cg_ambientParticleDebug", "0");
