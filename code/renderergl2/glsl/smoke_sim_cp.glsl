@@ -118,7 +118,7 @@ void main()
 		s = vec2(0.0);
 	}
 
-	s = clamp(s, vec2(0.0), vec2(4.0, 1.0));
+	s = clamp(s, vec2(0.0), vec2(2.0, 1.0));
 	vel = clamp(vel, vec3(-2000.0), vec3(2000.0));
 
 	imageStore(u_OutVelocity, id, vec4(vel, 0.0));

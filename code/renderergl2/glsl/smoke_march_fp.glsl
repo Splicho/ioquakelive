@@ -183,9 +183,19 @@ void main()
 			scatter += u_SunColor * (sh * phaseHG(dot(viewDir, -u_SunDir), 0.3) * 0.6);
 		}
 
+		// the motor of each missile lights the smoke around it, so a rocket
+		// inside a cloud still reads as a glow
+		vec3 motor = vec3(0.0);
+		for (int h = 0; h < u_NumHeads; h++)
+		{
+			vec3 d = u_Heads[h].xyz - pos;
+			motor += vec3(1.0, 0.55, 0.2) * (1500.0 / (dot(d, d) + 400.0));
+		}
+
 		// emission grows with density like scattering does, so both share
 		// the step integral below
-		vec3 src = min(scatter * lightScale, vec3(1.0)) * u_SmokeColor.rgb + blackbody(s.g) * u_MarchParams.w;
+		vec3 src = min(scatter * lightScale, vec3(1.0)) * u_SmokeColor.rgb + motor * u_SmokeColor.rgb
+		         + blackbody(s.g) * u_MarchParams.w;
 		light += transmittance * src * (1.0 - stepT);
 		transmittance *= stepT;
 

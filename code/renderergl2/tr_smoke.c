@@ -426,7 +426,7 @@ void R_SmokeInit(void) {
     ri.Cvar_SetDescription(r_smokeOpacity, "Opacity of lit and volumetric missile smoke (cg_smoke 1 and 2), 0 to 4.");
 
     r_smokeStats = ri.Cvar_Get("r_smokeStats", "0", CVAR_TEMP);
-    ri.Cvar_SetDescription(r_smokeStats, "Print the GPU time of lit and volumetric smoke once a second.");
+    ri.Cvar_SetDescription(r_smokeStats, "1: print the GPU time of lit and volumetric smoke once a second.\n2: also print the smoke clock and trails every frame.");
 
     r_smokeTestTrails = ri.Cvar_Get("r_smokeTestTrails", "0", CVAR_TEMP);
     ri.Cvar_SetDescription(r_smokeTestTrails, "Fly this many synthetic rocket trails in front of where the camera was when it was set, to test and time cg_smoke 1 and 2.");
@@ -1345,11 +1345,11 @@ static void Smoke_BuildStep(smokeStep_t* step, int t0, int t1) {
         s[0] = a[0];
         s[1] = a[1];
         s[2] = a[2];
-        s[3] = grenade ? 18.0f : 13.0f;           // radius
+        s[3] = grenade ? 20.0f : 16.0f;           // radius
         s[4] = b[0];
         s[5] = b[1];
         s[6] = b[2];
-        s[7] = grenade ? 0.35f : 0.75f;           // density
+        s[7] = grenade ? 0.4f : 0.9f;             // density
         s[8] = last->velocity[0] * 0.06f;
         s[9] = last->velocity[1] * 0.06f;
         s[10] = last->velocity[2] * 0.06f;
@@ -1470,6 +1470,17 @@ void R_SmokeBeginScene(const trRefdef_t* refdef) {
         h = smoke.frameHeads[smoke.frameNumHeads++];
         VectorMA(last->origin, dt, last->velocity, h);
         h[3] = SMOKE_HEAD_RADIUS;
+    }
+
+    if (r_smokeStats->integer >= 2) {
+        int active = 0, newest = -1;
+        for (i = 0; i < SMOKE_MAX_EMITTERS; i++) {
+            if (smoke.emitters[i].active && smoke.emitters[i].count) {
+                active++;
+                newest = MAX(newest, smoke.emitters[i].hist[smoke.emitters[i].count - 1].time);
+            }
+        }
+        ri.Printf(PRINT_ALL, "smoke debug: time %i  emitters %i  newest event %i  heads %i\n", refdef->time, active, newest, smoke.frameNumHeads);
     }
 
     if (mode == 1) {
@@ -1697,7 +1708,7 @@ static void Smoke_RunSteps(void) {
         int src = smoke.current, dst = smoke.current ^ 1;
 
         Smoke_SetIVec3(p, SU_SHIFT, i == 0 ? smoke.frameShift : noShift);
-        Smoke_SetVec4(p, SU_STEP, dt, smoke.frameStepTime + i * dt, exp(-0.95f * dt), exp(-11.0f * dt));
+        Smoke_SetVec4(p, SU_STEP, dt, smoke.frameStepTime + i * dt, exp(-1.0f * dt), exp(-11.0f * dt));
         Smoke_SetInt(p, SU_NUMSOURCES, st->numSources);
         Smoke_SetVec4Array(p, SU_SOURCES, st->sources, st->numSources * 3);
 
@@ -1823,9 +1834,9 @@ static void Smoke_PrintStats(int mode) {
     if (smoke.statFrames > 0) {
         double sim = smoke.statSim / smoke.statFrames;
         double draw = smoke.statDraw / smoke.statFrames;
-        ri.Printf(PRINT_ALL, "smoke: mode %i  %ix%i  %i particles  %i trails  gpu %.3f ms (sim %.3f, draw %.3f)\n",
-                  mode, glConfig.vidWidth, glConfig.vidHeight, smoke.frameNumParticles,
-                  (int)(r_smokeTestTrails->integer), sim + draw, sim, draw);
+        ri.Printf(PRINT_ALL, "smoke: mode %i  %ix%i  %i particles  %i missiles  %i test trails  gpu %.3f ms (sim %.3f, draw %.3f)\n",
+                  mode, glConfig.vidWidth, glConfig.vidHeight, smoke.frameNumParticles, smoke.frameNumHeads,
+                  r_smokeTestTrails->integer, sim + draw, sim, draw);
     }
     smoke.statSim = smoke.statDraw = 0.0;
     smoke.statFrames = 0;
