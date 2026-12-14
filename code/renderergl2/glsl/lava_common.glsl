@@ -184,7 +184,7 @@ quick bubbles on an 18 unit grid and big slow ones on a 48 unit grid (times
 */
 struct BubbleCell
 {
-	bool active;
+	bool live;
 	vec2 center;
 	float rmax;
 	float period;
@@ -202,7 +202,7 @@ BubbleCell LavaBubbleCell(ivec2 ci, int layer, float cell)
 	vec2 cl = floor((vec2(ci) + 0.5) * cell / BUBBLE_CLUSTER);
 	float cs = Unit16(LavaCellHash(ivec2(cl) + ivec2(7919, 104729)));
 	float share = layer == 0 ? 0.03 + 0.32 * cs * cs : 0.02 + 0.14 * cs;
-	b.active = Unit16(h) < share;
+	b.live = Unit16(h) < share;
 
 	if (layer == 0)
 	{
@@ -226,7 +226,7 @@ px: world units per pixel; bubbles smaller than a few pixels fade out.
 */
 void LavaBubble(inout Dome dm, BubbleCell b, vec2 uv, float t, float px, float reach)
 {
-	if (!b.active)
+	if (!b.live)
 		return;
 	float lod = 1.0 - smoothstep(b.rmax * 0.2, b.rmax * 0.6, px);
 	if (lod <= 0.0)
