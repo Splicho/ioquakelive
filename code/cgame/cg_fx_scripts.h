@@ -290,6 +290,57 @@ typedef struct effectScripts_s {
 extern effectScripts_t EffectScripts;
 
 const char* CG_Q3mmeMath(const char* script, float* val, int* error);
+
+/*
+A particle handed to the native particle pool by the `particle` script
+command (see cg_ambient.c). The script sets the start values with the usual
+variables (origin, velocity, color, alpha, size, shader) and the rest in an
+optional block after the command:
+
+    particle {
+        life 2 + rand
+        endColor 0 0 0
+        glow 1
+        endGlow 0
+    }
+
+Every value is evaluated once, when the particle is born.
+*/
+typedef struct fxParticleDef_s {
+    char shader[MAX_QPATH];
+    vec3_t origin;
+    vec3_t velocity;
+    vec4_t color;    // rgb and alpha at birth
+    vec4_t endColor; // rgb and alpha at death
+    float size, endSize;
+    float glow, endGlow; // 1 adds light, 0 covers what is behind (dark ash, smoke)
+    float life;
+    float fadeIn, fadeOut; // seconds
+    float alphaCurve;      // alpha goes from start to end as 1 - (1 - f)^alphaCurve
+    float gravity;         // units/s^2 down, negative rises
+    float drag;            // 1/s
+    float turbulence, turbulenceFreq, turbulenceZ;
+    float drift, driftFreq; // slow wobble of the position, units/s
+    float breeze;           // share of the common breeze
+    float flicker, flickerFreq;
+    float twinkle, twinkleFreq;
+    float stretch;          // smear along the motion, seconds
+    float minPixels, minPixelsDim;
+    float rate;             // for ambient emitters: particles/s from a 64x64 patch
+    float collide;          // die in solids and water
+} fxParticleDef_t;
+
+// cg_ambient.c
+void CG_AmbientParticle(const fxParticleDef_t* def);
+void CG_AmbientReload(void);
+void CG_AmbientList(void);
+
+// Reads the named blocks of an .fx file. For each block dest() returns the
+// buffer that receives its body (NULL skips it).
+typedef char* (*fxBlockDest_t)(const char* name, int* destSize);
+int CG_FX_LoadBlockFile(const char* fileName, fxBlockDest_t dest);
+// Script text kept outside EffectScripts that may use the token cache.
+void CG_FX_SetExtraScriptRange(const char* begin, const char* end);
 qboolean CG_RunQ3mmeScript(const char* script, const char* emitterEnd);
 void CG_ReloadQ3mmeScripts(const char* fileName);
 void CG_FreeFxJitTokens(void);

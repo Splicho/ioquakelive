@@ -1182,6 +1182,7 @@ void CG_DrawActiveFrame(int serverTime, stereoFrame_t stereoView, qboolean demoP
         CG_AddPacketEntities();
         CG_AddMarks();
         CG_AddParticles();
+        CG_AddAmbientParticles();
         CG_AddLocalEntities();
     }
     CG_AddViewWeapon(&cg.predictedPlayerState);

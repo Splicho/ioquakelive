@@ -189,6 +189,11 @@ vmCvar_t cg_showmiss;
 vmCvar_t cg_footsteps;
 vmCvar_t cg_addMarks;
 vmCvar_t cg_brassTime;
+vmCvar_t cg_ambientParticles;
+vmCvar_t cg_ambientParticleDensity;
+vmCvar_t cg_ambientParticleSize;
+vmCvar_t cg_ambientParticleBrightness;
+vmCvar_t cg_ambientEmbers;
 vmCvar_t cg_viewsize;
 vmCvar_t cg_drawGun;
 vmCvar_t cg_gunSkin;
@@ -242,6 +247,8 @@ vmCvar_t cg_gibStepTime;
 vmCvar_t cg_gibBounceFactor;
 vmCvar_t cg_gibGravity;
 vmCvar_t cg_gibSparksSize;
+vmCvar_t cg_gore;
+vmCvar_t cg_goreMetal;
 vmCvar_t cg_gibSparksColor;
 vmCvar_t cg_gibSparksHighlight;
 vmCvar_t cg_gibFloatingVelocity;
@@ -643,6 +650,8 @@ static cvarTable_t cvarTable[] = {
     {&cg_gibBounceFactor, "cg_gibBounceFactor", "0.6", CVAR_ARCHIVE},
     {&cg_gibGravity, "cg_gibGravity", "800", CVAR_ARCHIVE},
     {&cg_gibSparksSize, "cg_gibSparksSize", "3.5", CVAR_ARCHIVE},
+    {&cg_gore, "cg_gore", "0", CVAR_ARCHIVE},
+    {&cg_goreMetal, "cg_goreMetal", "2", CVAR_ARCHIVE},
     {&cg_gibSparksColor, "cg_gibSparksColor", "", CVAR_ARCHIVE},
     {&cg_gibSparksHighlight, "cg_gibSparksHighlight", "", CVAR_ARCHIVE},
     {&cg_gibFloatingVelocity, "cg_gibFloatingVelocity", "125", CVAR_ARCHIVE},
@@ -665,6 +674,11 @@ static cvarTable_t cvarTable[] = {
     {&cg_crosshairX, "cg_crosshairX", "0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "-320", "320"},
     {&cg_crosshairY, "cg_crosshairY", "0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "-240", "240"},
     {&cg_brassTime, "cg_brassTime", "2500", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "10000"},
+    {&cg_ambientParticles, "cg_ambientParticles", "0", CVAR_ARCHIVE, "0", "2"},
+    {&cg_ambientParticleDensity, "cg_ambientParticleDensity", "1", CVAR_ARCHIVE, "0", "4"},
+    {&cg_ambientParticleSize, "cg_ambientParticleSize", "1", CVAR_ARCHIVE, "0.25", "4"},
+    {&cg_ambientParticleBrightness, "cg_ambientParticleBrightness", "1", CVAR_ARCHIVE, "0", "4"},
+    {&cg_ambientEmbers, "cg_ambientEmbers", "1", CVAR_ARCHIVE, "0", "1"},
     {&cg_simpleItems, "cg_simpleItems", "0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
     {&cg_skipItems, "cg_skipItems", "0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
     {&cg_addMarks, "cg_marks", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
@@ -2241,6 +2255,8 @@ static void CG_RegisterGraphics(void) {
         cgs.media.gibFoot = trap_R_RegisterModel("dlc_gibs/foot.md3");
     }
 
+    CG_RegisterGore();
+
     cgs.media.iceShardModel = trap_R_RegisterModel("models/gibs/sphere.md3");
     cgs.media.gibSphere = cgs.media.iceShardModel;
     cgs.media.deathEffectShader = trap_R_RegisterShader("deathEffect");
@@ -3588,6 +3604,8 @@ void CG_Init(int serverMessageNum, int serverCommandSequence, int clientNum) {
     CG_InitLocalEntities();
 
     CG_InitMarkPolys();
+
+    CG_AmbientInit();
 
     cg.infoScreenText[0] = 0;
 
