@@ -1455,6 +1455,7 @@ Q3R2OBJ = \
   $(B)/renderergl2/tr_postprocess.o \
   $(B)/renderergl2/tr_refract.o \
   $(B)/renderergl2/tr_shockwave.o \
+  $(B)/renderergl2/tr_heathaze.o \
   $(B)/renderergl2/tr_qlpost.o \
   $(B)/renderergl2/tr_scene.o \
   $(B)/renderergl2/tr_shade.o \
@@ -1521,6 +1522,8 @@ Q3R2STRINGOBJ = \
   $(B)/renderergl2/glsl/qlpost_vp.o \
   $(B)/renderergl2/glsl/refract_fp.o \
   $(B)/renderergl2/glsl/shockwave_fp.o \
+  $(B)/renderergl2/glsl/heathaze_fp.o \
+  $(B)/renderergl2/glsl/lavasmoke_fp.o \
   $(B)/renderergl2/glsl/qlcolorcorrect_fp.o \
   $(B)/renderergl2/glsl/qlbrightpass_fp.o \
   $(B)/renderergl2/glsl/qlblur_fp.o \

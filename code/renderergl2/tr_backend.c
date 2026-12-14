@@ -1273,6 +1273,8 @@ const void* RB_PostProcess(const void* data) {
         RB_Smoke(srcFbo, srcBox);
     }
     RB_SunShafts(srcFbo, srcBox);
+    // Smoke over lava sits in the air like the sun shafts, under the haze.
+    RB_LavaSmoke(srcFbo, srcBox);
     RB_DepthHaze(srcFbo, srcBox);
 
     if (srcFbo) {
@@ -1300,6 +1302,7 @@ const void* RB_PostProcess(const void* data) {
     // Shock waves bend what was just refracted, and before the blur and
     // depth of field so those soften their edges too.
     RB_Shockwaves(srcFbo, srcBox);
+    RB_HeatHaze(srcFbo, srcBox);
 
     if (r_drawSunRays->integer)
         RB_SunRays(srcFbo, srcBox, srcFbo, srcBox);
