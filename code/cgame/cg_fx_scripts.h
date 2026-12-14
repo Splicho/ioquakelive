@@ -327,7 +327,10 @@ typedef struct fxParticleDef_s {
     float stretch;          // smear along the motion, seconds
     float minPixels, minPixelsDim;
     float rate;             // for ambient emitters: particles/s from a 64x64 patch
-    float collide;          // die in solids and water
+    float collide;          // die in solids and water; 2: die out of water (bubbles)
+    float swirl;            // radians/s around the vertical axis through the emitter
+    float spin;             // radians/s the sprite turns on screen
+    float lit;              // 0..1: how much the map's light at birth tints the colour
 } fxParticleDef_t;
 
 // cg_ambient.c
