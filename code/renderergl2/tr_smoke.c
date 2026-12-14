@@ -304,7 +304,8 @@ typedef struct {
 // where smoke was injected lately, so the ray march only covers that
 #define SMOKE_BOXES 64
 #define SMOKE_BOX_MSEC 100
-#define SMOKE_BOX_LIFE 4000
+#define SMOKE_BOX_LIFE 4500
+#define SMOKE_BOX_FADE 1500   // smoke that will be outside every box this soon fades out
 typedef struct {
     int time;
     vec3_t mins, maxs;
@@ -386,6 +387,8 @@ enum {
     SU_ACTIVEMAX,
     SU_COARSE,
     SU_PRESSUREMODE,
+    SU_KEEPMIN,
+    SU_KEEPMAX,
     SU_COUNT
 };
 
@@ -401,7 +404,7 @@ static const char* smokeUniformNames[SU_COUNT] = {
     "u_VolumeMin", "u_VolumeInvSize", "u_MarchParams", "u_MarchMin", "u_MarchMax", "u_TextureMap", "u_EffectRect", "u_NumHeads", "u_Heads",
     "u_BoxMin", "u_BoxMax", "u_ObstacleOrigin", "u_Curl", "u_Pressure", "u_Interact", "u_NumMovers", "u_Movers",
     "u_NumImpulses", "u_Impulses", "u_LightVolume", "u_History", "u_Info", "u_PrevViewProj", "u_Blend",
-    "u_ActiveMin", "u_ActiveMax", "u_Coarse", "u_PressureMode"};
+    "u_ActiveMin", "u_ActiveMax", "u_Coarse", "u_PressureMode", "u_KeepMin", "u_KeepMax"};
 
 typedef struct {
     GLuint program;
@@ -504,6 +507,7 @@ static struct {
     smokeBox_t boxes[SMOKE_BOXES];
     vec3_t frameVolMin, frameVolMax;
     qboolean frameVolEmpty;
+    int frameKeepMin[3], frameKeepMax[3];   // voxels still in a box SMOKE_BOX_FADE from now
     int quality;         // index into smokeQualities, -1 none
 
     // synthetic test trails
@@ -2137,26 +2141,32 @@ static void Smoke_AddBox(int time, const vec3_t p) {
     AddPointToBounds(p, b->mins, b->maxs);
 }
 
-static void Smoke_ActiveBounds(int now) {
+// the bounds of the boxes injected in the last 'life' ms, grown by the room
+// smoke has to spread and rise after it was injected
+static qboolean Smoke_BoxBounds(int now, int life, vec3_t mins, vec3_t maxs) {
+    qboolean empty = qtrue;
     int i;
 
-    ClearBounds(smoke.frameVolMin, smoke.frameVolMax);
-    smoke.frameVolEmpty = qtrue;
+    ClearBounds(mins, maxs);
     for (i = 0; i < SMOKE_BOXES; i++) {
         const smokeBox_t* b = &smoke.boxes[i];
-        if (b->time <= 0 || now - b->time > SMOKE_BOX_LIFE || b->time > now)
+        if (b->time <= 0 || now - b->time > life || b->time > now)
             continue;
-        AddPointToBounds(b->mins, smoke.frameVolMin, smoke.frameVolMax);
-        AddPointToBounds(b->maxs, smoke.frameVolMin, smoke.frameVolMax);
-        smoke.frameVolEmpty = qfalse;
+        AddPointToBounds(b->mins, mins, maxs);
+        AddPointToBounds(b->maxs, mins, maxs);
+        empty = qfalse;
     }
-    if (smoke.frameVolEmpty)
-        return;
-    // room for the smoke to spread and rise after it was injected
+    if (empty)
+        return qfalse;
     for (i = 0; i < 3; i++) {
-        smoke.frameVolMin[i] -= 150.0f;
-        smoke.frameVolMax[i] += i == 2 ? 300.0f : 150.0f;
+        mins[i] -= 150.0f;
+        maxs[i] += i == 2 ? 300.0f : 150.0f;
     }
+    return qtrue;
+}
+
+static void Smoke_ActiveBounds(int now) {
+    smoke.frameVolEmpty = !Smoke_BoxBounds(now, SMOKE_BOX_LIFE, smoke.frameVolMin, smoke.frameVolMax);
 }
 
 static void Smoke_BuildStep(smokeStep_t* step, int t0, int t1) {
@@ -2325,6 +2335,23 @@ static void Smoke_PlanVolume(const trRefdef_t* refdef) {
         smoke.frameBoxMax[i] = (int)Com_Clamp(1, sq->size[i] - 1, ceil((smoke.frameVolMax[i] - smoke.frameGridMin[i]) / sq->voxel) + 1);
         if (smoke.frameBoxMax[i] <= smoke.frameBoxMin[i])
             smoke.frameBoxMin[i] = smoke.frameBoxMax[i] = 0;
+    }
+
+    // Smoke outside the boxes that will still be alive SMOKE_BOX_FADE from
+    // now is about to be cut away with its box: it fades out on the way
+    // instead of vanishing at once.
+    {
+        vec3_t kmin, kmax;
+        qboolean keep = !smoke.frameVolEmpty && Smoke_BoxBounds(smoke.simTime, SMOKE_BOX_LIFE - SMOKE_BOX_FADE, kmin, kmax);
+
+        for (i = 0; i < 3; i++) {
+            if (!keep) {
+                smoke.frameKeepMin[i] = smoke.frameKeepMax[i] = 0;
+                continue;
+            }
+            smoke.frameKeepMin[i] = (int)floor((kmin[i] - smoke.frameGridMin[i]) / sq->voxel);
+            smoke.frameKeepMax[i] = (int)ceil((kmax[i] - smoke.frameGridMin[i]) / sq->voxel) + 1;
+        }
     }
 
     if (smoke.quality == (int)(sq - smokeQualities))
@@ -2703,10 +2730,12 @@ static void Smoke_RunSteps(void) {
         // outside the box that can hold smoke there is none: just clear it
         Smoke_SetIVec3(p, SU_ACTIVEMIN, smoke.frameBoxMin);
         Smoke_SetIVec3(p, SU_ACTIVEMAX, smoke.frameBoxMax);
+        Smoke_SetIVec3(p, SU_KEEPMIN, smoke.frameKeepMin);
+        Smoke_SetIVec3(p, SU_KEEPMAX, smoke.frameKeepMax);
         if (moveOnly) {
             Smoke_SetVec4(p, SU_STEP, 0.0f, smoke.frameStepTime, 1.0f, 1.0f);
             Smoke_SetVec4(p, SU_FORCES, 0.0f, 0.0f, 0.0f, 1.0f);
-            Smoke_SetVec4(p, SU_INTERACT, 0.0f, 0.0f, 0.0f, 0.0f);
+            Smoke_SetVec4(p, SU_INTERACT, 0.0f, 0.0f, 1.0f, 0.0f);
             Smoke_SetInt(p, SU_NUMSOURCES, 0);
             Smoke_SetInt(p, SU_NUMMOVERS, 0);
             Smoke_SetInt(p, SU_NUMIMPULSES, 0);
@@ -2714,7 +2743,8 @@ static void Smoke_RunSteps(void) {
             Smoke_SetVec4(p, SU_STEP, dt, smoke.frameStepTime + i * dt, exp(-1.0f * dt), exp(-11.0f * dt));
             // keep per step: density lasts about 2.5 s, heat about a fifth of a second
             Smoke_SetVec4(p, SU_FORCES, 160.0f, 6.0f, 90.0f, exp(-1.2f * dt));
-            Smoke_SetVec4(p, SU_INTERACT, project ? 0.35f : 0.0f, interact, 0.0f, 0.0f);
+            // z: what is left per step of smoke on its way out, ~2% after the fade
+            Smoke_SetVec4(p, SU_INTERACT, project ? 0.35f : 0.0f, interact, exp(-4.0f * SMOKE_STEP_MSEC / (float)SMOKE_BOX_FADE), 0.0f);
             Smoke_SetInt(p, SU_NUMSOURCES, st->numSources);
             Smoke_SetVec4Array(p, SU_SOURCES, st->sources, st->numSources * 3);
             Smoke_SetInt(p, SU_NUMMOVERS, interact > 0.0f ? st->numMovers : 0);

@@ -99,9 +99,11 @@ uniform sampler3D u_Curl;           // xyz: curl of the last step, w: divergence
 uniform ivec3 u_Shift;
 uniform ivec3 u_ActiveMin;          // smoke can only be in here
 uniform ivec3 u_ActiveMax;
+uniform ivec3 u_KeepMin;            // and outside this it is about to be cut away
+uniform ivec3 u_KeepMax;
 uniform vec4  u_Step;               // x: dt, y: time, z: density keep per step, w: heat keep per step
 uniform vec4  u_Forces;             // x: buoyancy, y: weight, z: turbulence, w: velocity keep per step
-uniform vec4  u_Interact;           // x: vorticity confinement, y: interaction strength
+uniform vec4  u_Interact;           // x: vorticity confinement, y: interaction strength, z: keep per step of fading smoke
 
 #define MAX_SMOKE_SOURCES 32
 uniform int  u_NumSources;
@@ -163,6 +165,12 @@ void main()
 
 	s.r *= u_Step.z;
 	s.g *= u_Step.w;
+
+	// fade out what will soon be outside the active box, more the farther
+	// out it is, so there is no seam where the fading starts
+	vec3 outKeep = max(vec3(u_KeepMin) - cell, cell - vec3(u_KeepMax));
+	float fadeOut = clamp(max(max(outKeep.x, outKeep.y), outKeep.z) / 3.0, 0.0, 1.0);
+	s.r *= mix(1.0, u_Interact.z, fadeOut);
 
 	// hot smoke rises, and the heat bleeds into the air around it
 	vel.z += (u_Forces.x * s.g - u_Forces.y * s.r) * dt;
