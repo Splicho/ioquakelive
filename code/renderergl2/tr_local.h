@@ -93,6 +93,18 @@ typedef struct {
     int kind;       // 0 ring, 1 heat shimmer
 } shockwave_t;
 
+// A box of hot air over lava (RT_SHOCKWAVE, frame 2): see tr_heathaze.c.
+#define MAX_HEATVOLUMES 16
+
+typedef struct {
+    vec3_t mins;    // z: the lava surface
+    vec3_t maxs;    // z: as high as the heat reaches
+    float haze;     // shimmer strength, 0 to 4
+    float smoke;    // smoke density, 0 to 4
+    vec3_t color;   // light of the lava on the smoke, 0 to 1
+    float soft;     // fade at the sides, world units
+} heatVolume_t;
+
 typedef struct {
     refEntity_t e;
 
@@ -691,6 +703,9 @@ typedef enum {
     UNIFORM_EFFECTRECT,
     UNIFORM_EFFECTPARAMS,
 
+    UNIFORM_AOMAP,
+    UNIFORM_AOPARAMS,
+
     UNIFORM_COUNT
 } uniform_t;
 
@@ -753,6 +768,9 @@ typedef struct {
 
     int numShockwaves;
     shockwave_t shockwaves[MAX_SHOCKWAVES];
+
+    int numHeatVolumes;
+    heatVolume_t heatVolumes[MAX_HEATVOLUMES];
 } trRefdef_t;
 
 #define MAX_SKIN_SURFACES 256
@@ -1475,6 +1493,8 @@ typedef struct {
     shaderProgram_t dofShader;
     shaderProgram_t refractShader;
     shaderProgram_t shockwaveShader;
+    shaderProgram_t heatHazeShader;
+    shaderProgram_t lavaSmokeShader;
     shaderProgram_t depthBlurShader[4];
     shaderProgram_t testcubeShader;
 
@@ -1661,6 +1681,9 @@ extern cvar_t* r_ssao;
 
 extern cvar_t* r_depthHaze;
 extern cvar_t* r_ssr;
+extern cvar_t* r_ao;
+extern cvar_t* r_aoDetail;
+extern cvar_t* r_aoMultiBounce;
 extern cvar_t* r_depthHazeAmount;
 extern cvar_t* r_depthHazeNear;
 extern cvar_t* r_depthHazeFar;
@@ -1722,7 +1745,7 @@ occlusion read the depth prepass.  Asking for either implies what it needs, so
 each works from a single switch and switching it off leaves nothing behind.
 */
 #define R_SUNLIGHT_MODE() (r_sunlightMode->integer ? r_sunlightMode->integer : (r_sunShadows->integer ? 1 : 0))
-#define R_DEPTH_PREPASS() (r_depthPrepass->integer || r_ssao->integer || r_sunShadows->integer || r_ssr->integer)
+#define R_DEPTH_PREPASS() (r_depthPrepass->integer || r_ssao->integer || r_sunShadows->integer || r_ssr->integer || r_ao->integer)
 extern cvar_t* r_shadowFilter;
 extern cvar_t* r_shadowBlur;
 extern cvar_t* r_shadowMapSize;
@@ -2289,10 +2312,31 @@ void R_TakeShockwaves(trRefdef_t* refdef);
 void R_ClearShockwaves(void);
 void RB_Shockwaves(FBO_t* fbo, ivec4_t box);
 
+/* heat haze and smoke over lava (tr_heathaze.c) */
+extern cvar_t* r_heatHaze;
+void R_HeatHazeInit(void);
+void R_HeatHazeShutdown(void);
+void R_AddHeatVolume(const refEntity_t* ent);
+void R_TakeHeatVolumes(trRefdef_t* refdef);
+void R_ClearHeatVolumes(void);
+void RB_LavaSmoke(FBO_t* fbo, ivec4_t box);
+void RB_HeatHaze(FBO_t* fbo, ivec4_t box);
+
 /* sun shafts (tr_sunshafts.c) */
 void R_SunShaftsInit(void);
 void R_SunShaftsShutdown(void);
 void RB_SunShafts(FBO_t* fbo, ivec4_t box);
+
+/* ambient occlusion (tr_ao.c) */
+#define AO_TMU 7 /* the main pass reads the occlusion here; bound again before each draw */
+void R_AoInit(void);
+void R_AoShutdown(void);
+void R_AoStartup(void);
+qboolean R_AoActive(void);
+void RB_AoBindResult(void);
+void RB_AoEndView(void);
+void RB_AoPass(FBO_t* viewFbo);
+void RB_AoDebug(FBO_t* fbo);
 
 /* screen space reflections (tr_ssr.c) */
 void R_SsrInit(void);

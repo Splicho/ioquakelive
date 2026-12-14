@@ -334,6 +334,10 @@ typedef struct fxParticleDef_s {
     float flat;             // 1: lies flat on the ground or water instead of facing the camera
     float school;           // ambient/underwater/fish: fish born together
     float flee;             // ambient/underwater/fish: how near a player or the camera scares them
+    float tumble;           // radians/s a flake turns in 3D, about an axis that wanders
+    float flake;            // > 0: a flat flake in 3D, one of this many shapes side by side in the image
+    float curl;             // flakes: up to this many radians each half bends, curled like a shaving
+    float cool;             // > 0: seconds the colour and glow take to reach their end values, instead of the whole life
 } fxParticleDef_t;
 
 // cg_ambient.c

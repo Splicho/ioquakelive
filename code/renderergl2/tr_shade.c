@@ -576,6 +576,8 @@ static void ComputeFogColorMask(shaderStage_t* pStage, vec4_t fogColorMask) {
     }
 }
 
+static void RB_SetAoParams(shaderProgram_t* sp, qboolean on);
+
 static void ForwardDlight(void) {
     int l;
     float radius;
@@ -622,6 +624,9 @@ static void ForwardDlight(void) {
         backEnd.pc.c_lightallDraws++;
 
         GLSL_BindProgram(sp);
+
+        // a dynamic light is direct light: no ambient occlusion
+        RB_SetAoParams(sp, qfalse);
 
         GLSL_SetUniformMat4(sp, UNIFORM_MODELVIEWPROJECTIONMATRIX, glState.modelviewProjection);
         GLSL_SetUniformVec3(sp, UNIFORM_VIEWORIGIN, backEnd.viewParms.or.origin);
@@ -877,6 +882,51 @@ static unsigned int RB_CalcShaderVertexAttribs(shaderCommands_t* input) {
     return vertexAttribs;
 }
 
+/*
+Whether the ambient occlusion (tr_ao.c) darkens this stage: only light that
+is ambient, the lightmap and the light grid, on opaque surfaces of the main
+view.  Dynamic lights, the sun of r_sunlightMode 2 and anything added on top
+(glows, additive passes) keep their full strength.
+*/
+static qboolean RB_AoStage(const shaderCommands_t* input, const shaderStage_t* pStage) {
+    if (!R_AoActive() || backEnd.depthFill || input->shader->sort > SS_OPAQUE || r_lightmap->integer)
+        return qfalse;
+    // the view weapon is drawn squashed into the near depth range
+    if (backEnd.currentEntity && (backEnd.currentEntity->e.renderfx & RF_DEPTHHACK))
+        return qfalse;
+    if (pStage->glslShaderGroup == tr.lightallShader)
+        return (pStage->glslShaderIndex & LIGHTDEF_LIGHTTYPE_MASK) != 0;
+    if ((pStage->stateBits & GLS_DSTBLEND_BITS) == GLS_DSTBLEND_ONE)
+        return qfalse;
+    if (pStage->bundle[0].isLightmap)
+        return qtrue;
+    switch (pStage->rgbGen) {
+        case CGEN_LIGHTING_DIFFUSE:
+        case CGEN_EXACT_VERTEX:
+        case CGEN_VERTEX:
+        case CGEN_EXACT_VERTEX_LIT:
+        case CGEN_VERTEX_LIT:
+            return qtrue;
+        default:
+            return qfalse;
+    }
+}
+
+static void RB_SetAoParams(shaderProgram_t* sp, qboolean on) {
+    vec4_t params;
+
+    if (!r_ao->integer)
+        return;
+    VectorSet4(params, 0.0f, 0.0f, 0.0f, 0.0f);
+    if (on) {
+        RB_AoBindResult();
+        params[0] = 1.0f;
+        params[1] = Com_Clamp(0.0f, 1.0f, r_aoDetail->value);
+        params[2] = r_aoMultiBounce->integer ? 1.0f : 0.0f;
+    }
+    GLSL_SetUniformVec4(sp, UNIFORM_AOPARAMS, params);
+}
+
 static void RB_IterateStagesGeneric(shaderCommands_t* input) {
     int stage;
 
@@ -977,6 +1027,9 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
         }
 
         GLSL_BindProgram(sp);
+
+        if (!backEnd.depthFill)
+            RB_SetAoParams(sp, RB_AoStage(input, pStage));
 
         GLSL_SetUniformMat4(sp, UNIFORM_MODELVIEWPROJECTIONMATRIX, glState.modelviewProjection);
         GLSL_SetUniformVec3(sp, UNIFORM_VIEWORIGIN, backEnd.viewParms.or.origin);

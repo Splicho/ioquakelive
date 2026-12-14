@@ -1240,6 +1240,7 @@ void CG_DrawActiveFrame(int serverTime, stereoFrame_t stereoView, qboolean demoP
         CG_AddLocalEntities();
         CG_AddShockwaves();
         CG_AddLightFx();
+        CG_EventFxProfileFrame();
     }
     CG_AddViewWeapon(&cg.predictedPlayerState);
 
