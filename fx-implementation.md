@@ -43,6 +43,35 @@ If the reader needs the original failure analysis, sections 9-10 are retained be
 
 ---
 
+## Ambient particles and the `particle` command (FX-01)
+
+Ambient particles (`cg_ambientParticles`, code/cgame/cg_ambient.c) are defined
+by .fx scripts, not by a separate format:
+
+- Scripts: every `scripts/particles/*.fx` in alphabetical order, then
+  `scripts/particles/maps/<map>.fx`; a later block with the same name
+  replaces an earlier one. Shipped: `content/pak01/scripts/particles/ambient.fx`
+  (its header documents every setting).
+- Hooks: `ambient/dust`, `ambient/lava`, `ambient/flame`,
+  `ambient/surface/<shader>` (per-shader override; empty block = off).
+  A hook runs once per particle birth with `origin` (birth spot) and `dir`
+  (surface normal, up for dust).
+- New command `particle [{ settings }]`: hands the current ScriptVars (origin,
+  velocity, color, alpha, size, shader) plus the block settings (life,
+  endColor, endAlpha, endSize, glow/endGlow, fades, gravity, drag,
+  turbulence, drift, flicker, twinkle, stretch, minPixels, rate...) to a native
+  pool. Motion and fading per frame are native, so only births cost script time.
+  It also works in any other .fx script (impacts, teleports).
+- Scripts are kept in their own buffer (not EffectScripts), so `fxload` does not
+  drop them; `CG_FX_SetExtraScriptRange` lets them use the token cache.
+- After a hook has 16 recent results only one birth in 8 runs its script; the
+  others copy a recent result to their own spot.
+- Commands: `particlesReload` (re-read scripts and rescan the BSP),
+  `particlesList`. `cg_ambientParticleDebug 2` prints cost and script runs.
+- Shaders: `ioqlAmbientMote` (additive) and `ioqlAmbientParticle`
+  (premultiplied: colour = light added, alpha = coverage), so one particle can
+  go from glowing ember (glow 1) to dark ash (glow 0).
+
 ## Current repair status (2026-11-21)
 
 This section supersedes the historical notes below, including the old DLL-size

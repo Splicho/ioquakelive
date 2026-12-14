@@ -454,6 +454,14 @@ static const cvarHelp_t cvarHelp[] = {
     {"cg_impactMarkTime", "milliseconds those marks stay"},
     {"cg_brassTime", "milliseconds spent shells stay; 0 drops none"},
     {"cg_bubbleTrail", "bubble trails under water"},
+    {"cg_ambientParticles", "dust motes that catch the light, and embers over lava and flames\n"
+                            HV("0") "Off\n"
+                            HV("1") "Always\n"
+                            HV("2") "Only while playing back demos"},
+    {"cg_ambientParticleDensity", "how many ambient particles float around the camera, 1 is the default"},
+    {"cg_ambientParticleSize", "size of the ambient particles, 1 is the default"},
+    {"cg_ambientParticleBrightness", "brightness of the ambient particles, 1 is the default"},
+    {"cg_ambientEmbers", "sparks rising from lava and flames while ambient particles are on"},
     {"cg_impactSparks", "sparks where bullets hit"},
     {"cg_impactSparksLifetime", "milliseconds the impact sparks last"},
     {"cg_impactSparksSize", "size of the impact sparks"},
