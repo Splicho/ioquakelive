@@ -49,6 +49,20 @@ target the light is also screened, so it never pushes a pixel past white.
 The sky adds less in-scattering than geometry, since the skybox already
 shows the bright air around the sun.
 
+The haze is denser where it should be: inside the map's fog volumes
+(r_sunShaftsFog), and on dark maps, measured once per map from the
+ambient light of the light grid (r_sunShaftsAmbient).  The nearest dynamic
+lights can glow in the same march (r_sunShaftsDlights, off by default).
+
+Motes of dust glint inside the beams (r_sunShaftsDust): a cloud of points
+placed by the vertex shader alone, in a box that follows the camera, each
+lit by the same sun shadow cascades, so they show in the shafts and
+nowhere else.  They add to the ambient dust of the cgame (cg_ambient.c),
+which lights its motes from the light grid and cannot see the cascades.
+
+Alpha tested surfaces (grates, lattices) let the beams through: the sun
+shadow depth pass already alpha tests them like the depth prepass does.
+
 Everything here is private: its own programs, targets and texture units
 (7 and up, which the rest of the renderer does not track), so it costs
 nothing until r_sunShafts is set.
@@ -60,8 +74,14 @@ nothing until r_sunShafts is set.
 #ifndef GL_RG
 #define GL_RG 0x8227
 #endif
-#ifndef GL_RG16F
-#define GL_RG16F 0x822F
+#ifndef GL_RG8
+#define GL_RG8 0x822B
+#endif
+#ifndef GL_RGBA16F
+#define GL_RGBA16F 0x881A
+#endif
+#ifndef GL_PROGRAM_POINT_SIZE
+#define GL_PROGRAM_POINT_SIZE 0x8642
 #endif
 #ifndef GL_HALF_FLOAT
 #define GL_HALF_FLOAT 0x140B
@@ -86,6 +106,10 @@ cvar_t* r_sunShaftsQuality;
 cvar_t* r_sunShaftsDensity;
 cvar_t* r_sunShaftsDistance;
 cvar_t* r_sunShaftsDrift;
+cvar_t* r_sunShaftsFog;
+cvar_t* r_sunShaftsAmbient;
+cvar_t* r_sunShaftsDlights;
+cvar_t* r_sunShaftsDust;
 cvar_t* r_sunShaftsProfile;
 cvar_t* r_sunShaftsDebug;
 
@@ -120,8 +144,16 @@ enum {
     SSU_COLOR,
     SSU_WORLDMIN,
     SSU_WORLDMAX,
+    SSU_NOISEMAP,
+    SSU_COUNTS,
+    SSU_DLIGHTCOLOR,
+    SSU_VIEWPROJ,
+    SSU_DUSTPARAMS,
     SSU_COUNT
 };
+
+#define SS_MAX_FOGS 4
+#define SS_MAX_DLIGHTS 8
 
 static const char* ssUniformNames[SSU_COUNT] = {
     "u_ScreenDepthMap", "u_ShadowMap", "u_ShadowMap2", "u_ShadowMap3", "u_ShadowMap4",
@@ -130,7 +162,8 @@ static const char* ssUniformNames[SSU_COUNT] = {
     "u_ViewOrigin", "u_ViewForward", "u_ViewRight", "u_ViewUp",
     "u_Current", "u_History", "u_EffectRect",
     "u_PrevOrigin", "u_PrevForward", "u_PrevRight", "u_PrevUp",
-    "u_Blend", "u_Dir", "u_SunDir", "u_Color", "u_WorldMin", "u_WorldMax"};
+    "u_Blend", "u_Dir", "u_SunDir", "u_Color", "u_WorldMin", "u_WorldMax",
+    "u_NoiseMap", "u_Counts", "u_DlightColor", "u_ViewProj", "u_DustParams"};
 
 // texture units: 7 and up are private to the effects that use them
 enum {
@@ -140,12 +173,16 @@ enum {
     SSTMU_SHADOW3,
     SSTMU_SHADOW4,
     SSTMU_CURRENT,
-    SSTMU_HISTORY
+    SSTMU_HISTORY,
+    SSTMU_NOISE
 };
 
 typedef struct {
     GLuint program;
     GLint loc[SSU_COUNT];
+    // uniform arrays, one location per element
+    GLint fogMin[SS_MAX_FOGS], fogMax[SS_MAX_FOGS];
+    GLint dlightPos[SS_MAX_DLIGHTS];
 } ssProgram_t;
 
 typedef struct {
@@ -170,7 +207,7 @@ typedef struct {
 
 static const ssQuality_t ssQualities[3] = {
     {4, 12, 24},
-    {2, 16, 32},
+    {3, 16, 32},
     {2, 32, 48},
 };
 
@@ -180,8 +217,15 @@ static const ssQuality_t ssQualities[3] = {
 static struct {
     qboolean glTried, glFailed, targetsFailed;
 
-    ssProgram_t march, screen, temporal, blur, composite;
+    ssProgram_t march, marchDlights, screen, temporal, blur, composite, dust;
     GLuint vao;
+    GLuint noise;
+
+    // the map's ambient light, measured once per map
+    char ambientMap[MAX_QPATH];
+    float ambient;
+    float lastHaze;
+    int lastFogs, lastDlights;
 
     ssTarget_t targets[SST_COUNT];
     int width, height;
@@ -216,7 +260,7 @@ void R_SunShaftsInit(void) {
 
     r_sunShaftsQuality = ri.Cvar_Get("r_sunShaftsQuality", "1", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_sunShaftsQuality,
-                           "Sun shaft quality. 0 quarter resolution, 12 steps; 1 half resolution, 16 steps;\n"
+                           "Sun shaft quality. 0 quarter resolution, 12 steps; 1 a third of the resolution, 16 steps;\n"
                            "2 half resolution, 32 steps.");
 
     r_sunShaftsDensity = ri.Cvar_Get("r_sunShaftsDensity", "1", CVAR_ARCHIVE);
@@ -229,6 +273,26 @@ void R_SunShaftsInit(void) {
 
     r_sunShaftsDrift = ri.Cvar_Get("r_sunShaftsDrift", "0.6", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_sunShaftsDrift, "How much slowly drifting clumps of haze break up the beams, 0 to 1. 0 is still air.");
+
+    r_sunShaftsFog = ri.Cvar_Get("r_sunShaftsFog", "1", CVAR_ARCHIVE);
+    ri.Cvar_SetDescription(r_sunShaftsFog,
+                           "How much thicker the haze of the ray marched sun shafts is inside the map's fog volumes, 0 to 4.\n"
+                           "0 treats them like open air.");
+
+    r_sunShaftsAmbient = ri.Cvar_Get("r_sunShaftsAmbient", "1", CVAR_ARCHIVE);
+    ri.Cvar_SetDescription(r_sunShaftsAmbient,
+                           "How much the map's ambient light sets the haze of the sun shafts, 0 to 2.\n"
+                           "Dark maps (dusk, night) get hazier, bright ones clearer. 0 is the same haze everywhere.");
+
+    r_sunShaftsDlights = ri.Cvar_Get("r_sunShaftsDlights", "0", CVAR_ARCHIVE);
+    ri.Cvar_SetDescription(r_sunShaftsDlights,
+                           "Brightness of the glow of dynamic lights (rockets, plasma, explosions) in the sun shaft haze, 0 to 4.\n"
+                           "0 off. No shadows: the glow reaches through thin walls.");
+
+    r_sunShaftsDust = ri.Cvar_Get("r_sunShaftsDust", "1", CVAR_ARCHIVE);
+    ri.Cvar_SetDescription(r_sunShaftsDust,
+                           "Motes of dust that glint inside the ray marched sun shafts, 0 to 4.\n"
+                           "0 off; higher is more motes.");
 
     r_sunShaftsDebug = ri.Cvar_Get("r_sunShaftsDebug", "0", CVAR_TEMP | CVAR_CHEAT);
     ri.Cvar_SetDescription(r_sunShaftsDebug, "Show only the sun shafts, in grey, instead of the scene.");
@@ -296,6 +360,12 @@ static qboolean SS_Link(ssProgram_t* p, const char* name, const char* defines, c
 
     for (i = 0; i < SSU_COUNT; i++)
         p->loc[i] = qglGetUniformLocation(p->program, ssUniformNames[i]);
+    for (i = 0; i < SS_MAX_FOGS; i++) {
+        p->fogMin[i] = qglGetUniformLocation(p->program, va("u_FogMin[%d]", i));
+        p->fogMax[i] = qglGetUniformLocation(p->program, va("u_FogMax[%d]", i));
+    }
+    for (i = 0; i < SS_MAX_DLIGHTS; i++)
+        p->dlightPos[i] = qglGetUniformLocation(p->program, va("u_DlightPos[%d]", i));
 
     // samplers keep fixed units for the life of the program
     GL_UseProgram(p->program);
@@ -313,6 +383,8 @@ static qboolean SS_Link(ssProgram_t* p, const char* name, const char* defines, c
         qglUniform1i(p->loc[SSU_CURRENT], SSTMU_CURRENT);
     if (p->loc[SSU_HISTORY] >= 0)
         qglUniform1i(p->loc[SSU_HISTORY], SSTMU_HISTORY);
+    if (p->loc[SSU_NOISEMAP] >= 0)
+        qglUniform1i(p->loc[SSU_NOISEMAP], SSTMU_NOISE);
 
     return qtrue;
 }
@@ -335,6 +407,11 @@ static void SS_SetVec3(const ssProgram_t* p, int u, const vec3_t v) {
         qglUniform3f(p->loc[u], v[0], v[1], v[2]);
 }
 
+static void SS_SetLoc4(GLint loc, float x, float y, float z, float w) {
+    if (loc >= 0)
+        qglUniform4f(loc, x, y, z, w);
+}
+
 static void SS_SetMat4(const ssProgram_t* p, int u, const float* m) {
     if (p->loc[u] >= 0)
         qglUniformMatrix4fv(p->loc[u], 1, GL_FALSE, m);
@@ -344,6 +421,57 @@ static void SS_Bind(int unit, GLuint tex) {
     qglBindMultiTextureEXT(GL_TEXTURE0 + unit, GL_TEXTURE_2D, tex);
 }
 
+static unsigned int SS_Random(unsigned int* seed) {
+    *seed = *seed * 1664525u + 1013904223u;
+    return *seed >> 24;
+}
+
+/*
+256x256 value noise for the drifting haze.  g is r shifted by (37, 17), so
+one bilinear fetch gives two neighbouring z slices of a 3D noise (the
+shader steps 37 texels right and 17 up per slice).  r also carries a second
+octave, four times larger, so the clumps come in two sizes for one fetch.
+*/
+static void SS_MakeNoise(void) {
+    byte* data = ri.Hunk_AllocateTempMemory(256 * 256 * 2);
+    byte coarse[64][64];
+    unsigned int seed = 0x2545f491u;
+    int x, y;
+
+    for (y = 0; y < 64; y++) {
+        for (x = 0; x < 64; x++)
+            coarse[y][x] = (byte)SS_Random(&seed);
+    }
+    for (y = 0; y < 256; y++) {
+        for (x = 0; x < 256; x++) {
+            // the coarse grid, smoothly interpolated and tiling like the fine one
+            float fx = (x & 3) / 4.0f, fy = (y & 3) / 4.0f;
+            int cx = x >> 2, cy = y >> 2;
+            float a, b, big;
+
+            fx = fx * fx * (3.0f - 2.0f * fx);
+            fy = fy * fy * (3.0f - 2.0f * fy);
+            a = coarse[cy][cx] + (coarse[cy][(cx + 1) & 63] - coarse[cy][cx]) * fx;
+            b = coarse[(cy + 1) & 63][cx] + (coarse[(cy + 1) & 63][(cx + 1) & 63] - coarse[(cy + 1) & 63][cx]) * fx;
+            big = a + (b - a) * fy;
+            data[(y * 256 + x) * 2] = (byte)(0.6f * SS_Random(&seed) + 0.4f * big);
+        }
+    }
+    for (y = 0; y < 256; y++) {
+        for (x = 0; x < 256; x++)
+            data[(y * 256 + x) * 2 + 1] = data[(((y + 17) & 255) * 256 + ((x + 37) & 255)) * 2];
+    }
+
+    qglGenTextures(1, &ss.noise);
+    SS_Bind(SSTMU_NOISE, ss.noise);
+    qglTextureParameteriEXT(ss.noise, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    qglTextureParameteriEXT(ss.noise, GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    qglTextureParameteriEXT(ss.noise, GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    qglTextureParameteriEXT(ss.noise, GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    qglTextureImage2DEXT(ss.noise, GL_TEXTURE_2D, 0, GL_RG8, 256, 256, 0, GL_RG, GL_UNSIGNED_BYTE, data);
+    ri.Hunk_FreeTempMemory(data);
+}
+
 static qboolean SS_InitGL(void) {
     if (ss.glTried)
         return !ss.glFailed;
@@ -351,16 +479,19 @@ static qboolean SS_InitGL(void) {
 
     if (!glRefConfig.framebufferObject || qglesMajorVersion != 0 || !QGL_VERSION_ATLEAST(3, 2) ||
         !SS_Link(&ss.march, "sunshafts_march", "", fallbackShader_sunshafts_march_fp) ||
+        !SS_Link(&ss.marchDlights, "sunshafts_march_dlights", "#define DLIGHTS\n", fallbackShader_sunshafts_march_fp) ||
         !SS_Link(&ss.screen, "sunshafts_screen", "#define SCREEN_SPACE\n", fallbackShader_sunshafts_march_fp) ||
         !SS_Link(&ss.temporal, "sunshafts_temporal", "#define PASS_TEMPORAL\n", fallbackShader_sunshafts_post_fp) ||
         !SS_Link(&ss.blur, "sunshafts_blur", "#define PASS_BLUR\n", fallbackShader_sunshafts_post_fp) ||
-        !SS_Link(&ss.composite, "sunshafts_composite", "#define PASS_COMPOSITE\n", fallbackShader_sunshafts_post_fp)) {
+        !SS_Link(&ss.composite, "sunshafts_composite", "#define PASS_COMPOSITE\n", fallbackShader_sunshafts_post_fp) ||
+        !SS_Link(&ss.dust, "sunshafts_dust", "#define PASS_DUST\n", fallbackShader_sunshafts_post_fp)) {
         ss.glFailed = qtrue;
         ri.Printf(PRINT_WARNING, "sun shafts unavailable: they need OpenGL 3.2 and framebuffer objects\n");
         return qfalse;
     }
 
     qglGenVertexArrays(1, &ss.vao);
+    SS_MakeNoise();
     return qtrue;
 }
 
@@ -405,7 +536,7 @@ static qboolean SS_EnsureTargets(int divisor) {
         qglTextureParameteriEXT(t->tex, GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         qglTextureParameteriEXT(t->tex, GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         qglTextureParameteriEXT(t->tex, GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        qglTextureImage2DEXT(t->tex, GL_TEXTURE_2D, 0, GL_RG16F, w, h, 0, GL_RG, GL_HALF_FLOAT, NULL);
+        qglTextureImage2DEXT(t->tex, GL_TEXTURE_2D, 0, GL_RGBA16F, w, h, 0, GL_RGBA, GL_HALF_FLOAT, NULL);
 
         // a private FBO_t, outside tr.fbos, so FBO_Bind keeps its bookkeeping
         Q_strncpyz(t->fbo.name, "_sunshafts", sizeof(t->fbo.name));
@@ -433,12 +564,16 @@ void R_SunShaftsShutdown(void) {
 
     if (ss.glTried) {
         SS_DeleteProgram(&ss.march);
+        SS_DeleteProgram(&ss.marchDlights);
+        SS_DeleteProgram(&ss.dust);
         SS_DeleteProgram(&ss.screen);
         SS_DeleteProgram(&ss.temporal);
         SS_DeleteProgram(&ss.blur);
         SS_DeleteProgram(&ss.composite);
         if (ss.vao)
             qglDeleteVertexArrays(1, &ss.vao);
+        if (ss.noise)
+            qglDeleteTextures(1, &ss.noise);
     }
     if (ss.queries[0])
         qglDeleteQueries(SS_QUERIES, ss.queries);
@@ -485,6 +620,9 @@ static void SS_TimerBegin(void) {
                   ss.samples[0], ss.samples[ss.numSamples / 2], ss.samples[ss.numSamples - 1], ss.numSamples,
                   backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight,
                   ss.lastMode == 1 ? "ray marched" : "screen space", r_sunShaftsQuality->integer);
+        if (ss.lastMode == 1)
+            ri.Printf(PRINT_ALL, "sun shafts: haze x%.2f (map ambient %.3f), %d fog volumes, %d dynamic lights\n", ss.lastHaze,
+                      ss.ambient, ss.lastFogs, ss.lastDlights);
         ss.numSamples = 0;
     }
 
@@ -508,7 +646,7 @@ static void SS_TimerEnd(void) {
     ss.queryIndex = (ss.queryIndex + 1) % SS_QUERIES;
 }
 
-static void SS_Draw(FBO_t* fbo, const ivec4_t box, int state) {
+static void SS_DrawArrays(FBO_t* fbo, const ivec4_t box, int state, GLenum prim, int count) {
     FBO_Bind(fbo);
     qglViewport(box[0], box[1], box[2], box[3]);
     qglScissor(box[0], box[1], box[2], box[3]);
@@ -517,8 +655,140 @@ static void SS_Draw(FBO_t* fbo, const ivec4_t box, int state) {
 
     R_BindNullVao();
     qglBindVertexArray(ss.vao);
-    qglDrawArrays(GL_TRIANGLES, 0, 3);
+    qglDrawArrays(prim, 0, count);
     qglBindVertexArray(0);
+}
+
+static void SS_Draw(FBO_t* fbo, const ivec4_t box, int state) {
+    SS_DrawArrays(fbo, box, state, GL_TRIANGLES, 3);
+}
+
+/*
+How bright the map's ambient light is: the mean luminance of the ambient
+part of the light grid, leaving out the points inside walls and undoing the
+overbright shift the loader applied.  The median over the stock and
+workshop maps is about 0.106; dusk and night maps are at 0.03 to 0.07.
+*/
+static float SS_MapAmbient(void) {
+    const world_t* w = tr.world;
+    double sum = 0.0;
+    int i, n, count = 0;
+    float bits;
+
+    if (!Q_stricmp(ss.ambientMap, w->name))
+        return ss.ambient;
+    Q_strncpyz(ss.ambientMap, w->name, sizeof(ss.ambientMap));
+    ss.ambient = 0.106f;
+    if (!w->lightGridData)
+        return ss.ambient;
+
+    n = w->lightGridBounds[0] * w->lightGridBounds[1] * w->lightGridBounds[2];
+    for (i = 0; i < n; i++) {
+        const byte* c = w->lightGridData + i * 8;
+
+        if (!c[0] && !c[1] && !c[2])
+            continue;
+        sum += 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+        count++;
+    }
+    bits = Com_Clamp(0.0f, 15.0f, r_mapOverBrightBits->value - tr.overbrightBits);
+    if (count)
+        ss.ambient = MAX(0.005f, (float)(sum / count / 255.0) / powf(2.0f, bits));
+    return ss.ambient;
+}
+
+/*
+The fog volumes the march may cross, nearest first, as boxes with the
+extra density the haze gets inside them: more for thicker fog.
+*/
+static int SS_PickFogs(float reach, vec4_t mins[SS_MAX_FOGS], vec4_t maxs[SS_MAX_FOGS]) {
+    const float* eye = backEnd.viewParms.or.origin;
+    float dists[SS_MAX_FOGS];
+    float amount = Com_Clamp(0.0f, 4.0f, r_sunShaftsFog->value);
+    int i, j, k, n = 0;
+
+    if (amount <= 0.0f)
+        return 0;
+
+    for (i = 1; i < tr.world->numfogs; i++) {
+        const fog_t* f = &tr.world->fogs[i];
+        float d2 = 0.0f, d, boost;
+
+        for (k = 0; k < 3; k++) {
+            float out = MAX(f->bounds[0][k] - eye[k], eye[k] - f->bounds[1][k]);
+            if (out > 0.0f)
+                d2 += out * out;
+        }
+        d = sqrtf(d2);
+        if (d > reach || (n == SS_MAX_FOGS && d >= dists[n - 1]))
+            continue;
+
+        // fog that turns opaque in 1024 units: 4 times the haze, thicker fog more
+        boost = 4.0f * amount * Com_Clamp(0.5f, 3.0f, 1024.0f / MAX(f->parms.depthForOpaque, 1.0f));
+
+        j = n < SS_MAX_FOGS ? n++ : n - 1;
+        for (; j > 0 && dists[j - 1] > d; j--) {
+            dists[j] = dists[j - 1];
+            Vector4Copy(mins[j - 1], mins[j]);
+            Vector4Copy(maxs[j - 1], maxs[j]);
+        }
+        dists[j] = d;
+        VectorCopy(f->bounds[0], mins[j]);
+        VectorCopy(f->bounds[1], maxs[j]);
+        mins[j][3] = maxs[j][3] = boost;
+    }
+    return n;
+}
+
+/*
+The dynamic lights nearest the eye that can light the march's air, and
+one colour for their glow, weighted towards the near and the large.
+*/
+static int SS_PickDlights(float reach, vec4_t pos[SS_MAX_DLIGHTS], vec3_t color) {
+    const float* eye = backEnd.viewParms.or.origin;
+    float dists[SS_MAX_DLIGHTS], wsum = 0.0f;
+    int i, j, n = 0;
+
+    VectorClear(color);
+    for (i = 0; i < backEnd.refdef.num_dlights; i++) {
+        const dlight_t* dl = &backEnd.refdef.dlights[i];
+        float d, w;
+
+        if (dl->radius <= 0.0f)
+            continue;
+        d = Distance(dl->origin, eye) - dl->radius;
+        if (d > reach || (n == SS_MAX_DLIGHTS && d >= dists[n - 1]))
+            continue;
+
+        w = dl->radius / (dl->radius + MAX(d, 0.0f));
+        VectorMA(color, w, dl->color, color);
+        wsum += w;
+
+        j = n < SS_MAX_DLIGHTS ? n++ : n - 1;
+        for (; j > 0 && dists[j - 1] > d; j--) {
+            dists[j] = dists[j - 1];
+            Vector4Copy(pos[j - 1], pos[j]);
+        }
+        dists[j] = d;
+        VectorCopy(dl->origin, pos[j]);
+        pos[j][3] = 1.0f / (dl->radius * dl->radius);
+    }
+    if (wsum > 0.0f)
+        VectorScale(color, 1.0f / wsum, color);
+    // glowing air reads paler than the light's own colour
+    wsum = MAX(color[0], MAX(color[1], color[2]));
+    for (i = 0; i < 3; i++)
+        color[i] = 0.25f * wsum + 0.75f * color[i];
+    return n;
+}
+
+static void SS_SetFogs(const ssProgram_t* p, int n, vec4_t mins[SS_MAX_FOGS], vec4_t maxs[SS_MAX_FOGS]) {
+    int i;
+
+    for (i = 0; i < n; i++) {
+        SS_SetLoc4(p->fogMin[i], mins[i][0], mins[i][1], mins[i][2], mins[i][3]);
+        SS_SetLoc4(p->fogMax[i], maxs[i][0], maxs[i][1], maxs[i][2], maxs[i][3]);
+    }
 }
 
 /*
@@ -551,8 +821,11 @@ void RB_SunShafts(FBO_t* fbo, ivec4_t box) {
     vec3_t right, up, prevRight, prevUp, color;
     vec4_t depthRect;
     vec2_t sunScreen = {0.5f, 0.5f};
-    float strength, tanX, tanY, fade = 1.0f, maxComp, historyWeight, zFar, distance, sigma;
-    int mode, quality, cur, prev, i;
+    vec4_t fogMins[SS_MAX_FOGS], fogMaxs[SS_MAX_FOGS], dlights[SS_MAX_DLIGHTS];
+    vec3_t dlightColor, hue;
+    float strength, tanX, tanY, fade = 1.0f, maxComp, historyWeight, zFar, distance, sigma, hazeScale = 1.0f;
+    float dlightBright = 0.0f, dust;
+    int mode, quality, cur, prev, i, numFogs = 0, numDlights = 0;
     ssTarget_t* march;
 
     if (!r_sunShafts->integer || !tr.world || (backEnd.refdef.rdflags & RDF_NOWORLDMODEL) || !tr.renderDepthImage)
@@ -612,12 +885,26 @@ void RB_SunShafts(FBO_t* fbo, ivec4_t box) {
     // extinction per unit: a thin haze, about 22% of the light scattered
     // or lost over 2500 units at density 1
     sigma = 1.0e-4f * Com_Clamp(0.1f, 8.0f, r_sunShaftsDensity->value);
+    VectorClear(dlightColor);
+    if (mode == 1) {
+        // darker maps are hazier: dusk air, and the beams read against the dark
+        float amount = Com_Clamp(0.0f, 2.0f, r_sunShaftsAmbient->value);
+        if (amount > 0.0f)
+            hazeScale = Com_Clamp(0.6f, 2.5f, powf(0.106f / SS_MapAmbient(), 0.6f * amount));
+        sigma *= hazeScale;
+
+        numFogs = SS_PickFogs(distance, fogMins, fogMaxs);
+
+        dlightBright = 8.0f * Com_Clamp(0.0f, 4.0f, r_sunShaftsDlights->value);
+        if (dlightBright > 0.0f)
+            numDlights = SS_PickDlights(distance, dlights, dlightColor);
+    }
 
     SS_Bind(SSTMU_DEPTH, tr.renderDepthImage->texnum);
 
     /* 1: march (or radial blur) into the small target */
     march = &ss.targets[SST_MARCH];
-    p = mode == 1 ? &ss.march : &ss.screen;
+    p = mode == 2 ? &ss.screen : numDlights ? &ss.marchDlights : &ss.march;
     GL_UseProgram(p->program);
     SS_SetVec4(p, SSU_VIEWINFO, zFar / r_znear->value, zFar, (backEnd.refdef.time % 1000000) * 0.001f, (float)(ss.frame & 1023));
     SS_SetVec4(p, SSU_DEPTHRECT, depthRect[0], depthRect[1], depthRect[2], depthRect[3]);
@@ -637,6 +924,11 @@ void RB_SunShafts(FBO_t* fbo, ivec4_t box) {
         SS_SetMat4(p, SSU_SHADOWMVP4, backEnd.refdef.sunShadowMvp[3]);
         for (i = 0; i < 4; i++)
             SS_Bind(SSTMU_SHADOW1 + i, tr.sunShadowDepthImage[i]->texnum);
+        SS_Bind(SSTMU_NOISE, ss.noise);
+        SS_SetFogs(p, numFogs, fogMins, fogMaxs);
+        for (i = 0; i < numDlights; i++)
+            SS_SetLoc4(p->dlightPos[i], dlights[i][0], dlights[i][1], dlights[i][2], dlights[i][3]);
+        SS_SetVec4(p, SSU_COUNTS, (float)numFogs, (float)numDlights, dlightBright, 0.0f);
     } else {
         SS_SetVec4(p, SSU_MARCHPARAMS, 0.0f, 0.85f, (float)q->screenSteps, 0.0f);
         SS_SetVec4(p, SSU_SUNSCREEN, sunScreen[0], sunScreen[1], fade, box[2] / (float)box[3]);
@@ -678,10 +970,11 @@ void RB_SunShafts(FBO_t* fbo, ivec4_t box) {
     p = &ss.blur;
     GL_UseProgram(p->program);
     SS_SetVec4(p, SSU_EFFECTRECT, small[0], small[1], small[2], small[3]);
-    SS_SetVec4(p, SSU_DIR, quality == 0 ? 1.0f : 2.0f, 0.0f, 0.0f, 0.0f);
+    // taps 6 screen pixels apart at any resolution
+    SS_SetVec4(p, SSU_DIR, 6.0f / q->divisor, 0.0f, 0.0f, 0.0f);
     SS_Bind(SSTMU_CURRENT, ss.targets[cur].tex);
     SS_Draw(&ss.targets[SST_BLUR].fbo, small, GLS_DEPTHTEST_DISABLE);
-    SS_SetVec4(p, SSU_DIR, 0.0f, quality == 0 ? 1.0f : 2.0f, 0.0f, 0.0f);
+    SS_SetVec4(p, SSU_DIR, 0.0f, 6.0f / q->divisor, 0.0f, 0.0f);
     SS_Bind(SSTMU_CURRENT, ss.targets[SST_BLUR].tex);
     SS_Draw(&ss.targets[SST_OUT].fbo, small, GLS_DEPTHTEST_DISABLE);
 
@@ -696,6 +989,7 @@ void RB_SunShafts(FBO_t* fbo, ivec4_t box) {
         VectorScale(color, 1.0f / maxComp, color);
     else
         VectorSet(color, 1.0f, 1.0f, 1.0f);
+    VectorCopy(color, hue);
     // lift the hue towards white a little: a saturated sun reads as tinted
     // fog, a paler one as light.  The screen space version has no shadowed
     // air to set it off, so it stays fainter.
@@ -712,17 +1006,42 @@ void RB_SunShafts(FBO_t* fbo, ivec4_t box) {
     SS_SetVec3(p, SSU_VIEWUP, up);
     SS_SetVec3(p, SSU_SUNDIR, backEnd.refdef.sunDir);
     SS_SetVec4(p, SSU_COLOR, color[0], color[1], color[2], mode == 1 ? 1.0f : 0.0f);
-    SS_SetVec3(p, SSU_VIEWORIGIN, backEnd.viewParms.or.origin);
-    SS_SetVec3(p, SSU_WORLDMIN, tr.world->bmodels[0].bounds[0]);
-    SS_SetVec3(p, SSU_WORLDMAX, tr.world->bmodels[0].bounds[1]);
+    SS_SetVec3(p, SSU_DLIGHTCOLOR, dlightColor);
     // HDR: added, the tone map compresses it.  8 bit: screened, never past white.
     SS_SetVec4(p, SSU_BLEND, 0.5f, r_hdr->integer ? 0.0f : 1.0f, r_sunShaftsDebug->integer ? 1.0f : 0.0f, 0.0f);
-    // the screen space version has no medium to dim the scene
-    SS_SetVec4(p, SSU_MARCHPARAMS, distance, mode == 1 ? sigma : 0.0f, 0.0f, 0.0f);
     SS_Bind(SSTMU_CURRENT, ss.targets[SST_OUT].tex);
 
     // scene * alpha + light
     SS_Draw(fbo, box, GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_ONE | (r_sunShaftsDebug->integer ? GLS_DSTBLEND_ZERO : GLS_DSTBLEND_SRC_ALPHA));
+
+    /* 5: motes of dust glinting in the beams */
+    dust = Com_Clamp(0.0f, 4.0f, r_sunShaftsDust->value);
+    if (mode == 1 && dust > 0.0f && !r_sunShaftsDebug->integer) {
+        mat4_t viewProj;
+
+        Mat4Multiply(backEnd.viewParms.projectionMatrix, backEnd.viewParms.world.modelMatrix, viewProj);
+        p = &ss.dust;
+        GL_UseProgram(p->program);
+        SS_SetMat4(p, SSU_VIEWPROJ, viewProj);
+        SS_SetMat4(p, SSU_SHADOWMVP, backEnd.refdef.sunShadowMvp[0]);
+        SS_SetMat4(p, SSU_SHADOWMVP2, backEnd.refdef.sunShadowMvp[1]);
+        SS_SetMat4(p, SSU_SHADOWMVP3, backEnd.refdef.sunShadowMvp[2]);
+        SS_SetMat4(p, SSU_SHADOWMVP4, backEnd.refdef.sunShadowMvp[3]);
+        SS_SetVec3(p, SSU_VIEWORIGIN, backEnd.viewParms.or.origin);
+        SS_SetVec3(p, SSU_VIEWFORWARD, backEnd.viewParms.or.axis[0]);
+        SS_SetVec3(p, SSU_SUNDIR, backEnd.refdef.sunDir);
+        SS_SetVec4(p, SSU_VIEWINFO, zFar / r_znear->value, zFar, (backEnd.refdef.time % 1000000) * 0.001f,
+                   box[3] / (2.0f * tanY));
+        SS_SetVec4(p, SSU_DEPTHRECT, depthRect[0], depthRect[1], depthRect[2], depthRect[3]);
+        SS_SetVec4(p, SSU_DUSTPARAMS, 384.0f, 0.4f, 0.35f * strength, 0.0f);
+        SS_SetVec4(p, SSU_COLOR, hue[0], hue[1], hue[2], 1.0f);
+
+        qglEnable(GL_PROGRAM_POINT_SIZE);
+        // HDR: added.  8 bit: screened.
+        SS_DrawArrays(fbo, box, GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_ONE | (r_hdr->integer ? GLS_DSTBLEND_ONE : GLS_DSTBLEND_ONE_MINUS_SRC_COLOR),
+                      GL_POINTS, (int)(3000.0f * dust));
+        qglDisable(GL_PROGRAM_POINT_SIZE);
+    }
 
     GL_State(GLS_DEFAULT);
     qglViewport(backEnd.viewParms.viewportX, backEnd.viewParms.viewportY,
@@ -738,6 +1057,9 @@ void RB_SunShafts(FBO_t* fbo, ivec4_t box) {
     ss.frame++;
     ss.lastTime = backEnd.refdef.time;
     ss.lastMode = mode;
+    ss.lastHaze = hazeScale;
+    ss.lastFogs = numFogs;
+    ss.lastDlights = numDlights;
     Com_Memcpy(ss.lastSmall, small, sizeof(small));
     VectorCopy(backEnd.viewParms.or.origin, ss.prevOrigin);
     for (i = 0; i < 3; i++)
