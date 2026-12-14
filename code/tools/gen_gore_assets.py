@@ -14,6 +14,10 @@ into content/pak01 so it ends up in pak01.pk3:
   models/gore/bolt.md3         hex bolt
   models/gore/metal.png
   models/gore/metal_env.png    small environment gradient for the metal shine
+  models/gore/chunk1-4.md3     FX-17: broken pieces of the dark corpse, torn faces raw
+  models/gore/corpse.png       dark grey corpse shell (left) and raw torn meat (right)
+  models/gore/corpse_n.png     its normal map (plate seams, scratches, meat fibres)
+  models/gore/corpse_s.png     its specular map: dull shell, wet glossy meat
   gfx/gore/mist.png            soft blood mist puff
   gfx/gore/drop.png            blood droplet
   gfx/gore/mark1.png           blood splats for floors and walls
@@ -229,6 +233,54 @@ def make_flesh(out_dir, seed, name, base):
     write_md3(os.path.join(out_dir, name), "models/gore/" + name, [s])
 
 
+def make_chunk(out_dir, seed, name, base, cuts):
+    """FX-17: a broken piece of the body. A lumpy blob of the corpse's shell
+    sliced by `cuts` jagged planes; the torn faces map to the raw meat side of
+    corpse.png (u > 0.62), the rest to the dark shell, so the rim between them
+    reads as torn edge."""
+    rng = random.Random(seed)
+    s = Surface("chunk", "models/gore/corpse")
+    rings, segs = 9, 14
+    radius = lumpy(rng, base, base * 0.5, 8)
+    planes = []
+    for _ in range(cuts):
+        n = np.array([rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(-1, 1)])
+        n /= np.linalg.norm(n) or 1.0
+        planes.append((n, base * rng.uniform(0.15, 0.45), rng.uniform(0, 100)))
+    idx = {}
+    for i in range(rings + 1):
+        lat = math.pi * (i / rings - 0.5)
+        for j in range(segs + 1):
+            lon = 2 * math.pi * (j / segs - 0.5)
+            d = np.array((math.cos(lat) * math.cos(lon), math.cos(lat) * math.sin(lon), math.sin(lat)))
+            p = d * radius(tuple(d))
+            st = (0.6 * j / segs, 1.0 - i / rings)
+            for n, c, ph in planes:
+                # a jagged cut: the plane wobbles with the angle around it
+                t = np.cross(n, (0, 0, 1) if abs(n[2]) < 0.9 else (1, 0, 0))
+                t /= np.linalg.norm(t)
+                b = np.cross(n, t)
+                ang = math.atan2(float(np.dot(p, b)), float(np.dot(p, t)))
+                cj = c + base * 0.2 * (math.sin(ang * 5 + ph) + 0.6 * math.sin(ang * 11 + ph * 1.7) + 0.35 * math.sin(ang * 23 + ph * 2.3))
+                h = float(np.dot(p, n))
+                if h > cj:
+                    # the torn face is lumpy, not a flat cut
+                    q = p - n * (h - cj)
+                    bump = math.sin(float(np.dot(q, t)) * 2.1 + ph) * math.sin(float(np.dot(q, b)) * 1.7 + ph * 0.5)
+                    p = q + n * base * (0.16 * bump + 0.1 * rng.uniform(-1, 1))
+                    # meat side of the texture, by where it lies on the cut
+                    st = (0.66 + 0.15 * (1 + float(np.dot(p, t)) / (base * 1.6)), 0.5 + 0.45 * float(np.dot(p, b)) / (base * 1.6))
+            idx[i, j] = s.add_vert(tuple(float(x) for x in p), tuple(float(x) for x in d), st)
+    for i in range(rings):
+        for j in range(segs):
+            a, b2 = idx[i, j], idx[i, j + 1]
+            c2, d2 = idx[i + 1, j + 1], idx[i + 1, j]
+            s.add_tri(a, c2, b2)
+            s.add_tri(a, d2, c2)
+    s.smooth_normals()
+    write_md3(os.path.join(out_dir, name), "models/gore/" + name, [s])
+
+
 def extrude(surface, outline, thickness, bend):
     """Flat polygon (list of 2D points, convex-ish fan from centroid) extruded along Z and bent."""
     def place(x, y, z):
@@ -358,6 +410,66 @@ def make_flesh_texture(path):
     dark = np.clip((0.35 - n) * 4, 0, 1)[..., None]
     col = col * (1 - dark * 0.6) + np.array([50, 5, 8]) * dark * 0.6
     save_rgb(path, col)
+
+
+def make_corpse_textures(base_path):
+    """FX-17: the debris reads as the dark, broken body (Quake Live darkens a
+    corpse to about cg_deadBodyColor 0x101010 x2): a dark grey shell with
+    plate seams and scratches on the left 60%, raw wet meat on the right.
+    Writes corpse.png, corpse_n.png (normal) and corpse_s.png (specular, gloss
+    in alpha)."""
+    rng = np.random.default_rng(171)
+    w = h = 128
+    n = noise2d(rng, w, h, 5)
+    n2 = noise2d(rng, w, h, 3)
+    u = (np.arange(w)[None, :] + 0.5) / w + 0.0 * n
+    # the torn boundary is ragged
+    edge = 0.6 + 0.05 * (n2 - 0.5) * 2
+    meat = np.clip((u - edge) * 40, 0, 1)
+    meat = np.broadcast_to(meat, (h, w))
+
+    # shell: dark grey plates, engraved seams, scratches, grime
+    yy, xx = np.mgrid[0:h, 0:w]
+    seam = ((np.abs(((xx + 6 * n2 * 8) % 32) - 16) > 15.0) | (np.abs(((yy + 5 * n * 8) % 40) - 20) > 19.0)).astype(float)
+    seam = ndimage.gaussian_filter(seam, 0.7)
+    scratch = np.clip((noise2d(rng, w, h, 6) - 0.72) * 6, 0, 1) * np.clip(np.sin(xx * 0.9 + yy * 0.4 + n * 9) * 2 - 1.2, 0, 1)
+    grey = 30 + 16 * n - 16 * seam + 14 * scratch
+    shell = np.stack([grey, grey * 0.97, grey * 0.95], axis=-1)
+    # a few smears of blood on the shell
+    smear = np.clip((noise2d(rng, w, h, 4) - 0.66) * 4, 0, 1)[..., None]
+    shell = shell * (1 - smear * 0.7) + np.array([38, 4, 5]) * smear * 0.7
+
+    # meat: dark red fibres with fat and darker clots
+    fib = 0.5 + 0.5 * np.sin(yy * 0.55 + n * 14)
+    fat = np.clip((n2 - 0.7) * 5, 0, 1)
+    r = 48 + 26 * fib * n + 10 * n
+    g = 4 + 6 * fib
+    b = 5 + 4 * fib
+    raw = np.stack([r, g, b], axis=-1)
+    raw = raw * (1 - fat[..., None] * 0.6) + np.array([85, 58, 46]) * fat[..., None] * 0.6
+    clot = np.clip((0.35 - n) * 4, 0, 1)[..., None]
+    raw = raw * (1 - clot * 0.6) + np.array([16, 1, 2]) * clot * 0.6
+
+    m = meat[..., None]
+    col = shell * (1 - m) + raw * m
+    save_rgb(base_path + ".png", col)
+
+    # height: seams down, scratches down a little, fibres and lumps on the meat
+    height = (0.6 + 0.25 * n - 0.45 * seam - 0.12 * scratch) * (1 - meat) + (0.45 + 0.3 * fib * 0.5 + 0.3 * n2) * meat
+    height = ndimage.gaussian_filter(height, 0.8)
+    gy, gx = np.gradient(height)
+    k = 3.0
+    nx, ny, nz = -gx * k, gy * k, np.ones_like(height)
+    l = np.sqrt(nx * nx + ny * ny + nz * nz)
+    nrm = np.stack([(nx / l * 0.5 + 0.5) * 255, (ny / l * 0.5 + 0.5) * 255, (nz / l * 0.5 + 0.5) * 255], axis=-1)
+    save_rgb(base_path + "_n.png", nrm)
+
+    # specular: the shell dull with a sheen on the scratches, the meat wet
+    spec = 0.04 + 0.05 * scratch
+    spec = spec * (1 - meat) + 0.06 * meat
+    gloss = (0.35 + 0.2 * scratch - 0.2 * seam) * (1 - meat) + (0.6 + 0.12 * n) * meat
+    sp = np.stack([spec * 255, spec * 255, spec * 255, np.clip(gloss, 0, 1) * 255], axis=-1)
+    save_rgba(base_path + "_s.png", sp)
 
 
 def make_metal_texture(path):
@@ -635,12 +747,17 @@ def main():
     make_flesh(models, 22, "flesh2.md3", 2.4)
     make_shard(models)
     make_bolt(models)
+    make_chunk(models, 171, "chunk1.md3", 3.4, 1)
+    make_chunk(models, 172, "chunk2.md3", 2.8, 2)
+    make_chunk(models, 173, "chunk3.md3", 2.3, 1)
+    make_chunk(models, 174, "chunk4.md3", 3.0, 2)
 
     make_eye_texture(os.path.join(models, "eye.png"))
     make_nerve_texture(os.path.join(models, "nerve.png"))
     make_flesh_texture(os.path.join(models, "flesh.png"))
     make_metal_texture(os.path.join(models, "metal.png"))
     make_env_texture(os.path.join(models, "metal_env.png"))
+    make_corpse_textures(os.path.join(models, "corpse"))
 
     make_mist(os.path.join(gfx, "mist.png"))
     make_drop(os.path.join(gfx, "drop.png"))

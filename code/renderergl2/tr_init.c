@@ -1457,6 +1457,7 @@ void R_Init(void) {
     R_DofInit();
     R_WaterRefractionInit();
     R_SmokeInit();
+    R_FluidInit();
     R_MarkInit();
     R_ShockwaveInit();
     R_HeatHazeInit();
@@ -1515,6 +1516,7 @@ void RE_Shutdown(qboolean destroyWindow) {
 
     if (tr.registered) {
         R_IssuePendingRenderCommands();
+        R_FluidShutdown();
         R_SmokeShutdown();
         R_MarkShutdown();
         R_ShutDownQueries();

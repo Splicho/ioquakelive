@@ -40,6 +40,18 @@ models/gore/flesh
 	}
 }
 
+// FX-17: the broken pieces of the dark corpse (cg_goreQuality). renderergl2
+// finds corpse_n.png and corpse_s.png next to it: plate seams and scratches
+// on the dull shell, wet gloss on the torn meat.
+models/gore/corpse
+{
+	cull none
+	{
+		map models/gore/corpse.png
+		rgbGen lightingDiffuse
+	}
+}
+
 models/gore/metal
 {
 	cull none

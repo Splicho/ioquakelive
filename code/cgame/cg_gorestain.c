@@ -66,10 +66,14 @@ going back (a seek) clears it.
 #define STAIN_MAX 512
 #define STAIN_VERTS 16
 #define DRIP_MAX 32
-#define DYE_MAX 192
+#define DYE_MAX 512
 #define FILM_MAX 32
+#define WET_MAX 2048
 
 #define STAIN_FADE_TIME 1000
+// liquid gore stains (the stain layer) leave slowly: they thin out, the
+// thin edges first, and dry on the way
+#define WET_FADE_TIME 5000
 #define STAIN_DRY_DELAY 1500
 #define STAIN_DRY_TAU 12000.0f
 
@@ -114,6 +118,29 @@ typedef struct {
     float r0, r1, alpha, rotation, light;
 } goreFilm_t;
 
+/*
+FX-17: the wet film over a stain (liquid gore, cg_goreQuality): one per
+splat, run or bead, with what it takes to draw it where the stain is.
+*/
+typedef struct {
+    stainKind_t kind;
+    qhandle_t shader;
+    int time, life;
+    vec3_t origin, normal, u, v;  // u, v: unit axes of the stain's texture
+    float radius;                 // splat: half size; run: half width
+    float grow0;                  // splat: like the stain; bead: its size in half widths
+    int growTime;
+    float len, bead;              // run: length, and how far its quad reaches past it
+    int runTime;
+    float thickness;
+    // run: what happens where it stops (RUN_END_*), and where
+    int endAction;
+    vec3_t endPos, endNormal;
+    float light;
+} goreWet_t;
+
+enum { RUN_END_NONE, RUN_END_DRIP, RUN_END_POOL };
+
 static struct {
     qhandle_t splat[4], streak[3], bead, puddle[2], dyeShader, film;
     goreStain_t stains[STAIN_MAX];
@@ -123,6 +150,10 @@ static struct {
     int dyeNext;
     goreFilm_t films[FILM_MAX];
     int filmNext;
+    goreWet_t wets[WET_MAX];
+    int wetNext;
+    int wetLive, wetMax;  // stains not fading yet, and cg_goreMaxStains (last frame)
+    int wetTotal;         // all of them, fading too
     int lastTime;
     int capsTime, caps;
 } gs;
@@ -149,8 +180,51 @@ void CG_GoreStainClear(void) {
     memset(gs.drips, 0, sizeof(gs.drips));
     memset(gs.dye, 0, sizeof(gs.dye));
     memset(gs.films, 0, sizeof(gs.films));
-    gs.dyeNext = gs.filmNext = 0;
+    memset(gs.wets, 0, sizeof(gs.wets));
+    gs.dyeNext = gs.filmNext = gs.wetNext = 0;
     gs.lastTime = 0;
+    CG_GoreFluidClear();
+}
+
+static goreWet_t* CG_GoreAllocWet(stainKind_t kind, qhandle_t shader, int time, int life, const vec3_t origin,
+                                  const vec3_t normal, const vec3_t u, const vec3_t v) {
+    goreWet_t* w;
+    int i;
+
+    if (!CG_GoreFluidOn()) {
+        return NULL;
+    }
+    // far over cg_goreMaxStains (a huge burst in one frame): no new stain
+    // rather than an old one gone at once
+    if ((gs.wetMax && gs.wetLive >= gs.wetMax + gs.wetMax / 4) || gs.wetTotal >= WET_MAX - 64) {
+        return NULL;
+    }
+    gs.wetLive++;
+    gs.wetTotal++;
+    // a free slot from the ring on; the oldest stains are faded out early
+    // (CG_GoreDrawWets) long before the ring has to take a live one
+    for (i = 0; i < WET_MAX; i++) {
+        w = &gs.wets[(gs.wetNext + i) % WET_MAX];
+        if (!w->shader) {
+            break;
+        }
+    }
+    if (i == WET_MAX) {
+        i = 0;
+    }
+    w = &gs.wets[(gs.wetNext + i) % WET_MAX];
+    gs.wetNext = (gs.wetNext + i + 1) % WET_MAX;
+    memset(w, 0, sizeof(*w));
+    w->kind = kind;
+    w->shader = shader;
+    w->time = time;
+    // never so short that it cannot run, dry and thin out
+    w->life = life < 3 * WET_FADE_TIME ? 3 * WET_FADE_TIME : life;
+    VectorCopy(origin, w->origin);
+    VectorCopy(normal, w->normal);
+    VectorCopy(u, w->u);
+    VectorCopy(v, w->v);
+    return w;
 }
 
 /* MARKF_OPAQUE when cg_goreMask is on and the renderer can do it.
@@ -241,17 +315,17 @@ Project a quad (origin + u*[u0,u1] + v*[v0,v1]) onto the world like
 CG_ImpactMark and keep each fragment as a stain like `tmpl`, with its local
 coordinates (divided by uScale, vScale).
 */
-static void CG_GoreProject(const goreStain_t* tmpl, const vec3_t origin, const vec3_t normal, const vec3_t u,
-                           const vec3_t v, float u0, float u1, float v0, float v1, float uScale, float vScale,
-                           float depth) {
+static int CG_GoreProject(const goreStain_t* tmpl, const vec3_t origin, const vec3_t normal, const vec3_t u,
+                          const vec3_t v, float u0, float u1, float v0, float v1, float uScale, float vScale,
+                          float depth) {
     vec3_t pts[4], proj, markPoints[384];
     markFragment_t frags[128], *mf;
     goreStain_t* s;
-    int i, j, n, life;
+    int i, j, n, life, made = 0;
 
     life = CG_GoreStainLife();
     if (!cg_addMarks.integer || life <= 0 || !tmpl->shader) {
-        return;
+        return 0;
     }
     for (i = 0; i < 3; i++) {
         pts[0][i] = origin[i] + u0 * u[i] + v0 * v[i];
@@ -269,6 +343,7 @@ static void CG_GoreProject(const goreStain_t* tmpl, const vec3_t origin, const v
         s = CG_GoreAllocStain();
         *s = *tmpl;
         s->life = life;
+        made++;
         s->numVerts = mf->numPoints;
         for (j = 0; j < mf->numPoints; j++) {
             vec3_t d;
@@ -279,6 +354,7 @@ static void CG_GoreProject(const goreStain_t* tmpl, const vec3_t origin, const v
             s->lv[j] = DotProduct(d, v) / vScale;
         }
     }
+    return made;
 }
 
 static void CG_GoreSplat(qhandle_t shader, const vec3_t origin, const vec3_t normal, float orientation, float radius,
@@ -298,7 +374,16 @@ static void CG_GoreSplat(qhandle_t shader, const vec3_t origin, const vec3_t nor
     tmpl.light = light;
     tmpl.grow0 = grow0;
     tmpl.growTime = growTime;
-    CG_GoreProject(&tmpl, origin, normal, axis[1], axis[2], -radius, radius, -radius, radius, radius, radius, 20.0f);
+    if (CG_GoreProject(&tmpl, origin, normal, axis[1], axis[2], -radius, radius, -radius, radius, radius, radius, 20.0f)) {
+        goreWet_t* w = CG_GoreAllocWet(STAIN_SPLAT, shader, tmpl.time, CG_GoreStainLife(), origin, axis[0], axis[1], axis[2]);
+
+        if (w) {
+            w->radius = radius;
+            w->grow0 = grow0;
+            w->growTime = growTime;
+            w->thickness = (shader == gs.puddle[0] || shader == gs.puddle[1]) ? 1.5f : growTime >= 900 ? 1.25f : growTime >= 250 ? 1.0f : 0.8f;
+        }
+    }
 }
 
 /*
@@ -328,6 +413,41 @@ static float CG_GoreRunLength(const vec3_t start, const vec3_t normal, const vec
     }
     return want;
 }
+
+/*
+Where a liquid gore run stops: on a floor it spreads into a small pool, at
+an edge or an overhang it keeps dripping; against a corner or an obstacle it
+just stops.
+*/
+static void CG_GoreRunEnd(goreWet_t* w, const vec3_t start, const vec3_t normal, const vec3_t down, float len) {
+    vec3_t end, a, b;
+    trace_t tr;
+
+    w->endAction = RUN_END_NONE;
+    VectorMA(start, len, down, end);
+    VectorMA(end, 1.5f, normal, a);
+    VectorMA(a, 10.0f, down, b);
+    b[2] -= 4.0f;
+    CG_Trace(&tr, a, NULL, NULL, b, -1, CONTENTS_SOLID);
+    if (tr.fraction < 1.0f && !tr.startsolid && tr.plane.normal[2] > 0.7f) {
+        w->endAction = RUN_END_POOL;
+        VectorCopy(tr.endpos, w->endPos);
+        VectorCopy(tr.plane.normal, w->endNormal);
+        return;
+    }
+    // does the wall go on below the end?
+    VectorMA(end, 6.0f, down, a);
+    VectorMA(a, 3.0f, normal, b);
+    VectorMA(a, -3.0f, normal, a);
+    CG_Trace(&tr, b, NULL, NULL, a, -1, CONTENTS_SOLID);
+    if (tr.fraction == 1.0f && !tr.startsolid) {
+        w->endAction = RUN_END_DRIP;
+        VectorCopy(end, w->endPos);
+        VectorCopy(normal, w->endNormal);
+    }
+}
+
+static void CG_GoreAddDrip(const vec3_t origin, const vec3_t normal, float radius, float light);
 
 static void CG_GoreRuns(const vec3_t origin, const vec3_t normal, float radius, float light, int kind) {
     vec3_t down, across, start;
@@ -363,6 +483,13 @@ static void CG_GoreRuns(const vec3_t origin, const vec3_t normal, float radius, 
         if (want > 96.0f) {
             want = 96.0f;
         }
+        if (CG_GoreFluidOn() && kind != GORE_STAIN_DROP) {
+            // liquid gore: a thick run goes on down to the floor or a ledge
+            want = 40.0f + radius * (5.0f + 4.0f * random());
+            if (want > 256.0f) {
+                want = 256.0f;
+            }
+        }
         len = CG_GoreRunLength(start, normal, down, want);
         if (len < 6.0f) {
             continue;
@@ -378,6 +505,17 @@ static void CG_GoreRuns(const vec3_t origin, const vec3_t normal, float radius, 
         } else if (runTime > 3000) {
             runTime = 3000;
         }
+        if (CG_GoreFluidOn()) {
+            // the more blood, the faster it runs (units a second)
+            float speed = (12.0f + 5.0f * width * width) * (0.8f + 0.4f * random());
+
+            runTime = (int)(len * 1000.0f / speed);
+            if (runTime < 1200) {
+                runTime = 1200;
+            } else if (runTime > 9000) {
+                runTime = 9000;
+            }
+        }
         memset(&tmpl, 0, sizeof(tmpl));
         tmpl.kind = STAIN_RUN;
         tmpl.shader = gs.streak[rand() % 3];
@@ -388,8 +526,30 @@ static void CG_GoreRuns(const vec3_t origin, const vec3_t normal, float radius, 
         tmpl.runTime = runTime;
         // the quad reaches a bead past the end, the body texture is clear there
         bead = 1.5f + 0.4f * random();
-        CG_GoreProject(&tmpl, start, normal, across, down, -width * bead, width * bead, 0.0f, len + width * bead,
-                       width, 1.0f, 8.0f);
+        if (CG_GoreProject(&tmpl, start, normal, across, down, -width * bead, width * bead, 0.0f, len + width * bead,
+                           width, 1.0f, 8.0f)) {
+            goreWet_t* w = CG_GoreAllocWet(STAIN_RUN, tmpl.shader, tmpl.time, CG_GoreStainLife(), start, normal, across, down);
+
+            if (w) {
+                w->radius = width;
+                w->len = len;
+                w->bead = bead;
+                w->runTime = runTime;
+                w->thickness = 0.6f;
+                w->light = light;
+                CG_GoreRunEnd(w, start, normal, down, len);
+                if (gs.bead) {
+                    goreWet_t* b = CG_GoreAllocWet(STAIN_BEAD, gs.bead, tmpl.time, CG_GoreStainLife(), start, normal, across, down);
+
+                    if (b) {
+                        *b = *w;
+                        b->kind = STAIN_BEAD;
+                        b->shader = gs.bead;
+                        b->thickness = 0.9f;
+                    }
+                }
+            }
+        }
         if (gs.bead) {
             tmpl.kind = STAIN_BEAD;
             tmpl.shader = gs.bead;
@@ -440,8 +600,27 @@ void CG_GoreStainMark(qhandle_t shader, const vec3_t origin, const vec3_t normal
     }
 
     if (!CG_GoreStainsOn()) {
-        CG_ImpactMarkEx(shader, origin, normal, orientation, light, light, light, 1, qtrue, radius, qfalse,
-                        CG_GoreMarkFlags());
+        // with liquid gore the stain layer draws it (lit, merged with the others)
+        if (!CG_GoreFluidOn()) {
+            CG_ImpactMarkEx(shader, origin, normal, orientation, light, light, light, 1, qtrue, radius, qfalse,
+                            CG_GoreMarkFlags());
+        } else if (cg_addMarks.integer && cg_impactMarkTime.integer > 0) {
+            vec3_t axis[3];
+            goreWet_t* w;
+
+            // the axes CG_ImpactMark gives its texture
+            VectorNormalize2(normal, axis[0]);
+            PerpendicularVector(axis[1], axis[0]);
+            RotatePointAroundVector(axis[2], axis[0], axis[1], orientation);
+            CrossProduct(axis[0], axis[2], axis[1]);
+            w = CG_GoreAllocWet(STAIN_SPLAT, shader, cg.time, cg_impactMarkTime.integer, origin, axis[0], axis[1], axis[2]);
+            if (w) {
+                w->radius = radius;
+                w->grow0 = 0.6f;
+                w->growTime = 200;
+                w->thickness = kind == GORE_STAIN_DROP ? 0.8f : 1.1f;
+            }
+        }
         return;
     }
     if (!cg_addMarks.integer) {
@@ -525,11 +704,21 @@ static float CG_GoreWaterTop(const vec3_t p) {
 
 static void CG_GoreAddDye(const vec3_t origin, const vec3_t vel, float r0, float r1, float alpha, float light, float top) {
     goreDye_t* d;
+    int i;
     vec3_t end;
     trace_t tr;
 
-    d = &gs.dye[gs.dyeNext];
-    gs.dyeNext = (gs.dyeNext + 1) % DYE_MAX;
+    for (i = 0; i < DYE_MAX; i++) {
+        d = &gs.dye[(gs.dyeNext + i) % DYE_MAX];
+        if (!d->time || cg.time >= d->time + d->life) {
+            break;
+        }
+    }
+    if (i == DYE_MAX) {
+        i = 0;
+    }
+    d = &gs.dye[(gs.dyeNext + i) % DYE_MAX];
+    gs.dyeNext = (gs.dyeNext + i + 1) % DYE_MAX;
     VectorCopy(origin, d->origin);
     VectorCopy(vel, d->vel);
     d->time = cg.time;
@@ -762,6 +951,11 @@ static void CG_GoreDrawDye(void) {
         }
         // thins out as it spreads, then dissolves
         a = d->alpha * (t < 0.3f ? t / 0.3f : 1.0f) * (float)pow(1.0f - t / life, 1.1f) * (float)pow(d->r0 / r, 0.35f);
+        if (CG_GoreFluidOn()) {
+            /* FX-17: a lit volume, clipped by the floor and the walls around it */
+            CG_GoreFluidMist(re.origin, r * 1.3f, (a < 0.0f ? 0.0f : a) * 1.6f, d->light, t, i * 37, qtrue);
+            continue;
+        }
         re.radius = r;
         re.rotation = d->rotation + 6.0f * t;
         re.shaderRGBA[0] = re.shaderRGBA[1] = re.shaderRGBA[2] = (byte)(255.0f * d->light);
@@ -807,20 +1001,162 @@ static void CG_GoreDrawFilms(void) {
     }
 }
 
+/* FX-17: the wet films of the stains, drying with them. */
+static void CG_GoreDrawWets(void) {
+    int i, n, age, live = 0, total = 0, oldest, max;
+    float wet, dry, fade, drain, k, g, h, L, x;
+    vec3_t origin, u, v;
+    float off[2], scale[2];
+
+    // nearly full (cg_goreMaxStains): the oldest stains that are not
+    // fading yet start to, a few a frame
+    for (i = 0; i < WET_MAX; i++) {
+        goreWet_t* w = &gs.wets[i];
+
+        if (w->shader) {
+            total++;
+            if (w->life - (cg.time - w->time) > WET_FADE_TIME) {
+                live++;
+            }
+        }
+    }
+    max = cg_goreMaxStains.integer > 0 ? cg_goreMaxStains.integer : cg_goreQuality.integer >= 2 ? 1536 : 1024;
+    if (max > WET_MAX * 4 / 5) {
+        max = WET_MAX * 4 / 5;  // with what is fading, within the renderer's 2048
+    } else if (max < 64) {
+        max = 64;
+    }
+    gs.wetMax = max;
+    gs.wetLive = live;
+    gs.wetTotal = total;
+    for (n = 0; n < 8 && live > max * 3 / 4; n++, live--) {
+        oldest = -1;
+        for (i = 0; i < WET_MAX; i++) {
+            goreWet_t* w = &gs.wets[i];
+
+            if (w->shader && w->life - (cg.time - w->time) > WET_FADE_TIME &&
+                (oldest < 0 || w->time < gs.wets[oldest].time)) {
+                oldest = i;
+            }
+        }
+        if (oldest < 0) {
+            break;
+        }
+        gs.wets[oldest].life = cg.time - gs.wets[oldest].time + WET_FADE_TIME;
+    }
+
+    for (i = 0; i < WET_MAX; i++) {
+        goreWet_t* w = &gs.wets[i];
+
+        if (!w->shader) {
+            continue;
+        }
+        age = cg.time - w->time;
+        if (age < 0) {
+            continue;
+        }
+        if (age >= w->life) {
+            w->shader = 0;
+            continue;
+        }
+        if (w->kind == STAIN_RUN && w->endAction != RUN_END_NONE && age >= w->runTime) {
+            // the run has got to where it stops
+            if (w->endAction == RUN_END_POOL) {
+                CG_GoreSplat(gs.puddle[rand() & 1], w->endPos, w->endNormal, random() * 360.0f,
+                             3.0f + w->radius * (2.0f + random()), w->light, 0.15f, 1500, 0);
+            } else {
+                CG_GoreAddDrip(w->endPos, w->endNormal, w->radius * 1.5f, w->light);
+            }
+            w->endAction = RUN_END_NONE;
+        }
+        // glossy for a while, then the gloss goes faster than the colour
+        wet = age < STAIN_DRY_DELAY ? 1.0f : (float)exp(-(age - STAIN_DRY_DELAY) / (STAIN_DRY_TAU * 0.5f));
+        dry = age < STAIN_DRY_DELAY ? 0.0f : 1.0f - (float)exp(-(age - STAIN_DRY_DELAY) / STAIN_DRY_TAU);
+        fade = 1.0f;
+        if (w->life - age < WET_FADE_TIME) {
+            // thinner and thinner (the edges go first, a pool shrinks),
+            // drying darker and duller as it goes
+            fade = (float)(w->life - age) / WET_FADE_TIME;
+            fade = fade * fade * (3.0f - 2.0f * fade);
+            wet *= fade;
+            if (dry < 1.0f - fade) {
+                dry = 1.0f - fade;
+            }
+        }
+
+        if (w->kind == STAIN_SPLAT) {
+            g = 1.0f;
+            if (age < w->growTime) {
+                k = (float)age / w->growTime;
+                g = w->grow0 + (1.0f - w->grow0) * (1.0f - (1.0f - k) * (1.0f - k));
+            }
+            VectorCopy(w->origin, origin);
+            VectorScale(w->u, w->radius, u);
+            VectorScale(w->v, w->radius, v);
+            off[0] = off[1] = 0.5f;
+            scale[0] = scale[1] = 0.5f / g;
+        } else {
+            // the run's length now, as CG_GoreDrawStains has it
+            x = (float)age / w->runTime;
+            if (x > 1.0f) {
+                x = 1.0f;
+            }
+            x += 0.045f * (float)sin(6.0f * M_PI * x + (w->time & 255) * 0.0245f) * (1.0f - x);
+            h = w->len * (1.0f - (float)pow(1.0f - x, 2.2f));
+            if (h < 0.75f) {
+                h = 0.75f;
+            }
+            L = w->len + w->radius * w->bead;
+            VectorMA(w->origin, 0.5f * L, w->v, origin);
+            VectorScale(w->u, w->radius * w->bead, u);
+            VectorScale(w->v, 0.5f * L, v);
+            if (w->kind == STAIN_RUN) {
+                off[0] = 0.5f;
+                scale[0] = 0.5f * w->bead;
+                off[1] = scale[1] = 0.5f * L / h;
+            } else {
+                float ru = w->bead * w->radius;
+
+                off[0] = scale[0] = 0.5f;
+                off[1] = 0.5f + (0.5f * L - h + 0.35f * ru) * 0.5f / ru;
+                scale[1] = 0.5f * L * 0.5f / ru;
+            }
+        }
+        // a run drains from the top once it has stopped crawling; its bead
+        // and the lower part hold the blood longest
+        drain = -1.0f;
+        if (w->kind == STAIN_RUN) {
+            drain = (age - 0.7f * w->runTime) / 5000.0f;
+            drain = drain < 0.0f ? 0.0f : drain > 0.9f ? 0.9f : drain;
+        }
+        // a stain thins a little as it dries (it soaks in)
+        CG_GoreFluidWet(w->shader, origin, w->normal, u, v, off, scale, wet, w->thickness * fade * (1.0f - 0.3f * dry), dry,
+                        drain);
+    }
+}
+
 void CG_AddGoreStains(void) {
+    double t0 = cg_goreStats.integer ? CG_GoreMicroseconds() : 0.0;
+
     if (cg.time < gs.lastTime) {
         CG_GoreStainClear();  // demo seek
     }
     gs.lastTime = cg.time;
 
     if (gs.stainCount) {
-        if (cg_addMarks.integer) {
+        // with liquid gore the stain layer of the renderer draws them
+        if (cg_addMarks.integer && !CG_GoreFluidOn()) {
             CG_GoreDrawStains();
         }
     }
     CG_GoreRunDrips();
+    CG_AddGoreFluid();
+    if (cg_addMarks.integer && CG_GoreFluidOn()) {
+        CG_GoreDrawWets();
+    }
     if (gs.dyeShader) {
         CG_GoreDrawDye();
         CG_GoreDrawFilms();
     }
+    CG_GoreStatsFrame(cg_goreStats.integer ? CG_GoreMicroseconds() - t0 : 0.0);
 }

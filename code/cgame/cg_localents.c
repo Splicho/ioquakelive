@@ -103,6 +103,26 @@ void CG_BloodTrail(localEntity_t* le) {
     t = step * ((cg.time - cg.frametime + step) / step);
     t2 = step * (cg.time / step);
 
+    if (CG_GoreFluidOn()) {
+        /* FX-17: liquid drops shed along the way instead of flat spray sprites */
+        if (cg.time - le->startTime > 1500) {
+            return;
+        }
+        for (; t <= t2; t += step) {
+            vec3_t vel;
+
+            BG_EvaluateTrajectory(&le->pos, t, newOrigin);
+            BG_EvaluateTrajectoryDelta(&le->pos, t, vel);
+            VectorScale(vel, 0.3f, vel);
+            vel[0] += crandom() * 25.0f;
+            vel[1] += crandom() * 25.0f;
+            vel[2] += crandom() * 25.0f;
+            CG_GoreFluidSpawn(newOrigin, vel, 0.7f + 0.6f * random(), FLUID_DROP, 1.0f,
+                              (rand() & 3) == 0 ? GORE_STAIN_DROP : -1, t);
+        }
+        return;
+    }
+
     for (; t <= t2; t += step) {
         BG_EvaluateTrajectory(&le->pos, t, newOrigin);
 

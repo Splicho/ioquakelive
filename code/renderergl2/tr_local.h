@@ -2285,6 +2285,15 @@ void R_SmokeBeginScene(const trRefdef_t* refdef);
 void RB_Smoke(FBO_t* fbo, ivec4_t box);
 int RB_SmokeOpaqueSurfs(const drawSurf_t* drawSurfs, int numDrawSurfs);
 void RB_SmokeMidScene(void);
+qboolean R_SmokeLightGrid(GLuint tex[3], vec3_t scale, vec3_t offset);
+
+// tr_fluid.c
+void R_FluidInit(void);
+void R_FluidShutdown(void);
+void R_FluidAddEntity(const refEntity_t* ent);
+void R_FluidBeginScene(const trRefdef_t* refdef);
+int RB_FluidOpaqueSurfs(const drawSurf_t* drawSurfs, int numDrawSurfs);
+void RB_FluidMidScene(void);
 void RB_DepthHaze(FBO_t* dstFbo, ivec4_t dstBox);
 
 /* film look */
