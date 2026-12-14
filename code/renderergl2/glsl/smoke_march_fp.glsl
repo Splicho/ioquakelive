@@ -35,7 +35,8 @@ uniform int  u_NumHeads;
 uniform vec4 u_Heads[MAX_SMOKE_HEADS];   // missiles in flight: xyz, radius
 
 in vec2 var_TexCoords;
-out vec4 out_Color;
+layout(location = 0) out vec4 out_Color;
+layout(location = 1) out vec4 out_Info;   // x: scene depth, y: where the smoke is (forward distances)
 
 float ViewDistance(float depth)
 {
@@ -86,6 +87,9 @@ void main()
 	float tNear = max(max(tmin.x, tmin.y), max(tmin.z, 0.0));
 	float tFar = min(min(tmax.x, tmax.y), min(tmax.z, sceneT));
 
+	float far = min(sceneT, 8192.0);
+	out_Info = vec4(far, far, 0.0, 0.0);
+
 	if (tFar <= tNear)
 	{
 		out_Color = vec4(0.0);
@@ -100,6 +104,7 @@ void main()
 
 	float transmittance = 1.0;
 	vec3 light = vec3(0.0);
+	float depthSum = 0.0;
 
 	for (float i = 0.0; i < steps; i += 1.0)
 	{
@@ -110,9 +115,15 @@ void main()
 		if (s.r < 0.003)
 			continue;
 
-		// break the voxels up with a little tiling noise
-		float detail = texture(u_Noise, pos * (1.0 / 160.0)).r * 0.65 + texture(u_Noise, pos * (1.0 / 61.0)).g * 0.35;
-		float density = s.r * max(mix(1.0, detail * 2.2 - 0.1, u_SmokeColor.a), 0.0);
+		// detail finer than the voxels: three octaves of tiling noise rising
+		// with the warm air erode the thin edges of the cloud into wisps
+		// and leave its dense core whole
+		vec3 np = pos + vec3(0.0, 0.0, -u_ViewInfo.z * 24.0);
+		float detail = texture(u_Noise, np * (1.0 / 150.0)).r * 0.55
+		             + texture(u_Noise, np * (1.0 / 53.0)).g * 0.3
+		             + texture(u_Noise, np * (1.0 / 19.0)).b * 0.15;
+		float erode = smoothstep(0.3, 0.75, detail + min(s.r, 1.0) * 0.35);
+		float density = s.r * mix(1.0, erode * 1.6, u_SmokeColor.a);
 
 		float sigma = density * u_MarchParams.y;
 		float stepT = exp(-sigma * stepLen);
@@ -123,6 +134,7 @@ void main()
 		// the step integral below
 		vec3 src = lit * u_SmokeColor.rgb + blackbody(s.g) * u_MarchParams.w;
 		light += transmittance * src * (1.0 - stepT);
+		depthSum += t * transmittance * (1.0 - stepT);
 		transmittance *= stepT;
 
 		if (transmittance < 0.01)
@@ -130,4 +142,6 @@ void main()
 	}
 
 	out_Color = vec4(light, 1.0 - transmittance);
+	if (transmittance < 0.999)
+		out_Info.y = depthSum / (1.0 - transmittance);
 }

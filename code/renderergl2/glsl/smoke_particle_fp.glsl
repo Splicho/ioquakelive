@@ -28,6 +28,7 @@ in vec3  var_LBottom;
 in vec3  var_LFront;
 in vec3  var_LBack;
 in vec3  var_World;
+in vec2  var_Corner;
 
 uniform vec3 u_ViewOrigin;
 
@@ -44,8 +45,16 @@ float ViewDistance(float depth)
 
 void main()
 {
-	vec4 a = mix(texture(u_SmokeMapA, var_Tex0), texture(u_SmokeMapA, var_Tex1), var_Blend);
-	vec4 b = mix(texture(u_SmokeMapB, var_Tex0), texture(u_SmokeMapB, var_Tex1), var_Blend);
+	// the corners of the quad are empty in every frame
+	if (dot(var_Corner, var_Corner) > 0.92)
+		discard;
+
+	// opacity first: most of a puff's quad is its soft fringe, and those
+	// fragments leave before the lighting maps are read
+	float opacity = mix(texture(u_SmokeMapB, var_Tex0).b, texture(u_SmokeMapB, var_Tex1).b, var_Blend);
+	float alpha = opacity * var_Alpha * u_SmokeColor.a;
+	if (alpha < 0.002)
+		discard;
 
 	float sceneZ = ViewDistance(texture(u_ScreenDepthMap, gl_FragCoord.xy * u_DepthRect.xy).r);
 	float soft = clamp((sceneZ - var_ViewDepth) / max(var_Radius * 0.6, 4.0), 0.0, 1.0);
@@ -65,16 +74,19 @@ void main()
 		}
 	}
 
-	float alpha = b.b * var_Alpha * soft * u_SmokeColor.a;
+	alpha *= soft;
 	if (alpha < 0.002)
 		discard;
+
+	vec4 a = mix(texture(u_SmokeMapA, var_Tex0), texture(u_SmokeMapA, var_Tex1), var_Blend);
+	vec4 b = mix(texture(u_SmokeMapB, var_Tex0), texture(u_SmokeMapB, var_Tex1), var_Blend);
 
 	float avg = (a.r + a.g + a.b + a.a + b.r + b.g) * (1.0 / 6.0);
 	vec3 light = a.r * var_LRight + a.g * var_LLeft + a.b * var_LTop + a.a * var_LBottom
 	           + b.r * var_LFront + b.g * var_LBack + var_Ambient * (0.4 + 0.6 * avg);
 
 	// a hot puff glows from its dense middle outwards
-	vec3 color = light * u_SmokeColor.rgb + var_Heat * b.b * b.b;
+	vec3 color = light * u_SmokeColor.rgb + var_Heat * opacity * opacity;
 
 	out_Color = vec4(color * alpha, alpha);
 }

@@ -86,6 +86,8 @@ uniform sampler3D u_Noise;          // tiling noise, rgb independent channels
 uniform sampler3D u_Curl;           // xyz: curl of the last step, w: divergence
 
 uniform ivec3 u_Shift;
+uniform ivec3 u_ActiveMin;          // smoke can only be in here
+uniform ivec3 u_ActiveMax;
 uniform vec4  u_Step;               // x: dt, y: time, z: density keep per step, w: heat keep per step
 uniform vec4  u_Forces;             // x: buoyancy, y: weight, z: turbulence, w: velocity keep per step
 uniform vec4  u_Interact;           // x: vorticity confinement, y: interaction strength
@@ -125,6 +127,15 @@ void main()
 	ivec3 id = cellId();
 	if (any(greaterThanEqual(id, u_GridSize)))
 		return;
+
+	// nothing lives outside the active box; a grid that moved still has to
+	// carry everything over
+	if (u_Shift == ivec3(0) && (any(lessThan(id, u_ActiveMin)) || any(greaterThanEqual(id, u_ActiveMax))))
+	{
+		imageStore(u_OutVelocity, id, vec4(0.0));
+		imageStore(u_OutScalar, id, vec4(0.0));
+		return;
+	}
 
 	vec3 invSize = 1.0 / vec3(u_GridSize);
 	vec3 cell = vec3(id) + 0.5;

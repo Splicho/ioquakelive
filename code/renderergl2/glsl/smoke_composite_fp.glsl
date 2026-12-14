@@ -1,13 +1,151 @@
-// Puts the reduced resolution smoke over the scene (cg_smoke 2).
-// Drawn with ONE / ONE_MINUS_SRC_ALPHA: the smoke buffer is premultiplied.
+// Puts the reduced resolution smoke over the scene.  tr_smoke.c compiles
+// this file with a PASS:
+//
+//   PASS_COMPOSITE  plain: the lit particles of cg_smoke 1.
+//   PASS_TEMPORAL   cg_smoke 2: blend this frame's ray march into the
+//                   history of the last frames, reprojected to where each
+//                   pixel was then and held to the colours around it in
+//                   this frame, so the dithered march settles into smooth
+//                   smoke without trails behind what moves.
+//   PASS_UPSAMPLE   cg_smoke 2: from reduced to full resolution, weighting
+//                   the four nearest smoke texels by how close their scene
+//                   depth is to this pixel's, so smoke stops sharply at the
+//                   edges of walls and players instead of bleeding over them.
+//
+// Drawn with ONE / ONE_MINUS_SRC_ALPHA over the scene: the smoke is
+// premultiplied.
 
-uniform sampler2D u_TextureMap;
-uniform vec4 u_EffectRect;   // xy: origin, zw: size of the smoke viewport in its texture
+#ifndef PASS
+#define PASS_COMPOSITE 0
+#define PASS PASS_COMPOSITE
+#endif
+
+uniform sampler2D u_TextureMap;   // smoke colour, premultiplied
+uniform vec4 u_EffectRect;        // xy: origin, zw: size of the smoke viewport in its texture
 
 in vec2 var_TexCoords;
+
+#if PASS == PASS_COMPOSITE
+
 out vec4 out_Color;
 
 void main()
 {
 	out_Color = texture(u_TextureMap, u_EffectRect.xy + var_TexCoords * u_EffectRect.zw);
 }
+
+#elif PASS == PASS_TEMPORAL
+
+uniform sampler2D u_History;      // last frame's result, same layout
+uniform sampler2D u_Info;         // x: scene depth, y: smoke depth (forward distance)
+uniform mat4 u_PrevViewProj;
+uniform vec3 u_ViewOrigin;
+uniform vec3 u_ViewForward;
+uniform vec3 u_ViewLeft;          // scaled by tan(fovX / 2)
+uniform vec3 u_ViewUp;            // scaled by tan(fovY / 2)
+uniform vec4 u_Blend;             // x: history weight, y: history valid
+
+out vec4 out_Color;
+
+void main()
+{
+	ivec2 p = ivec2(gl_FragCoord.xy);
+	vec4 cur = texelFetch(u_TextureMap, p, 0);
+
+	if (u_Blend.y <= 0.0)
+	{
+		out_Color = cur;
+		return;
+	}
+
+	// the colours around this pixel bound what the history may say
+	vec4 lo = cur, hi = cur;
+	for (int y = -1; y <= 1; y++)
+	{
+		for (int x = -1; x <= 1; x++)
+		{
+			vec4 c = texelFetch(u_TextureMap, p + ivec2(x, y), 0);
+			lo = min(lo, c);
+			hi = max(hi, c);
+		}
+	}
+
+	// where this pixel's smoke was on screen last frame
+	float depth = texelFetch(u_Info, p, 0).y;
+	vec2 ndc = var_TexCoords * 2.0 - 1.0;
+	vec3 world = u_ViewOrigin + (u_ViewForward - ndc.x * u_ViewLeft + ndc.y * u_ViewUp) * depth;
+	vec4 clip = u_PrevViewProj * vec4(world, 1.0);
+	vec2 prev = clip.xy / clip.w * 0.5 + 0.5;
+
+	if (clip.w <= 0.0 || any(lessThan(prev, vec2(0.0))) || any(greaterThan(prev, vec2(1.0))))
+	{
+		out_Color = cur;
+		return;
+	}
+
+	vec4 hist = clamp(texture(u_History, u_EffectRect.xy + prev * u_EffectRect.zw), lo, hi);
+	out_Color = mix(cur, hist, u_Blend.x);
+}
+
+#elif PASS == PASS_UPSAMPLE
+
+uniform sampler2D u_Info;            // x: scene depth of each smoke texel
+uniform sampler2D u_ScreenDepthMap;  // full resolution
+uniform vec4 u_ViewInfo;             // x: zFar / zNear, y: zFar
+uniform vec4 u_DepthRect;            // xy: viewport origin, zw: size, in depth texture coordinates
+uniform vec4 u_Blend;                // z: depth aware on, w: unused
+
+out vec4 out_Color;
+
+float ViewDistance(float depth)
+{
+	return u_ViewInfo.y / mix(u_ViewInfo.x, 1.0, depth);
+}
+
+void main()
+{
+	vec2 uv = u_EffectRect.xy + var_TexCoords * u_EffectRect.zw;
+
+	if (u_Blend.z <= 0.0)
+	{
+		out_Color = texture(u_TextureMap, uv);
+		return;
+	}
+
+	vec2 size = vec2(textureSize(u_TextureMap, 0));
+	vec2 pos = uv * size - 0.5;
+	ivec2 base = ivec2(floor(pos));
+	vec2 f = pos - vec2(base);
+	ivec2 lo = ivec2(u_EffectRect.xy * size);
+	ivec2 hi = ivec2((u_EffectRect.xy + u_EffectRect.zw) * size) - 1;
+
+	float z = ViewDistance(texture(u_ScreenDepthMap, u_DepthRect.xy + var_TexCoords * u_DepthRect.zw).r);
+	float tolerance = z * 0.04 + 6.0;
+
+	vec4 sum = vec4(0.0);
+	float wsum = 0.0;
+	vec4 nearest = vec4(0.0);
+	float nearestD = 1e30;
+
+	for (int i = 0; i < 4; i++)
+	{
+		ivec2 o = ivec2(i & 1, i >> 1);
+		ivec2 t = clamp(base + o, lo, hi);
+		vec4 c = texelFetch(u_TextureMap, t, 0);
+		float d = abs(texelFetch(u_Info, t, 0).x - z);
+		float wb = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
+		float w = wb / (1.0 + (d * d) / (tolerance * tolerance) * 16.0);
+		sum += c * w;
+		wsum += w;
+		if (d < nearestD)
+		{
+			nearestD = d;
+			nearest = c;
+		}
+	}
+
+	// no texel at this depth (a thin edge): take the closest one
+	out_Color = wsum > 0.02 ? sum / wsum : nearest;
+}
+
+#endif

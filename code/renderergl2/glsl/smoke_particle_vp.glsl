@@ -56,6 +56,7 @@ out vec3  var_LBottom;
 out vec3  var_LFront;
 out vec3  var_LBack;
 out vec3  var_World;
+out vec2  var_Corner;
 
 vec3 hash33(vec3 p)
 {
@@ -147,6 +148,10 @@ void main()
 	g_up    = -sr * u_ViewRight + cr * u_ViewUp;
 	g_front = -u_ViewForward;
 
+	// the flipbook frames keep inside a disc of 0.96: no need to draw past it
+	c *= 0.96;
+	var_Corner = c;
+
 	vec3 world = center + (c.x * g_right + c.y * g_up) * radius;
 	gl_Position = u_ModelViewProjection * vec4(world, 1.0);
 	var_World = world;
@@ -155,7 +160,7 @@ void main()
 	float frame = clamp(d2.x, 0.0, 1.0) * 15.0;
 	float f0 = floor(frame);
 	float f1 = min(f0 + 1.0, 15.0);
-	vec2 uv = vec2(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5);
+	vec2 uv = vec2(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5);   // c is already inside the frame
 	var_Tex0 = (vec2(mod(f0, 4.0), floor(f0 / 4.0)) + uv) * 0.25;
 	var_Tex1 = (vec2(mod(f1, 4.0), floor(f1 / 4.0)) + uv) * 0.25;
 	var_Blend = frame - f0;

@@ -129,6 +129,7 @@ typedef void(APIENTRY* smokeBindImageTexture_t)(GLuint, GLuint, GLint, GLboolean
 typedef void(APIENTRY* smokeMemoryBarrier_t)(GLbitfield);
 typedef void(APIENTRY* smokeUniform4fv_t)(GLint, GLsizei, const GLfloat*);
 typedef void(APIENTRY* smokeUniform3i_t)(GLint, GLint, GLint, GLint);
+typedef void(APIENTRY* smokeDrawBuffers_t)(GLsizei, const GLenum*);
 typedef void(APIENTRY* smokeTexSubImage3D_t)(GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum, GLenum, const void*);
 
 static smokeTexImage3D_t sTexImage3D;
@@ -138,6 +139,7 @@ static smokeMemoryBarrier_t sMemoryBarrier;
 static smokeUniform4fv_t sUniform4fv;
 static smokeUniform3i_t sUniform3i;
 static smokeTexSubImage3D_t sTexSubImage3D;
+static smokeDrawBuffers_t sDrawBuffers;
 
 cvar_t* r_smokeCaps;
 cvar_t* r_smokeVolumeQuality;
@@ -146,6 +148,7 @@ cvar_t* r_smokeStats;
 cvar_t* r_smokeTestTrails;
 cvar_t* r_smokeInteraction;
 cvar_t* r_smokeSelfShadow;
+cvar_t* r_smokeTemporal;
 static cvar_t* cg_smoke;
 
 extern cvar_t* r_ambientScale;
@@ -195,7 +198,9 @@ enum {
     STMU_COLOR,
     STMU_CURL,
     STMU_PRESSURE,
-    STMU_LIGHTVOL
+    STMU_LIGHTVOL,
+    STMU_HISTORY,
+    STMU_INFO
 };
 
 // RT_SMOKE event types, see tr_types.h
@@ -365,6 +370,12 @@ enum {
     SU_NUMIMPULSES,
     SU_IMPULSES,
     SU_LIGHTVOLUME,
+    SU_HISTORY,
+    SU_INFO,
+    SU_PREVVIEWPROJ,
+    SU_BLEND,
+    SU_ACTIVEMIN,
+    SU_ACTIVEMAX,
     SU_COUNT
 };
 
@@ -379,7 +390,8 @@ static const char* smokeUniformNames[SU_COUNT] = {
     "u_Step", "u_Forces", "u_Clear", "u_NumSources", "u_Sources",
     "u_VolumeMin", "u_VolumeInvSize", "u_MarchParams", "u_MarchMin", "u_MarchMax", "u_TextureMap", "u_EffectRect", "u_NumHeads", "u_Heads",
     "u_BoxMin", "u_BoxMax", "u_ObstacleOrigin", "u_Curl", "u_Pressure", "u_Interact", "u_NumMovers", "u_Movers",
-    "u_NumImpulses", "u_Impulses", "u_LightVolume"};
+    "u_NumImpulses", "u_Impulses", "u_LightVolume", "u_History", "u_Info", "u_PrevViewProj", "u_Blend",
+    "u_ActiveMin", "u_ActiveMax"};
 
 typedef struct {
     GLuint program;
@@ -388,17 +400,19 @@ typedef struct {
 
 // volume quality presets
 typedef struct {
-    int size[3];   // multiples of SMOKE_BRICK
+    int size[3];      // multiples of SMOKE_BRICK
     float voxel;
-    int steps;
-    int divisor;   // ray march resolution divisor
-    int jacobi;    // pressure iterations per step
+    int steps;        // ray march steps
+    int stepsTemporal;// with temporal accumulation, which spreads the jitter over frames
+    int divisor;      // ray march resolution divisor
+    int jacobi;       // pressure iterations per step
+    float history;    // weight of the history in temporal accumulation
 } smokeQuality_t;
 
 static const smokeQuality_t smokeQualities[3] = {
-    {{96, 96, 48}, 16.0f, 40, 2, 6},
-    {{128, 128, 64}, 12.0f, 56, 2, 10},
-    {{160, 160, 80}, 10.0f, 80, 1, 14},
+    {{96, 96, 48}, 16.0f, 40, 24, 2, 6, 0.85f},
+    {{128, 128, 64}, 12.0f, 56, 32, 2, 8, 0.85f},
+    {{160, 160, 80}, 10.0f, 80, 48, 1, 12, 0.8f},
 };
 
 // the compute passes, see smoke_sim_cp.glsl
@@ -475,6 +489,8 @@ static struct {
     smokeProgram_t marchProgram;
     smokeProgram_t compositeProgram;
     smokeProgram_t simPrograms[SP_COUNT];
+    smokeProgram_t temporalProgram;
+    smokeProgram_t upsampleProgram;
     GLuint vao;
     GLuint dataTex;
     image_t* mapA;
@@ -500,6 +516,15 @@ static struct {
     GLuint colorTex;
     FBO_t colorFbo;
     int colorWidth, colorHeight;
+
+    // the volume's march (colour and depths), and two histories
+    GLuint volTex[4];
+    FBO_t volFbo[3];
+    int volWidth, volHeight;
+    int histCurrent;
+    qboolean histValid;
+    mat4_t prevViewProj;
+    vec3_t prevViewOrg;
     int gridSize[3];
 
     // light grid as 3D textures
@@ -525,6 +550,8 @@ Set up
 =============================================================================
 */
 
+static void Smoke_DeleteVolumeTargets(void);
+
 static void* Smoke_GetProc(const char* name) {
     return (void*)SDL_GL_GetProcAddress(name);
 }
@@ -536,7 +563,7 @@ void R_SmokeInit(void) {
     ri.Cvar_SetDescription(r_smokeCaps, "What missile smoke this renderer can draw: 0 classic only, 1 lit particles, 2 lit particles and volumetric.\nRead only; cg_smoke is clamped to it.");
 
     r_smokeVolumeQuality = ri.Cvar_Get("r_smokeVolumeQuality", "2", CVAR_ARCHIVE);
-    ri.Cvar_SetDescription(r_smokeVolumeQuality, "Quality of volumetric smoke (cg_smoke 2), 1 to 3.\n1: 96x96x48 grid of 16 units, 40 steps, half resolution.\n2: 128x128x64 grid of 12 units, 56 steps, half resolution.\n3: 160x160x80 grid of 10 units, 80 steps, full resolution.");
+    ri.Cvar_SetDescription(r_smokeVolumeQuality, "Quality preset of volumetric smoke (cg_smoke 2), 1 to 3.\n1: 96x96x48 grid of 16 units, 6 pressure iterations, 24 march steps (40 without r_smokeTemporal), half resolution.\n2: 128x128x64 grid of 12 units, 8 pressure iterations, 32 steps (56), half resolution.\n3: 160x160x80 grid of 10 units, 12 pressure iterations, 48 steps (80), full resolution.");
     ri.Cvar_CheckRange(r_smokeVolumeQuality, 1, 3, qtrue);
 
     r_smokeOpacity = ri.Cvar_Get("r_smokeOpacity", "1", CVAR_ARCHIVE);
@@ -555,6 +582,9 @@ void R_SmokeInit(void) {
     r_smokeSelfShadow = ri.Cvar_Get("r_smokeSelfShadow", "1", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_smokeSelfShadow, "How much volumetric smoke (cg_smoke 2) shades itself from its light, 0 to 4. 0: lit through.");
 
+    r_smokeTemporal = ri.Cvar_Get("r_smokeTemporal", "1", CVAR_ARCHIVE);
+    ri.Cvar_SetDescription(r_smokeTemporal, "Volumetric smoke (cg_smoke 2): 1 accumulates the ray march over frames, reprojected, and upsamples it to full resolution along depth edges (fewer steps, sharp and steady). 0: one frame, plain upsampling.");
+
     cg_smoke = ri.Cvar_Get("cg_smoke", "0", CVAR_ARCHIVE);
 
     Com_Memset(&smoke, 0, sizeof(smoke));
@@ -567,13 +597,14 @@ void R_SmokeInit(void) {
     sUniform4fv = (smokeUniform4fv_t)Smoke_GetProc("glUniform4fv");
     sUniform3i = (smokeUniform3i_t)Smoke_GetProc("glUniform3i");
     sTexSubImage3D = (smokeTexSubImage3D_t)Smoke_GetProc("glTexSubImage3D");
+    sDrawBuffers = (smokeDrawBuffers_t)Smoke_GetProc("glDrawBuffers");
 
     particles = glRefConfig.framebufferObject && qglesMajorVersion == 0 && QGL_VERSION_ATLEAST(3, 2) &&
                 r_postProcess->integer && sTexImage3D && sUniform4fv && sUniform3i;
 
     // Compute shaders and image stores: GL 4.3, or the two extensions on
     // older core contexts.  macOS stops at 4.1 and has neither.
-    volume = particles && sDispatchCompute && sBindImageTexture && sMemoryBarrier && sTexSubImage3D &&
+    volume = particles && sDispatchCompute && sBindImageTexture && sMemoryBarrier && sTexSubImage3D && sDrawBuffers &&
              (QGL_VERSION_ATLEAST(4, 3) ||
               (SDL_GL_ExtensionSupported("GL_ARB_compute_shader") && SDL_GL_ExtensionSupported("GL_ARB_shader_image_load_store")));
 
@@ -641,13 +672,16 @@ static void Smoke_FreeBsp(void) {
 void R_SmokeShutdown(void) {
     int i;
 
-    if (glState.currentFBO == &smoke.colorFbo)
+    if (glState.currentFBO == &smoke.colorFbo || glState.currentFBO == &smoke.volFbo[0] ||
+        glState.currentFBO == &smoke.volFbo[1] || glState.currentFBO == &smoke.volFbo[2])
         FBO_Bind(NULL);
 
     if (smoke.glTried) {
         Smoke_DeleteProgram(&smoke.particleProgram);
         Smoke_DeleteProgram(&smoke.marchProgram);
         Smoke_DeleteProgram(&smoke.compositeProgram);
+        Smoke_DeleteProgram(&smoke.temporalProgram);
+        Smoke_DeleteProgram(&smoke.upsampleProgram);
         for (i = 0; i < SP_COUNT; i++)
             Smoke_DeleteProgram(&smoke.simPrograms[i]);
 
@@ -663,6 +697,7 @@ void R_SmokeShutdown(void) {
             qglDeleteTextures(1, &smoke.colorTex);
         if (smoke.colorFbo.frameBuffer)
             qglDeleteFramebuffers(1, &smoke.colorFbo.frameBuffer);
+        Smoke_DeleteVolumeTargets();
         for (i = 0; i < 3; i++) {
             if (smoke.gridTex[i])
                 qglDeleteTextures(1, &smoke.gridTex[i]);
@@ -868,6 +903,8 @@ static void Smoke_BindSamplers(const smokeProgram_t* p) {
     Smoke_SetInt(p, SU_CURL, STMU_CURL);
     Smoke_SetInt(p, SU_PRESSURE, STMU_PRESSURE);
     Smoke_SetInt(p, SU_LIGHTVOLUME, STMU_LIGHTVOL);
+    Smoke_SetInt(p, SU_HISTORY, STMU_HISTORY);
+    Smoke_SetInt(p, SU_INFO, STMU_INFO);
 }
 
 // A soft blob with neutral six way response, used when the flipbooks are
@@ -909,8 +946,7 @@ static qboolean Smoke_InitGL(void) {
     smoke.glTried = qtrue;
 
     if (!Smoke_LinkProgram(&smoke.particleProgram, "smoke_particle", header, fallbackShader_smoke_particle_vp, fallbackShader_smoke_particle_fp, NULL) ||
-        !Smoke_LinkProgram(&smoke.compositeProgram, "smoke_composite", header, fallbackShader_smoke_fullscreen_vp, fallbackShader_smoke_composite_fp, NULL) ||
-        !Smoke_LinkProgram(&smoke.marchProgram, "smoke_march", header, fallbackShader_smoke_fullscreen_vp, fallbackShader_smoke_march_fp, NULL)) {
+        !Smoke_LinkProgram(&smoke.compositeProgram, "smoke_composite", header, fallbackShader_smoke_fullscreen_vp, fallbackShader_smoke_composite_fp, NULL)) {
         smoke.glFailed = qtrue;
         smoke.caps = 0;
         ri.Cvar_Set("r_smokeCaps", "0");
@@ -919,7 +955,6 @@ static qboolean Smoke_InitGL(void) {
     }
     Smoke_BindSamplers(&smoke.particleProgram);
     Smoke_BindSamplers(&smoke.compositeProgram);
-    Smoke_BindSamplers(&smoke.marchProgram);
 
     qglGenVertexArrays(1, &smoke.vao);
 
@@ -973,6 +1008,22 @@ static qboolean Smoke_InitVolume(void) {
                 return qfalse;
             }
             Smoke_BindSamplers(&smoke.simPrograms[i]);
+        }
+
+        {
+            static const char* passHeader = "#version 430\n#define PASS_COMPOSITE 0\n#define PASS_TEMPORAL 1\n#define PASS_UPSAMPLE 2\n";
+            if (!Smoke_LinkProgram(&smoke.marchProgram, "smoke_march", "#version 430\n", fallbackShader_smoke_fullscreen_vp, fallbackShader_smoke_march_fp, NULL) ||
+                !Smoke_LinkProgram(&smoke.temporalProgram, "smoke_temporal", va("%s#define PASS 1\n", passHeader), fallbackShader_smoke_fullscreen_vp, fallbackShader_smoke_composite_fp, NULL) ||
+                !Smoke_LinkProgram(&smoke.upsampleProgram, "smoke_upsample", va("%s#define PASS 2\n", passHeader), fallbackShader_smoke_fullscreen_vp, fallbackShader_smoke_composite_fp, NULL)) {
+                smoke.volumeFailed = qtrue;
+                smoke.caps = 1;
+                ri.Cvar_Set("r_smokeCaps", "1");
+                ri.Printf(PRINT_WARNING, "volumetric smoke shaders failed: cg_smoke 2 falls back to lit particles\n");
+                return qfalse;
+            }
+            Smoke_BindSamplers(&smoke.marchProgram);
+            Smoke_BindSamplers(&smoke.temporalProgram);
+            Smoke_BindSamplers(&smoke.upsampleProgram);
         }
 
         // value noise lattice: trilinear filtering of random texels, from a
@@ -1196,6 +1247,78 @@ static qboolean Smoke_EnsureColorTarget(int divisor) {
 
     smoke.colorWidth = w;
     smoke.colorHeight = h;
+    return qtrue;
+}
+
+static void Smoke_DeleteVolumeTargets(void) {
+    int i;
+
+    for (i = 0; i < 3; i++) {
+        if (glState.currentFBO == &smoke.volFbo[i])
+            FBO_Bind(NULL);
+        if (smoke.volFbo[i].frameBuffer)
+            qglDeleteFramebuffers(1, &smoke.volFbo[i].frameBuffer);
+        Com_Memset(&smoke.volFbo[i], 0, sizeof(smoke.volFbo[i]));
+    }
+    for (i = 0; i < 4; i++) {
+        if (smoke.volTex[i])
+            qglDeleteTextures(1, &smoke.volTex[i]);
+        smoke.volTex[i] = 0;
+    }
+    smoke.volWidth = smoke.volHeight = 0;
+    smoke.histValid = qfalse;
+}
+
+/*
+The ray march writes its colour and its depths (scene, smoke) to two
+targets; temporal accumulation ping-pongs between two histories.
+*/
+static qboolean Smoke_EnsureVolumeTargets(int divisor) {
+    static const GLenum two[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT0 + 1};
+    int w = glConfig.vidWidth / divisor;
+    int h = glConfig.vidHeight / divisor;
+    int i;
+
+    if (smoke.volTex[0] && smoke.volWidth == w && smoke.volHeight == h)
+        return qtrue;
+
+    Smoke_DeleteVolumeTargets();
+
+    for (i = 0; i < 4; i++) {
+        smoke.volTex[i] = Smoke_NewTexture(GL_TEXTURE_2D, i == 1 ? GL_NEAREST : GL_LINEAR, GL_CLAMP_TO_EDGE);
+        if (i == 1)
+            qglTextureImage2DEXT(smoke.volTex[i], GL_TEXTURE_2D, 0, GL_RG16F, w, h, 0, GL_RG, GL_HALF_FLOAT, NULL);
+        else
+            qglTextureImage2DEXT(smoke.volTex[i], GL_TEXTURE_2D, 0, GL_RGBA16F, w, h, 0, GL_RGBA, GL_HALF_FLOAT, NULL);
+    }
+
+    for (i = 0; i < 3; i++) {
+        FBO_t* f = &smoke.volFbo[i];
+        GLenum status;
+
+        Q_strncpyz(f->name, va("_smokeVol%i", i), sizeof(f->name));
+        f->index = -1;
+        f->width = w;
+        f->height = h;
+        qglGenFramebuffers(1, &f->frameBuffer);
+        // 0: march colour + depths, 1 and 2: histories
+        qglNamedFramebufferTexture2DEXT(f->frameBuffer, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, smoke.volTex[i == 0 ? 0 : i + 1], 0);
+        if (i == 0) {
+            qglNamedFramebufferTexture2DEXT(f->frameBuffer, GL_COLOR_ATTACHMENT0 + 1, GL_TEXTURE_2D, smoke.volTex[1], 0);
+            FBO_Bind(f);
+            sDrawBuffers(2, two);
+        }
+        status = qglCheckNamedFramebufferStatusEXT(f->frameBuffer, GL_FRAMEBUFFER);
+        if (status != GL_FRAMEBUFFER_COMPLETE) {
+            ri.Printf(PRINT_WARNING, "smoke volume target incomplete (0x%x)\n", status);
+            Smoke_DeleteVolumeTargets();
+            return qfalse;
+        }
+    }
+
+    smoke.volWidth = w;
+    smoke.volHeight = h;
+    smoke.histValid = qfalse;
     return qtrue;
 }
 
@@ -1584,6 +1707,7 @@ void R_SmokeAddEvent(const refEntity_t* ent) {
 }
 
 static void Smoke_Clear(void) {
+    smoke.histValid = qfalse;
     Com_Memset(smoke.emitters, 0, sizeof(smoke.emitters));
     Com_Memset(smoke.movers, 0, sizeof(smoke.movers));
     Com_Memset(smoke.impulses, 0, sizeof(smoke.impulses));
@@ -1811,6 +1935,10 @@ static void Smoke_BuildParticles(const trRefdef_t* refdef) {
         if (age < 0.0f || age * 1000.0f >= p->life)
             continue;
         Smoke_ParticleState(p, age, pos, &radius, &alpha, &rotation, &heat, &swirl);
+        // at the end of its life a puff is at its largest and nearly
+        // invisible: the most fill for the least smoke
+        if (alpha < 0.015f)
+            continue;
         VectorSubtract(pos, refdef->vieworg, delta);
         order[n][0] = DotProduct(delta, refdef->viewaxis[0]);
         if (order[n][0] < -radius * 2.0f)
@@ -2286,7 +2414,9 @@ static void Smoke_ApplyLight(const smokeProgram_t* p, const smokeLight_t* l) {
 }
 
 static void Smoke_ViewInfo(const smokeProgram_t* p) {
-    Smoke_SetVec4(p, SU_VIEWINFO, backEnd.viewParms.zFar / r_znear->value, backEnd.viewParms.zFar, 0.0f, 0.0f);
+    // z: game time in seconds, wrapped, for noise that drifts
+    Smoke_SetVec4(p, SU_VIEWINFO, backEnd.viewParms.zFar / r_znear->value, backEnd.viewParms.zFar,
+                  (backEnd.refdef.time % 100000) * 0.001f, 0.0f);
     Smoke_SetVec3(p, SU_VIEWORIGIN, backEnd.viewParms.or.origin);
     Smoke_SetVec3(p, SU_VIEWFORWARD, backEnd.viewParms.or.axis[0]);
 }
@@ -2467,6 +2597,9 @@ static void Smoke_RunSteps(void) {
         p = &smoke.simPrograms[SP_STEP];
         Smoke_SimCommon(p);
         Smoke_SetIVec3(p, SU_SHIFT, i == 0 ? smoke.frameShift : noShift);
+        // outside the box that can hold smoke there is none: just clear it
+        Smoke_SetIVec3(p, SU_ACTIVEMIN, smoke.frameBoxMin);
+        Smoke_SetIVec3(p, SU_ACTIVEMAX, smoke.frameBoxMax);
         if (moveOnly) {
             Smoke_SetVec4(p, SU_STEP, 0.0f, smoke.frameStepTime, 1.0f, 1.0f);
             Smoke_SetVec4(p, SU_FORCES, 0.0f, 0.0f, 0.0f, 1.0f);
@@ -2556,16 +2689,48 @@ static void Smoke_LightVolume(const smokeLight_t* light) {
     Smoke_Barrier();
 }
 
+static void Smoke_FullscreenTriangle(void) {
+    R_BindNullVao();
+    qglBindVertexArray(smoke.vao);
+    qglDrawArrays(GL_TRIANGLES, 0, 3);
+    qglBindVertexArray(0);
+}
+
+/*
+Lights the volume, ray marches it at reduced resolution, folds the result
+into the history (reprojected) and puts it over the scene at full
+resolution along the depth edges.
+*/
 static void Smoke_DrawVolume(FBO_t* fbo, ivec4_t box) {
     const smokeQuality_t* sq = &smokeQualities[smoke.quality];
     const smokeProgram_t* p;
     smokeLight_t light;
     vec3_t left, up, extent, inv, bmin, bmax;
     ivec4_t small;
-    int i;
+    mat4_t viewProj;
+    qboolean temporal = r_smokeTemporal->integer != 0;
+    qboolean depthEdges;
+    GLuint result;
+    int i, next;
 
-    if (smoke.frameVolEmpty || !Smoke_EnsureColorTarget(sq->divisor))
+    if (smoke.frameVolEmpty || !Smoke_EnsureVolumeTargets(sq->divisor)) {
+        smoke.histValid = qfalse;
         return;
+    }
+
+    // march only the part of the grid that can hold smoke
+    for (i = 0; i < 3; i++) {
+        float gmin = smoke.frameGridMin[i] + sq->voxel;
+        float gmax = smoke.frameGridMin[i] + (smoke.gridSize[i] - 1) * sq->voxel;
+        bmin[i] = MAX(gmin, smoke.frameVolMin[i]);
+        bmax[i] = MIN(gmax, smoke.frameVolMax[i]);
+        if (bmax[i] <= bmin[i]) {
+            smoke.histValid = qfalse;
+            return;
+        }
+        extent[i] = smoke.gridSize[i] * sq->voxel;
+        inv[i] = 1.0f / extent[i];
+    }
 
     Smoke_SmallBox(box, sq->divisor, small);
 
@@ -2582,25 +2747,15 @@ static void Smoke_DrawVolume(FBO_t* fbo, ivec4_t box) {
     Smoke_SetVec3(p, SU_VIEWUP, up);
     Smoke_SetVec4(p, SU_DEPTHRECT, box[0] / (float)glConfig.vidWidth, box[1] / (float)glConfig.vidHeight,
                   box[2] / (float)glConfig.vidWidth, box[3] / (float)glConfig.vidHeight);
-
-    // march only the part of the grid that can hold smoke
-    for (i = 0; i < 3; i++) {
-        float gmin = smoke.frameGridMin[i] + sq->voxel;
-        float gmax = smoke.frameGridMin[i] + (smoke.gridSize[i] - 1) * sq->voxel;
-        bmin[i] = MAX(gmin, smoke.frameVolMin[i]);
-        bmax[i] = MIN(gmax, smoke.frameVolMax[i]);
-        if (bmax[i] <= bmin[i])
-            return;
-        extent[i] = smoke.gridSize[i] * sq->voxel;
-        inv[i] = 1.0f / extent[i];
-    }
     Smoke_SetVec3(p, SU_VOLUMEMIN, smoke.frameGridMin);
     Smoke_SetVec3(p, SU_VOLUMEINVSIZE, inv);
     Smoke_SetVec3(p, SU_MARCHMIN, bmin);
     Smoke_SetVec3(p, SU_MARCHMAX, bmax);
-    Smoke_SetVec4(p, SU_MARCHPARAMS, (float)sq->steps, 0.032f * Com_Clamp(0.0f, 4.0f, r_smokeOpacity->value),
+    // the jitter moves with game time, so a still frame stays still and the
+    // same frame of a demo always gets the same pattern
+    Smoke_SetVec4(p, SU_MARCHPARAMS, (float)(temporal ? sq->stepsTemporal : sq->steps), 0.032f * Com_Clamp(0.0f, 4.0f, r_smokeOpacity->value),
                   (float)(backEnd.refdef.time % 997), 0.6f);
-    Smoke_SetVec4(p, SU_SMOKECOLOR, 0.72f, 0.71f, 0.69f, 0.6f);
+    Smoke_SetVec4(p, SU_SMOKECOLOR, 0.72f, 0.71f, 0.69f, 0.75f);
     Smoke_SetInt(p, SU_NUMHEADS, smoke.midScene ? 0 : smoke.frameNumHeads);
     Smoke_SetVec4Array(p, SU_HEADS, smoke.frameHeads, smoke.frameNumHeads);
 
@@ -2609,18 +2764,71 @@ static void Smoke_DrawVolume(FBO_t* fbo, ivec4_t box) {
     Smoke_BindTexture(STMU_NOISE, GL_TEXTURE_3D, smoke.noiseTex);
     Smoke_BindTexture(STMU_DEPTH, GL_TEXTURE_2D, tr.renderDepthImage->texnum);
 
-    FBO_Bind(&smoke.colorFbo);
+    FBO_Bind(&smoke.volFbo[0]);
     qglViewport(small[0], small[1], small[2], small[3]);
     qglScissor(small[0], small[1], small[2], small[3]);
     GL_State(GLS_DEPTHTEST_DISABLE);
     GL_Cull(CT_TWO_SIDED);
+    Smoke_FullscreenTriangle();
 
-    R_BindNullVao();
-    qglBindVertexArray(smoke.vao);
-    qglDrawArrays(GL_TRIANGLES, 0, 3);
-    qglBindVertexArray(0);
+    Mat4Multiply(backEnd.viewParms.projectionMatrix, backEnd.viewParms.world.modelMatrix, viewProj);
+    result = smoke.volTex[0];
 
-    Smoke_Composite(fbo, box, small);
+    if (temporal) {
+        // a cut or a teleport: the last frame says nothing about this one
+        if (Distance(smoke.prevViewOrg, backEnd.viewParms.or.origin) > 160.0f)
+            smoke.histValid = qfalse;
+
+        next = smoke.histCurrent ^ 1;
+        p = &smoke.temporalProgram;
+        Smoke_Use(p);
+        Smoke_SetVec3(p, SU_VIEWORIGIN, backEnd.viewParms.or.origin);
+        Smoke_SetVec3(p, SU_VIEWFORWARD, backEnd.viewParms.or.axis[0]);
+        Smoke_SetVec3(p, SU_VIEWLEFT, left);
+        Smoke_SetVec3(p, SU_VIEWUP, up);
+        Smoke_SetMat4(p, SU_PREVVIEWPROJ, smoke.prevViewProj);
+        Smoke_SetVec4(p, SU_BLEND, sq->history, smoke.histValid ? 1.0f : 0.0f, 0.0f, 0.0f);
+        Smoke_SetVec4(p, SU_EFFECTRECT, small[0] / (float)smoke.volWidth, small[1] / (float)smoke.volHeight,
+                      small[2] / (float)smoke.volWidth, small[3] / (float)smoke.volHeight);
+        Smoke_BindTexture(STMU_COLOR, GL_TEXTURE_2D, smoke.volTex[0]);
+        Smoke_BindTexture(STMU_INFO, GL_TEXTURE_2D, smoke.volTex[1]);
+        Smoke_BindTexture(STMU_HISTORY, GL_TEXTURE_2D, smoke.volTex[2 + smoke.histCurrent]);
+
+        FBO_Bind(&smoke.volFbo[1 + next]);
+        qglViewport(small[0], small[1], small[2], small[3]);
+        qglScissor(small[0], small[1], small[2], small[3]);
+        GL_State(GLS_DEPTHTEST_DISABLE);
+        Smoke_FullscreenTriangle();
+
+        smoke.histCurrent = next;
+        smoke.histValid = qtrue;
+        result = smoke.volTex[2 + next];
+    }
+    Com_Memcpy(smoke.prevViewProj, viewProj, sizeof(viewProj));
+    VectorCopy(backEnd.viewParms.or.origin, smoke.prevViewOrg);
+
+    // over the scene; the depth aware weights read the scene depth, which
+    // must not be the depth of the target being drawn
+    depthEdges = temporal && fbo != tr.msaaResolveFbo && !(fbo == tr.renderFbo && !tr.msaaResolveFbo);
+
+    p = &smoke.upsampleProgram;
+    Smoke_Use(p);
+    Smoke_ViewInfo(p);
+    Smoke_SetVec4(p, SU_EFFECTRECT, small[0] / (float)smoke.volWidth, small[1] / (float)smoke.volHeight,
+                  small[2] / (float)smoke.volWidth, small[3] / (float)smoke.volHeight);
+    Smoke_SetVec4(p, SU_DEPTHRECT, box[0] / (float)glConfig.vidWidth, box[1] / (float)glConfig.vidHeight,
+                  box[2] / (float)glConfig.vidWidth, box[3] / (float)glConfig.vidHeight);
+    Smoke_SetVec4(p, SU_BLEND, 0.0f, 0.0f, depthEdges && sq->divisor > 1 ? 1.0f : 0.0f, 0.0f);
+    Smoke_BindTexture(STMU_COLOR, GL_TEXTURE_2D, result);
+    Smoke_BindTexture(STMU_INFO, GL_TEXTURE_2D, smoke.volTex[1]);
+    Smoke_BindTexture(STMU_DEPTH, GL_TEXTURE_2D, tr.renderDepthImage->texnum);
+
+    FBO_Bind(fbo);
+    qglViewport(box[0], box[1], box[2], box[3]);
+    qglScissor(box[0], box[1], box[2], box[3]);
+    GL_State(GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA);
+    GL_Cull(CT_TWO_SIDED);
+    Smoke_FullscreenTriangle();
 }
 
 static void Smoke_ReadQueries(void) {
