@@ -4,7 +4,9 @@
 // A short ray march along each pixel's view ray, through the part of each
 // box of hot air in front of what the pixel sees (scene depth).  The density
 // falls with height and towards the box's sides, and slow rising billows
-// (cheap value noise) keep it from looking like a flat gradient.  Drawn with
+// (value noise, read from a 3D texture that repeats every 32 cells of the
+// noise; hashed here when there is none) keep it from looking like a flat
+// gradient.  Pixels it leaves all but untouched are dropped.  Drawn with
 // ONE, ONE_MINUS_SRC_ALPHA in the scene-referred image: rgb is the light the
 // smoke adds, alpha how much of the scene it hides.
 
@@ -12,10 +14,17 @@
 #define STEPS 7
 
 uniform sampler2D u_ScreenDepthMap;
+#if __VERSION__ >= 130
+#ifdef GL_ES
+precision mediump sampler3D;
+#endif
+uniform sampler3D u_NoiseMap;      // the value noise, 4 texels to a cell, repeating every 32 cells
+#define NOISE_MAP
+#endif
 
 uniform vec4      u_ViewInfo;      // x: zFar / zNear, y: zFar, z: time
 uniform vec4      u_EffectRect;    // xy: viewport origin in texture space, zw: 1 / viewport size
-uniform vec4      u_EffectParams;  // x: number of boxes
+uniform vec4      u_EffectParams;  // x: number of boxes, y: 1 to read the noise from u_NoiseMap
 uniform vec3      u_ViewOrigin;
 uniform vec3      u_ViewForward;
 uniform vec3      u_ViewLeft;      // scaled by tan(fovX / 2)
@@ -70,6 +79,7 @@ void main()
 	float z = ViewDistance(uv);
 	int   count = int(u_EffectParams.x + 0.5);
 	float t = u_ViewInfo.z;
+	bool  noiseMap = u_EffectParams.y > 0.5;
 
 	// Interleaved gradient noise: a different start in each pixel turns the
 	// banding of few steps into fine grain.
@@ -109,7 +119,14 @@ void main()
 
 			// Rising, slowly turning billows.
 			vec3  q = p / 96.0 - vec3(0.0, 0.0, t * 0.22);
-			float n = Noise(q) * 0.7 + 0.15 + 0.15 * sin(dot(q, vec3(2.3, 1.9, 2.9)) + t * 0.4);
+			float v;
+#ifdef NOISE_MAP
+			if (noiseMap)
+				v = texture(u_NoiseMap, q * (1.0 / 32.0)).r;
+			else
+#endif
+				v = Noise(q);
+			float n = v * 0.7 + 0.15 + 0.15 * sin(dot(q, vec3(2.3, 1.9, 2.9)) + t * 0.4);
 			d *= smoothstep(0.18, 0.85, n) * 1.6 + 0.15;
 
 			float a = 1.0 - exp(-sigma * d * ds);
@@ -123,6 +140,10 @@ void main()
 			trans *= 1.0 - a;
 		}
 	}
+
+	// Next to nothing: leave the pixel alone.
+	if (trans > 0.998)
+		discard;
 
 	// However far one looks through it, the scene still shows: a long view
 	// along the surface becomes thick haze, not a wall.
