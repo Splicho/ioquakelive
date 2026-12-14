@@ -99,6 +99,41 @@ the default looks of zones found in the map at load:
 - Sprites `ioqlZoneFly|Leaf|Bubble|Spark|Drop|Wisp` (scripts/ioql_zones.shader)
   are drawn by `code/tools/gen_zone_sprites.py`.
 
+### Fish, hell skies, fog pits, splashes (FX-06)
+
+- `ambient/underwater/fish` (`cg_ambientFish`, default 1 under
+  cg_ambientParticles): the script runs once per school and is captured
+  (not pooled); fish have their own native state in cg_ambient.c
+  (`ambFish_t`, `ambSchool_t`, at most 96 fish / 16 schools, a third of
+  that per density 1). Each school heads for a goal in the water that it
+  can reach in a line; fish steer to it with cohesion, alignment and
+  separation, flee from the camera and players within `flee` units (the
+  school then picks a goal away from the threat and keeps it 2.5 s), and
+  slide along walls when the way out leaves the water. A probe ahead turns
+  them before the water ends; a fish that ends up out of it goes back to
+  its last spot in the water and dies after 1.5 s out. `rate` is schools
+  per 64x64x64 of water around the camera; a reset fills the water with as
+  many as a life of births would leave. The sprite (`ioqlZoneFish`) has
+  four frames of the swim cycle stacked; the draw faces the head along the
+  motion on screen, keeps it level and keeps the side it faced when it
+  swims at the camera. New particle settings `school` and `flee`.
+  `particlesList fish` prints each school (distance from the camera, speed,
+  panic) and an underwater setviewpos to watch it.
+- Hell or fire skies (sky shader name has hell, fire, inferno, lava, magma,
+  volcan or brimstone: ra3map1's fira3/firesky*, ts_ca1's tim_hell,
+  leftbehind's hellsky2bright): `ambient/outdoor/hell/ember|ash|smoke`
+  replace `ambient/outdoor/dust|leaf|smoke` when those blocks exist.
+- trigger_hurt whose top (−16..+64) overlaps a fog volume's bounds (fog
+  brushes' axial planes, LUMP_FOGS/BRUSHES/BRUSHSIDES/PLANES) run
+  `ambient/hurt/fog` (embers) instead of the flies. The load line prints
+  "N hurt zones (M in fog)".
+- Splashes: a particle of hook X that dies by collision crossing a liquid
+  surface runs `X/splash` just above it (the surface is bisected between
+  where it was four frames ago and where it is; at most 8 a frame).
+  Shipped: `ambient/water/drip/splash` (ripple and droplets),
+  `ambient/underwater/bubble/splash` (ring). New particle setting `flat 1`
+  lays the quad on the water (`ioqlZoneRipple`).
+
 ## Event effects (FX-03)
 
 code/cgame/cg_eventfx.c runs .fx hooks on game events, each behind its own
