@@ -500,6 +500,7 @@ static void CG_RocketTrail(centity_t* ent, const weaponInfo_t* wi) {
     localEntity_t* smoke;
     float trailRadius;
     vec3_t leadOffset;
+    int smokeMode;
 
     trailRadius = wi->trailRadius;
 
@@ -507,7 +508,10 @@ static void CG_RocketTrail(centity_t* ent, const weaponInfo_t* wi) {
     up[1] = 0;
     up[2] = 0;
 
-    step = 50;
+    // lit and volumetric smoke (cg_smoke 1 and 2) take puffs twice as often:
+    // the renderer joins them into a continuous trail
+    smokeMode = CG_SmokeMode();
+    step = smokeMode ? 25 : 50;
 
     es = &ent->currentState;
     startTime = ent->trailTime;
@@ -547,6 +551,15 @@ static void CG_RocketTrail(centity_t* ent, const weaponInfo_t* wi) {
     for (; t <= ent->trailTime; t += step) {
         BG_EvaluateTrajectory(&es->pos, t, lastPos);
         VectorAdd(lastPos, leadOffset, lastPos);
+
+        if (smokeMode) {
+            vec3_t velocity;
+
+            BG_EvaluateTrajectoryDelta(&es->pos, t, velocity);
+            CG_SmokeTrailPuff(lastPos, velocity, t, wi->wiTrailTime, trailRadius, es->number,
+                              wi->missileTrailFunc == CG_RocketTrail ? SMOKE_TRAIL_ROCKET : SMOKE_TRAIL_GRENADE);
+            continue;
+        }
 
         smoke = CG_SmokePuff(lastPos, up,
                              trailRadius,

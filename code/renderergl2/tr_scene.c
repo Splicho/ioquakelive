@@ -142,6 +142,10 @@ void RE_AddRefEntityToScene(const refEntity_t* ent) {
     if (!tr.registered) {
         return;
     }
+    if (ent->reType == RT_SMOKE) {
+        R_SmokeAddEvent(ent);
+        return;
+    }
     if (ent->reType == RT_SHOCKWAVE) {
         R_AddShockwave(ent);
         return;
@@ -354,6 +358,10 @@ void RE_RenderScene(const refdef_t* fd) {
     }
 
     RE_BeginScene(fd);
+
+    if (!(fd->rdflags & RDF_NOWORLDMODEL)) {
+        R_SmokeBeginScene(&tr.refdef);
+    }
 
     if (!(fd->rdflags & RDF_NOWORLDMODEL) && tr.refdef.num_dlights && r_dlightMode->integer >= 2) {
         R_RenderDlightCubemaps(fd);

@@ -1452,6 +1452,7 @@ void R_Init(void) {
     R_FilmInit();
     R_DofInit();
     R_WaterRefractionInit();
+    R_SmokeInit();
     R_ShockwaveInit();
 
     R_QLPostInit();
@@ -1502,6 +1503,7 @@ void RE_Shutdown(qboolean destroyWindow) {
 
     if (tr.registered) {
         R_IssuePendingRenderCommands();
+        R_SmokeShutdown();
         R_ShutDownQueries();
         R_ShockwaveShutdown();
         if (glRefConfig.framebufferObject)

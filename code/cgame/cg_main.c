@@ -516,6 +516,7 @@ vmCvar_t cg_teammatePOIsMaxWidth;
 vmCvar_t cg_teammatePOIsMinWidth;
 
 vmCvar_t cg_smoke_SG;
+vmCvar_t cg_smoke;
 vmCvar_t cg_smokeRadius_dust;
 vmCvar_t cg_smokeRadius_flight;
 vmCvar_t cg_smokeRadius_GL;
@@ -968,6 +969,7 @@ static cvarTable_t cvarTable[] = {
     {&cg_teammatePOIsMinWidth, "cg_teammatePOIsMinWidth", "4.0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "2.0", "16.0"},
 
     {&cg_smoke_SG, "cg_smoke_SG", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
+    {&cg_smoke, "cg_smoke", "0", CVAR_ARCHIVE, "0", "2"},
     {&cg_smokeRadius_dust, "cg_smokeRadius_dust", "24", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "32"},
     {&cg_smokeRadius_flight, "cg_smokeRadius_flight", "8", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "16"},
     {&cg_smokeRadius_GL, "cg_smokeRadius_GL", "64", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "64"},
