@@ -1419,7 +1419,9 @@ void RB_StageIteratorGeneric(void) {
         return;
     }
 
-    RB_IterateStagesGeneric(input);
+    // lava and slime: one procedural program instead of the stages (tr_lava.c)
+    if (!RB_LavaSurface(input, RB_IterateStagesGeneric))
+        RB_IterateStagesGeneric(input);
 
     if (glRefConfig.framebufferObject && (r_shadows->integer == 4 || R_EffectActive(r_playerShadows)) && tess.pshadowBits && tess.shader->sort <= SS_OPAQUE && !(tess.shader->surfaceFlags & (SURF_NODLIGHT | SURF_SKY))) {
         ProjectPshadowVBOGLSL();

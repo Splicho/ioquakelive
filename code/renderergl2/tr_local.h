@@ -2349,6 +2349,12 @@ shaderProgram_t* RB_SsrMaterialProgram(void);
 void RB_SsrMaterialPass(drawSurf_t* drawSurfs, int numDrawSurfs, FBO_t* viewFbo);
 void RB_Ssr(FBO_t* fbo, ivec4_t box);
 
+/* lava and slime surfaces (tr_lava.c) */
+void R_LavaInit(void);
+void R_LavaShutdown(void);
+int R_LavaMode(void);
+qboolean RB_LavaSurface(shaderCommands_t* input, void (*original)(shaderCommands_t*));
+
 #define MAX_POLYS 8192
 #define MAX_POLYVERTS 32768
 
