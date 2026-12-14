@@ -271,7 +271,7 @@ void main()
 			if (d2 < 2.0 && ip.y < 0.12)
 			{
 				float w = exp(-d2 * 3.0) * ip.x * strength;
-				s.g += w * 0.35;
+				s.g += w * 0.2;
 				vel += off / max(length(off), 0.001) * (w * 400.0 * dt / 0.016);
 			}
 		}

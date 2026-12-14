@@ -146,6 +146,7 @@ cvar_t* r_smokeVolumeQuality;
 cvar_t* r_smokeOpacity;
 cvar_t* r_smokeStats;
 cvar_t* r_smokeTestTrails;
+cvar_t* r_smokeTestType;
 cvar_t* r_smokeInteraction;
 cvar_t* r_smokeSelfShadow;
 cvar_t* r_smokeTemporal;
@@ -575,6 +576,10 @@ void R_SmokeInit(void) {
     r_smokeTestTrails = ri.Cvar_Get("r_smokeTestTrails", "0", CVAR_TEMP);
     ri.Cvar_SetDescription(r_smokeTestTrails, "Fly this many synthetic rocket trails in front of where the camera was when it was set, to test and time cg_smoke 1 and 2.");
     ri.Cvar_CheckRange(r_smokeTestTrails, 0, 32, qtrue);
+
+    r_smokeTestType = ri.Cvar_Get("r_smokeTestType", "1", CVAR_TEMP);
+    ri.Cvar_SetDescription(r_smokeTestType, "What r_smokeTestTrails fly: 1 rockets, 2 grenades.");
+    ri.Cvar_CheckRange(r_smokeTestType, 1, 2, qtrue);
 
     r_smokeInteraction = ri.Cvar_Get("r_smokeInteraction", "1", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_smokeInteraction, "How hard players, missiles, explosions and rail shots push volumetric smoke (cg_smoke 2), 0 to 2. 0: they pass through it.");
@@ -1822,9 +1827,9 @@ static void Smoke_AcceptEvent(const smokeEvent_t* ev, int mode) {
 }
 
 /*
-Synthetic rocket trails for testing and timing: straight 900 u/s flights
-through a point in front of where the camera was, one new rocket every
-1.6 s per trail.
+Synthetic trails for testing and timing: straight 900 u/s rocket flights
+(or 700 u/s grenade lobs, r_smokeTestType 2) through a point in front of
+where the camera was, one new missile every 1.6 s per trail.
 */
 static void Smoke_TestTrails(const trRefdef_t* refdef, int mode) {
     int n = r_smokeTestTrails->integer;
@@ -1858,16 +1863,26 @@ static void Smoke_TestTrails(const trRefdef_t* refdef, int mode) {
             VectorSet(side, -dir[1], dir[0], 0.0f);
             VectorMA(smoke.testAnchor, (k - n * 0.5f) * 24.0f, side, pos);
             pos[2] += ((k * 37) % 120) - 60.0f;
-            VectorMA(pos, -585.0f + 900.0f * u, dir, pos);
-
             Com_Memset(&ev, 0, sizeof(ev));
+            if (r_smokeTestType->integer == 2) {
+                // a lobbed grenade: 700 u/s up and over, falling at 800 u/s/s
+                VectorMA(pos, -455.0f + 700.0f * u, dir, pos);
+                pos[2] += 300.0f * u - 400.0f * u * u - 60.0f;
+                VectorScale(dir, 700.0f, ev.velocity);
+                ev.velocity[2] += 300.0f - 800.0f * u;
+                ev.radius = 64.0f;
+                ev.life = 700;
+                ev.type = SMOKE_TYPE_GRENADE;
+            } else {
+                VectorMA(pos, -585.0f + 900.0f * u, dir, pos);
+                VectorScale(dir, 900.0f, ev.velocity);
+                ev.radius = 32.0f;
+                ev.life = 2000;
+                ev.type = SMOKE_TYPE_ROCKET;
+            }
             VectorCopy(pos, ev.origin);
-            VectorScale(dir, 900.0f, ev.velocity);
-            ev.radius = 32.0f;
             ev.time = t;
-            ev.life = 2000;
             ev.emitter = 0x10000 + k * 4096 + (cycle & 4095);
-            ev.type = SMOKE_TYPE_ROCKET;
             Smoke_AcceptEvent(&ev, mode);
         }
     }
@@ -1902,9 +1917,16 @@ static void Smoke_ParticleState(const smokeParticle_t* p, float age, vec3_t pos,
     VectorMA(p->origin, drag, v, pos);
     pos[2] += (grenade ? 8.0f : 16.0f) * age;   // warm smoke rises
 
-    // the trail widens as it ages, from a tight wake to a broad cloud
-    *radius = 6.0f + p->radius * (grenade ? 1.0f : 1.5f) * pow(x, 0.5f);
-    *alpha = Com_Clamp(0.0f, 1.0f, age / 0.12f) * pow(1.0f - x, 1.5f) * (grenade ? 0.45f : 0.5f);
+    // the trail widens as it ages, from a tight wake to a broad cloud; the
+    // puffs start wide enough to overlap (one every 25 ms) or the young
+    // trail reads as a string of beads, and a slow grenade's overlap more
+    if (grenade) {
+        *radius = 8.0f + p->radius * (0.3f + 0.7f * pow(x, 0.5f));
+        *alpha = Com_Clamp(0.0f, 1.0f, age / 0.12f) * pow(1.0f - x, 1.5f) * 0.3f;
+    } else {
+        *radius = 10.0f + p->radius * (0.25f + 1.3f * pow(x, 0.5f));
+        *alpha = Com_Clamp(0.0f, 1.0f, age / 0.12f) * pow(1.0f - x, 1.5f) * 0.45f;
+    }
     *rotation = s1 * 6.2831853f + (s2 - 0.5f) * 1.4f * age;
     *heat = grenade ? 0.0f : exp(-age / 0.05f);
     *swirl = 26.0f * (1.0f - exp(-age / 0.8f));
@@ -2299,7 +2321,8 @@ void R_SmokeBeginScene(const trRefdef_t* refdef) {
         if (!e->active || !e->count)
             continue;
         last = &e->hist[e->count - 1];
-        if (refdef->time - last->time > 60)
+        // a grenade has no motor to glow
+        if (refdef->time - last->time > 60 || last->type != SMOKE_TYPE_ROCKET)
             continue;
         dt = (refdef->time - last->time) * 0.001f;
         h = smoke.frameHeads[smoke.frameNumHeads++];
