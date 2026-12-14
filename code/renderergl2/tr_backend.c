@@ -1256,6 +1256,10 @@ const void* RB_PostProcess(const void* data) {
     // below expect: they go through an 8 bit scratch target.
     RB_WaterRefraction(srcFbo, srcBox);
 
+    // Shock waves bend what was just refracted, and before the blur and
+    // depth of field so those soften their edges too.
+    RB_Shockwaves(srcFbo, srcBox);
+
     if (r_drawSunRays->integer)
         RB_SunRays(srcFbo, srcBox, srcFbo, srcBox);
 

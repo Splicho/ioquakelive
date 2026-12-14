@@ -73,6 +73,13 @@ typedef enum {
     RT_BEAM_Q3MME,
     RT_RAIL_RINGS_Q3MME,
 
+    // Not drawn: tells renderers with a screen space distortion pass that a
+    // shock wave is at origin.  radius is the ring radius now, width its
+    // thickness, both in world units; shaderTexCoord[0] is the strength,
+    // 0 to 1, already faded; frame is 0 for a ring, 1 for a heat shimmer.
+    // Renderers without that pass ignore it.
+    RT_SHOCKWAVE,
+
     RT_MAX_REF_ENTITY_TYPE
 } refEntityType_t;
 
