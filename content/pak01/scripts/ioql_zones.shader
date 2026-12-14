@@ -1,4 +1,4 @@
-// Sprites of the zone particles (FX-02), drawn by code/tools/gen_zone_sprites.py.
+// Sprites of the zone particles (FX-02, FX-06), drawn by code/tools/gen_zone_sprites.py.
 // Premultiplied like ioqlAmbientParticle: the vertex colour is the light a
 // particle adds, the vertex alpha how much it covers (glow 0 in the script).
 
@@ -74,6 +74,35 @@ ioqlZoneWisp
 	sort additive
 	{
 		map gfx/misc/ioql_wisp.png
+		blendFunc GL_ONE GL_ONE_MINUS_SRC_ALPHA
+		rgbGen exactVertex
+		alphaGen vertex
+	}
+}
+
+// Fish (FX-06): four frames of the swim cycle stacked in one image; the
+// cgame picks the strip.
+ioqlZoneFish
+{
+	nopicmip
+	cull none
+	sort additive
+	{
+		map gfx/misc/ioql_fish.png
+		blendFunc GL_ONE GL_ONE_MINUS_SRC_ALPHA
+		rgbGen exactVertex
+		alphaGen vertex
+	}
+}
+
+// A ring spreading on the water (`flat 1` particles).
+ioqlZoneRipple
+{
+	nopicmip
+	cull none
+	sort additive
+	{
+		map gfx/misc/ioql_ripple.png
 		blendFunc GL_ONE GL_ONE_MINUS_SRC_ALPHA
 		rgbGen exactVertex
 		alphaGen vertex
