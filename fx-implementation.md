@@ -72,6 +72,33 @@ by .fx scripts, not by a separate format:
   (premultiplied: colour = light added, alpha = coverage), so one particle can
   go from glowing ember (glow 1) to dark ash (glow 0).
 
+### Zones (FX-02)
+
+`content/pak01/scripts/particles/zones.fx` (its header lists every hook) gives
+the default looks of zones found in the map at load:
+
+- From the BSP surfaces: water tops (`ambient/water/steam`, `.../drip` born on
+  the roof above the water, `.../insect`) and slime (`ambient/slime`).
+- From the entity lump (trigger brush bounds from the models lump):
+  `trigger_push` → `ambient/jumppad` (dir = push direction, parentVelocity =
+  launch velocity as AimAtTarget computes it, end = landing spot);
+  `trigger_teleport` → `ambient/teleporter` and `ambient/teleporter/exit`;
+  `trigger_hurt` (not over lava/slime) → `ambient/hurt` (flies).
+- Volumes around the camera: `ambient/underwater/bubble|speck` in water,
+  `ambient/outdoor/dust|leaf|smoke` where the sky is straight above (one
+  upward trace per 64-unit cell, cached; off with a space sky).
+- parentOrigin is the zone centre. Rates: per 64x64 of surface, per trigger
+  (pads, teleporters), per 64x64 of footprint up to 256x256 (hurt), per
+  64x64x64 cell (volumes).
+- New `particle` settings: `swirl` (rad/s around the zone's vertical axis),
+  `spin` (rad/s on screen), `lit` (0..1 tint by the light grid at birth),
+  `collide 2` (dies out of water).
+- One cvar per family, default 1: `cg_ambientWater`, `cg_ambientUnderwater`,
+  `cg_ambientJumppads`, `cg_ambientTeleporters`, `cg_ambientHurt`,
+  `cg_ambientOutdoor` (lava/flames stay under `cg_ambientEmbers`).
+- Sprites `ioqlZoneFly|Leaf|Bubble|Spark|Drop|Wisp` (scripts/ioql_zones.shader)
+  are drawn by `code/tools/gen_zone_sprites.py`.
+
 ## Event effects (FX-03)
 
 code/cgame/cg_eventfx.c runs .fx hooks on game events, each behind its own
