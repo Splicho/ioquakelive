@@ -364,6 +364,12 @@ static int statVolTries, statVolBirths;
 // Is the sky straight above? Cached per 64 unit cell.
 #define AMB_SKY_CACHE 8192
 static unsigned int skyCache[AMB_SKY_CACHE];
+// How much a mote sees of the dominant light (Amb_SampleLight), cached the
+// same way: the long trace is most of the cost of lighting a mote. The world
+// does not move, so an entry lasts as long as the map.
+#define AMB_OCCL_CACHE 8192
+static unsigned int occlCache[AMB_OCCL_CACHE];
+static byte occlLevel[AMB_OCCL_CACHE];
 static int numScriptFiles;
 static qboolean haveMapScript;
 
@@ -387,6 +393,17 @@ static ambHot_t boxes[AMB_MAX_BOXES];
 static int numBoxes;
 static ambNear_t* nearSrc;
 static int numNearHot;
+// The hot triangles by columns of AMB_HOT_COLUMN units (x, y), built at load,
+// so the scan for the ones near the camera only looks at nearby columns.
+#define AMB_HOT_COLUMN 256.0f
+#define AMB_HOT_COLUMNS (AMB_MAX_HOT * 2) // hash slots, a power of two
+typedef struct {
+    int key, first, count; // count 0: a free slot
+    int filled;            // while building
+} ambColumn_t;
+static ambColumn_t* hotColumns;
+static int* hotColumnTris;
+static unsigned int hotMark[AMB_MAX_HOT / 32];
 static float nearRate;
 static int nextNearScan;
 static vec3_t nearScanOrg;
@@ -415,6 +432,13 @@ static int spawnBudget; // spawn attempts left this frame
 static vmCvar_t cg_ambientParticleDebug;
 static int statMotes, statParts, statRuns;
 static double statRunUs; // time spent in scripts, while debugging
+// cg_ambientParticleDebug: microseconds of each part of a frame, and the light
+// samples and near source scans done
+enum { AMB_SEC_MOTES, AMB_SEC_EMBERS, AMB_SEC_VOLUMES, AMB_SEC_PARTICLES, AMB_SEC_FISH, AMB_SEC_DRAWMOTES, AMB_SEC_DRAWPARTS, AMB_SEC_DRAWFISH, AMB_NUM_SECS };
+static const char* ambSecNames[AMB_NUM_SECS] = {"motes", "embers", "volumes", "particles", "fish", "draw motes", "draw particles", "draw fish"};
+static double statSecUs[AMB_NUM_SECS];
+static int statLightSamples, statScans;
+static double statScanUs;
 static double Amb_Microseconds(void);
 
 static float Amb_Rand(void) {
@@ -1532,6 +1556,66 @@ done:
     if (ents) CG_FreeMem(ents);
 }
 
+static int Amb_ColumnKey(int cx, int cy) {
+    return (cx & 0xffff) | ((cy & 0xffff) << 16);
+}
+
+static ambColumn_t* Amb_FindColumn(int key, qboolean add) {
+    unsigned int slot = ((unsigned int)key * 2654435761u) & (AMB_HOT_COLUMNS - 1);
+
+    for (;;) {
+        ambColumn_t* c = &hotColumns[slot];
+        if (!c->count) {
+            if (!add) {
+                return NULL;
+            }
+            c->key = key;
+            return c;
+        }
+        if (c->key == key) {
+            return c;
+        }
+        slot = (slot + 1) & (AMB_HOT_COLUMNS - 1);
+    }
+}
+
+static int Amb_HotColumn(float x) {
+    return (int)floor(x * (1.0f / AMB_HOT_COLUMN));
+}
+
+// Sorts the hot triangles into their columns (see Amb_ScanNearHot).
+static void Amb_BuildHotColumns(void) {
+    int i, n = 0;
+
+    if (!hotColumns) {
+        hotColumns = CG_MallocMem(sizeof(ambColumn_t) * AMB_HOT_COLUMNS);
+        hotColumnTris = CG_MallocMem(sizeof(int) * AMB_MAX_HOT);
+        if (!hotColumns || !hotColumnTris) {
+            if (hotColumns) CG_FreeMem(hotColumns);
+            if (hotColumnTris) CG_FreeMem(hotColumnTris);
+            hotColumns = NULL;
+            hotColumnTris = NULL;
+            return;
+        }
+    }
+    memset(hotColumns, 0, sizeof(ambColumn_t) * AMB_HOT_COLUMNS);
+    // Count the triangles of each column, give each column its run of the
+    // list, then fill the runs in the order of the triangles.
+    for (i = 0; i < numHot; i++) {
+        Amb_FindColumn(Amb_ColumnKey(Amb_HotColumn(hot[i].center[0]), Amb_HotColumn(hot[i].center[1])), qtrue)->count++;
+    }
+    for (i = 0; i < AMB_HOT_COLUMNS; i++) {
+        if (hotColumns[i].count) {
+            hotColumns[i].first = n;
+            n += hotColumns[i].count;
+        }
+    }
+    for (i = 0; i < numHot; i++) {
+        ambColumn_t* c = Amb_FindColumn(Amb_ColumnKey(Amb_HotColumn(hot[i].center[0]), Amb_HotColumn(hot[i].center[1])), qfalse);
+        hotColumnTris[c->first + c->filled++] = i;
+    }
+}
+
 static void Amb_LoadHotSurfaces(void) {
     fileHandle_t f;
     int len, i, j, numShadersBsp, numSurfs, numVerts, numIndexes;
@@ -1546,6 +1630,9 @@ static void Amb_LoadHotSurfaces(void) {
     qboolean any = qfalse;
 
     numHot = 0;
+    if (hotColumns) {
+        memset(hotColumns, 0, sizeof(ambColumn_t) * AMB_HOT_COLUMNS);
+    }
     numBoxes = 0;
     numHeatVols = 0;
     numFoggedHurt = numDarkHurt = numTorchHurt = 0;
@@ -1554,6 +1641,7 @@ static void Amb_LoadHotSurfaces(void) {
     mapHasWater = mapHasSky = mapSkyIsSpace = mapSkyIsHell = qfalse;
     memset(count, 0, sizeof(count));
     memset(skyCache, 0, sizeof(skyCache));
+    memset(occlCache, 0, sizeof(occlCache));
 
     len = trap_FS_FOpenFile(cgs.mapname, &f, FS_READ);
     if (!f) {
@@ -1669,6 +1757,7 @@ static void Amb_LoadHotSurfaces(void) {
     for (i = 0; i < numHot; i++) {
         count[hot[i].type]++;
     }
+    Amb_BuildHotColumns();
     Amb_BuildHeatVolumes();
 
     // A small trigger_hurt around a flame is a torch that burns (ra3map1),
@@ -1822,10 +1911,53 @@ static void Amb_SpawnMote(ambMote_t* m, float now, qboolean scatter, qboolean un
     m->parked = qfalse;
 }
 
+// The 64 unit cell of a point, as a 30 bit key and a slot of a 8192 entry
+// cache (Amb_SkyAbove, Amb_Occlusion).
+static unsigned int Amb_CellSlot(const vec3_t p, unsigned int* key) {
+    int cx = (int)floor(p[0] * (1.0f / 64.0f)), cy = (int)floor(p[1] * (1.0f / 64.0f)), cz = (int)floor(p[2] * (1.0f / 64.0f));
+
+    *key = ((unsigned int)cx & 0x3ff) | (((unsigned int)cy & 0x3ff) << 10) | (((unsigned int)cz & 0x3ff) << 20);
+    return (*key * 2654435761u) >> 19; // 13 bits
+}
+
+// Does a point see the dominant light, which comes from dir? Sky means
+// sunlight, which is what draws shafts through windows. A light inside the
+// map that the trace runs into (a lamp, a ceiling) only counts in part.
+// The answer of the first point of a 64 unit cell stands for the whole cell.
+// *solid: the point is inside a wall.
+static float Amb_Occlusion(const vec3_t p, const vec3_t dir, qboolean* solid) {
+    static const float levels[3] = {1.0f, 0.45f, 0.25f};
+    unsigned int key, slot = Amb_CellSlot(p, &key);
+    vec3_t end;
+    trace_t tr;
+    int level;
+
+    if ((occlCache[slot] & 0x3fffffffu) == key && (occlCache[slot] & 0x80000000u)) {
+        *solid = (trap_CM_PointContents(p, 0) & CONTENTS_SOLID) != 0;
+        return levels[occlLevel[slot]];
+    }
+    VectorMA(p, 1024.0f, dir, end);
+    trap_CM_BoxTrace(&tr, p, end, NULL, NULL, 0, CONTENTS_SOLID);
+    if (tr.fraction >= 1.0f || (tr.surfaceFlags & SURF_SKY)) {
+        level = 0;
+    } else if (tr.fraction * 1024.0f > 160.0f) {
+        level = 1;
+    } else {
+        level = 2;
+    }
+    *solid = tr.startsolid;
+    // From inside a wall the trace tells nothing about the rest of the cell.
+    if (!tr.startsolid) {
+        occlCache[slot] = key | 0x80000000u;
+        occlLevel[slot] = (byte)level;
+    }
+    return levels[level];
+}
+
 static void Amb_SampleLight(ambMote_t* m) {
     vec3_t amb, dir, dirLight, end;
     float a, d, occl, sum;
-    trace_t tr;
+    qboolean solid;
 
     // The trace is the costly part: motes behind the camera wait longer.
     VectorSubtract(m->org, cg.refdef.vieworg, end);
@@ -1835,6 +1967,7 @@ static void Amb_SampleLight(ambMote_t* m) {
         m->nextLight = cg.time + 900 + (int)(Amb_Rand() * 600);
     }
 
+    statLightSamples++;
     if (!trap_R_LightForPoint(m->org, amb, dirLight, dir)) {
         // No light grid: a faint, even glow.
         VectorSet(amb, 60, 60, 60);
@@ -1842,19 +1975,9 @@ static void Amb_SampleLight(ambMote_t* m) {
         VectorSet(dir, 0, 0, 1);
     }
 
-    // Does the mote see the dominant light? Sky means sunlight, which is what
-    // draws shafts through windows. A light inside the map that the trace
-    // runs into (a lamp, a ceiling) only counts in part.
-    VectorMA(m->org, 1024.0f, dir, end);
-    trap_CM_BoxTrace(&tr, m->org, end, NULL, NULL, 0, CONTENTS_SOLID);
-    if (tr.fraction >= 1.0f || (tr.surfaceFlags & SURF_SKY)) {
-        occl = 1.0f;
-    } else if (tr.fraction * 1024.0f > 160.0f) {
-        occl = 0.45f;
-    } else {
-        occl = 0.25f;
-    }
-    if (tr.startsolid) {
+    // Does the mote see the dominant light?
+    occl = Amb_Occlusion(m->org, dir, &solid);
+    if (solid) {
         m->d.life = 0; // drifted into a wall
     }
 
@@ -2025,10 +2148,31 @@ static void Amb_AddSourceHooks(const ambHot_t* h, float area, float* total, cons
     }
 }
 
+// A hot triangle, if it is near enough to the camera and seen from it.
+static void Amb_ScanHotTri(const ambHot_t* h, float* total) {
+    vec3_t p;
+    float w;
+
+    if (!Amb_FamilyOn(h->type)) {
+        return;
+    }
+    if (DistanceSquared(h->center, cg.refdef.vieworg) > AMB_EMBER_RANGE * AMB_EMBER_RANGE) {
+        return;
+    }
+    VectorMA(h->center, 8.0f, h->normal, p);
+    if (!trap_R_inPVS(cg.refdef.vieworg, p)) {
+        return;
+    }
+    // Flames are small quads: big ones (whole walls) count as one torch.
+    w = h->type == AMB_HOT_FIRE ? MIN(h->area, AMB_RATE_AREA) : h->area;
+    Amb_AddSourceHooks(h, w, total, NULL, NULL);
+}
+
 static void Amb_ScanNearHot(void) {
     int i;
     float total = 0;
     vec3_t p;
+    double t0 = cg_ambientParticleDebug.integer ? Amb_Microseconds() : 0;
 
     numNearHot = 0;
     nearRate = 0;
@@ -2041,22 +2185,46 @@ static void Amb_ScanNearHot(void) {
         }
     }
 
-    for (i = 0; i < numHot; i++) {
-        const ambHot_t* h = &hot[i];
-        float w;
-        if (!Amb_FamilyOn(h->type)) {
-            continue;
+    if (hotColumns) {
+        // The columns that reach into range mark their triangles, which are
+        // then taken in their own order, the order the weights add up in.
+        const float* v = cg.refdef.vieworg;
+        const float r = AMB_EMBER_RANGE;
+        int x0 = Amb_HotColumn(v[0] - r), x1 = Amb_HotColumn(v[0] + r);
+        int y0 = Amb_HotColumn(v[1] - r), y1 = Amb_HotColumn(v[1] + r);
+        int cx, cy, k, b;
+
+        for (cy = y0; cy <= y1; cy++) {
+            float dy = MAX(0.0f, MAX(cy * AMB_HOT_COLUMN - v[1], v[1] - (cy + 1) * AMB_HOT_COLUMN));
+            for (cx = x0; cx <= x1; cx++) {
+                float dx = MAX(0.0f, MAX(cx * AMB_HOT_COLUMN - v[0], v[0] - (cx + 1) * AMB_HOT_COLUMN));
+                const ambColumn_t* c;
+                if (dx * dx + dy * dy > r * r) {
+                    continue;
+                }
+                c = Amb_FindColumn(Amb_ColumnKey(cx, cy), qfalse);
+                if (!c) {
+                    continue;
+                }
+                for (k = 0; k < c->count; k++) {
+                    int t = hotColumnTris[c->first + k];
+                    hotMark[t >> 5] |= 1u << (t & 31);
+                }
+            }
         }
-        if (DistanceSquared(h->center, cg.refdef.vieworg) > AMB_EMBER_RANGE * AMB_EMBER_RANGE) {
-            continue;
+        for (k = 0; k < (numHot + 31) >> 5; k++) {
+            unsigned int bits = hotMark[k];
+            hotMark[k] = 0;
+            for (b = 0; bits; b++, bits >>= 1) {
+                if (bits & 1) {
+                    Amb_ScanHotTri(&hot[(k << 5) + b], &total);
+                }
+            }
         }
-        VectorMA(h->center, 8.0f, h->normal, p);
-        if (!trap_R_inPVS(cg.refdef.vieworg, p)) {
-            continue;
+    } else {
+        for (i = 0; i < numHot; i++) {
+            Amb_ScanHotTri(&hot[i], &total);
         }
-        // Flames are small quads: big ones (whole walls) count as one torch.
-        w = h->type == AMB_HOT_FIRE ? MIN(h->area, AMB_RATE_AREA) : h->area;
-        Amb_AddSourceHooks(h, w, &total, NULL, NULL);
     }
 
     for (i = 0; i < numBoxes; i++) {
@@ -2098,6 +2266,11 @@ static void Amb_ScanNearHot(void) {
     if (nearRate > AMB_EMBER_MAX_RATE * MAX(cg_ambientParticleDensity.value, 1.0f)) {
         nearRate = AMB_EMBER_MAX_RATE * MAX(cg_ambientParticleDensity.value, 1.0f);
     }
+    if (cg_ambientParticleDebug.integer) {
+        double us = Amb_Microseconds() - t0;
+        statScans++;
+        statScanUs = MAX(statScanUs, us);
+    }
 }
 
 // Births a particle of a hook at p: a copy of a recent result of its script
@@ -2120,9 +2293,7 @@ static void Amb_Birth(int hook, const vec3_t p, const vec3_t dir, float now, con
 }
 
 static qboolean Amb_SkyAbove(const vec3_t p) {
-    int cx = (int)floor(p[0] * (1.0f / 64.0f)), cy = (int)floor(p[1] * (1.0f / 64.0f)), cz = (int)floor(p[2] * (1.0f / 64.0f));
-    unsigned int key = ((unsigned int)cx & 0x3ff) | (((unsigned int)cy & 0x3ff) << 10) | (((unsigned int)cz & 0x3ff) << 20);
-    unsigned int slot = (key * 2654435761u) >> 19; // 13 bits
+    unsigned int key, slot = Amb_CellSlot(p, &key);
     vec3_t start, end;
     trace_t tr;
     qboolean sky;
@@ -2572,6 +2743,8 @@ static void Amb_UpdateFish(float now, float dt) {
     float threatScale[12];
     int numThreats = 0, i, j, s;
     float maxDist = 2.0f * volRange[AMB_VOL_FISH - AMB_VOL_UNDERWATER][0];
+    int schoolFirst[AMB_MAX_SCHOOLS], schoolNext[AMB_MAX_FISH];
+    qboolean dead[AMB_MAX_FISH];
 
     if (!numFish) {
         return;
@@ -2628,15 +2801,27 @@ static void Amb_UpdateFish(float now, float dt) {
     }
 
     for (i = 0; i < numFish; i++) {
+        const ambFish_t* f = &fish[i];
+        if (now - f->birth > f->life || now < f->birth || DistanceSquared(f->org, cg.refdef.vieworg) > maxDist * maxDist) {
+            Amb_KillFish(i--);
+        }
+    }
+    // Each school's fish, in the order of the array, so a fish only keeps
+    // out of the way of its own school's.
+    for (s = 0; s < AMB_MAX_SCHOOLS; s++) {
+        schoolFirst[s] = -1;
+    }
+    for (i = numFish - 1; i >= 0; i--) {
+        schoolNext[i] = schoolFirst[fish[i].school];
+        schoolFirst[fish[i].school] = i;
+        dead[i] = qfalse;
+    }
+
+    for (i = 0; i < numFish; i++) {
         ambFish_t* f = &fish[i];
         ambSchool_t* sc = &schools[f->school];
         vec3_t acc, d, q;
         float l, sep, maxSpeed, horiz;
-
-        if (now - f->birth > f->life || now < f->birth || DistanceSquared(f->org, cg.refdef.vieworg) > maxDist * maxDist) {
-            Amb_KillFish(i--);
-            continue;
-        }
 
         // Towards the school's goal, with the others, at its own pace.
         VectorSubtract(sc->target, f->org, d);
@@ -2650,9 +2835,9 @@ static void Amb_UpdateFish(float now, float dt) {
 
         // Out of each other's way.
         sep = f->size * 3.0f + 4.0f;
-        for (j = 0; j < numFish; j++) {
+        for (j = schoolFirst[f->school]; j >= 0; j = schoolNext[j]) {
             float dd;
-            if (j == i || fish[j].school != f->school) {
+            if (j == i) {
                 continue;
             }
             VectorSubtract(f->org, fish[j].org, d);
@@ -2764,7 +2949,9 @@ static void Amb_UpdateFish(float now, float dt) {
         if (f->out) {
             f->outTime += dt;
             if (f->outTime > 1.5f) {
-                Amb_KillFish(i--);
+                // Gone once all have moved: the lists of the schools
+                // hold their places until then.
+                dead[i] = qtrue;
                 continue;
             }
         }
@@ -2776,6 +2963,12 @@ static void Amb_UpdateFish(float now, float dt) {
         }
         if (cg.time >= f->nextLight) {
             Amb_FishLight(f);
+        }
+    }
+    for (i = 0; i < numFish; i++) {
+        if (dead[i]) {
+            dead[i] = dead[numFish - 1];
+            Amb_KillFish(i--);
         }
     }
 }
@@ -3133,29 +3326,48 @@ static void Amb_MinPixels(const ambView_t* v, float dist, float minPx, float dim
 }
 
 static void Amb_DrawMotes(const ambView_t* v, float now) {
-    int i, s, n;
+    int i, s, n, k;
     float sizeScale = cg_ambientParticleSize.value;
     float bright = cg_ambientParticleBrightness.value;
     const float g = 0.6f; // forward scattering of the dust
+    static short order[AMB_MAX_MOTES];
+    int start[AMB_MAX_SHADERS + 1];
 
     statMotes = 0;
     if (sizeScale <= 0 || bright <= 0) {
         return;
     }
+    // Group the lit motes by shader once (counting sort, as the particles).
+    memset(start, 0, sizeof(start));
+    for (i = 0; i < numMotes; i++) {
+        if (!motes[i].parked && motes[i].light >= 0.01f && motes[i].d.shader < numShaders) {
+            start[motes[i].d.shader + 1]++;
+        }
+    }
+    for (s = 0; s < numShaders; s++) {
+        start[s + 1] += start[s];
+    }
+    for (i = 0; i < numMotes; i++) {
+        if (!motes[i].parked && motes[i].light >= 0.01f && motes[i].d.shader < numShaders) {
+            order[start[motes[i].d.shader]++] = (short)i;
+        }
+    }
+    // start[s] is now the end of shader s; rebuild the beginnings.
+    for (s = numShaders; s > 0; s--) {
+        start[s] = start[s - 1];
+    }
+    start[0] = 0;
     for (s = 0; s < numShaders; s++) {
         if (!shaderHandles[s]) {
             continue;
         }
         n = 0;
-        for (i = 0; i < numMotes; i++) {
-            const ambMote_t* m = &motes[i];
+        for (k = start[s]; k < start[s + 1]; k++) {
+            const ambMote_t* m = &motes[order[k]];
             float dist, size, a, age, cosT, phase;
             vec3_t vd, ax, ay;
             byte rgba[4];
 
-            if (m->parked || m->d.shader != s || m->light < 0.01f) {
-                continue;
-            }
             size = m->d.size * sizeScale;
             if (!Amb_InView(v, m->org, size, &dist)) {
                 continue;
@@ -3778,6 +3990,22 @@ static void Amb_Reset(float now, qboolean underwater, qboolean keepFish) {
     }
 }
 
+static double secStamp;
+
+static void Amb_SecStart(void) {
+    if (cg_ambientParticleDebug.integer) {
+        secStamp = Amb_Microseconds();
+    }
+}
+
+static void Amb_SecEnd(int sec) {
+    if (cg_ambientParticleDebug.integer) {
+        double t = Amb_Microseconds();
+        statSecUs[sec] += t - secStamp;
+        secStamp = t;
+    }
+}
+
 static void Amb_Frame(void) {
     static float lastDensity;
     static qboolean wasUnderwater;
@@ -3837,19 +4065,28 @@ static void Amb_Frame(void) {
 
     spawnBudget = 256;
     dustRuns = AMB_DUST_RUNS_PER_FRAME;
+    Amb_SecStart();
     Amb_UpdateMotes(now, dt, underwater);
+    Amb_SecEnd(AMB_SEC_MOTES);
     Amb_EmitEmbers(now, dt);
+    Amb_SecEnd(AMB_SEC_EMBERS);
     Amb_EmitVolumes(now, dt);
+    Amb_SecEnd(AMB_SEC_VOLUMES);
     Amb_UpdateParticles(now, dt, qtrue);
+    Amb_SecEnd(AMB_SEC_PARTICLES);
     if (mapHasWater) {
         Amb_FindBlasts(now);
     }
     Amb_UpdateFish(now, dt);
+    Amb_SecEnd(AMB_SEC_FISH);
 
     Amb_SetupView(&view);
     Amb_DrawMotes(&view, now);
+    Amb_SecEnd(AMB_SEC_DRAWMOTES);
     Amb_DrawParticles(&view, now);
+    Amb_SecEnd(AMB_SEC_DRAWPARTS);
     Amb_DrawFish(&view, now);
+    Amb_SecEnd(AMB_SEC_DRAWFISH);
 }
 
 static double Amb_Microseconds(void) {
@@ -3863,10 +4100,10 @@ static double Amb_Microseconds(void) {
 }
 
 void CG_AddAmbientParticles(void) {
-    static double sumUs, avgUs;
+    static double sumUs, avgUs, maxUs;
     static float avgProbes;
     static int frames, sumRuns, sumVolTries, sumVolBirths, sumFishProbes, sumSplashes;
-    double t0;
+    double t0, us;
 
     Amb_AddHeatVolumes();
     if (!Amb_Active()) {
@@ -3885,15 +4122,29 @@ void CG_AddAmbientParticles(void) {
     // 3 also each explosion or bullet hit the fish could react to.
     t0 = Amb_Microseconds();
     Amb_Frame();
-    sumUs += Amb_Microseconds() - t0;
+    us = Amb_Microseconds() - t0;
+    sumUs += us;
+    maxUs = MAX(maxUs, us);
     sumRuns += statRuns;
     sumVolTries += statVolTries;
     sumVolBirths += statVolBirths;
     sumFishProbes += statFishProbes;
     sumSplashes += statSplashes;
     if (++frames >= 120) {
+        int k, len = 0;
+        char line[320];
         avgUs = sumUs / frames;
         avgProbes = (float)sumFishProbes / frames;
+        line[0] = 0;
+        for (k = 0; k < AMB_NUM_SECS; k++) {
+            len += Com_sprintf(line + len, sizeof(line) - len, " %s %.0f", ambSecNames[k], statSecUs[k] / frames);
+            statSecUs[k] = 0;
+        }
+        CG_Printf("ambient parts (us/frame):%s; worst frame %.0f us; %.1f light samples/frame; %i near scans, worst %.0f us\n", line,
+                  maxUs, (float)statLightSamples / frames, statScans, statScanUs);
+        statLightSamples = statScans = 0;
+        statScanUs = 0;
+        maxUs = 0;
         sumUs = 0;
         sumFishProbes = 0;
         frames = 0;
