@@ -331,6 +331,9 @@ typedef struct fxParticleDef_s {
     float swirl;            // radians/s around the vertical axis through the emitter
     float spin;             // radians/s the sprite turns on screen
     float lit;              // 0..1: how much the map's light at birth tints the colour
+    float flat;             // 1: lies flat on the ground or water instead of facing the camera
+    float school;           // ambient/underwater/fish: fish born together
+    float flee;             // ambient/underwater/fish: how near a player or the camera scares them
 } fxParticleDef_t;
 
 // cg_ambient.c
