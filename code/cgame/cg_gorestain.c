@@ -386,32 +386,62 @@ static void CG_GoreSplat(qhandle_t shader, const vec3_t origin, const vec3_t nor
     }
 }
 
+#define RUN_CHECK 14.0f  // how often a run looks for its wall
+#define RUN_BISECT 4      // halvings of the last gap: the wall's end to within RUN_CHECK / 16
+
+/* Is there wall (facing `normal`) under the run `s` units down from `start`? */
+static qboolean CG_GoreRunWall(const vec3_t start, const vec3_t normal, const vec3_t down, float s) {
+    vec3_t p, a, b;
+    trace_t tr;
+
+    VectorMA(start, s, down, p);
+    VectorMA(p, 3.0f, normal, a);
+    VectorMA(p, -3.0f, normal, b);
+    CG_Trace(&tr, a, NULL, NULL, b, -1, CONTENTS_SOLID);
+    return (qboolean)(tr.fraction < 1.0f && !tr.startsolid && DotProduct(tr.plane.normal, normal) >= 0.9f);
+}
+
 /*
 How far blood can run from `start` down the wall: it stops where the wall
 ends (an edge or an opening), turns (a corner) or something is in the way.
+One trace along the wall finds what is in the way (a floor, a ledge, a
+corner); the wall is looked for every RUN_CHECK units up to there, and where
+it is gone the last gap is halved down to where it ends.
 */
 static float CG_GoreRunLength(const vec3_t start, const vec3_t normal, const vec3_t down, float want) {
-    vec3_t prev, p, a, b;
+    vec3_t a, b;
     trace_t tr;
-    float s;
+    float reach, good, bad, s;
+    int i;
 
-    VectorMA(start, 1.0f, normal, prev);
-    for (s = 4.0f; s <= want; s += 4.0f) {
-        VectorMA(start, s, down, p);
-        VectorMA(p, 1.0f, normal, a);
-        CG_Trace(&tr, prev, NULL, NULL, a, -1, CONTENTS_SOLID);
-        if (tr.fraction < 1.0f || tr.startsolid) {
-            return s - 4.0f;  // floor, ledge or corner
-        }
-        VectorMA(p, 3.0f, normal, a);
-        VectorMA(p, -3.0f, normal, b);
-        CG_Trace(&tr, a, NULL, NULL, b, -1, CONTENTS_SOLID);
-        if (tr.fraction == 1.0f || tr.startsolid || DotProduct(tr.plane.normal, normal) < 0.9f) {
-            return s - 4.0f;  // the wall ends or bends
-        }
-        VectorMA(p, 1.0f, normal, prev);
+    VectorMA(start, 1.0f, normal, a);
+    VectorMA(a, want, down, b);
+    CG_Trace(&tr, a, NULL, NULL, b, -1, CONTENTS_SOLID);
+    if (tr.startsolid) {
+        return 0.0f;
     }
-    return want;
+    reach = tr.fraction < 1.0f ? tr.fraction * want - 0.5f : want;  // floor, ledge or corner
+    if (reach <= 0.0f) {
+        return 0.0f;
+    }
+
+    for (good = 0.0f; good < reach; good = s) {
+        s = good + RUN_CHECK < reach ? good + RUN_CHECK : reach;
+        if (!CG_GoreRunWall(start, normal, down, s)) {
+            // the wall ends or bends between good and s
+            bad = s;
+            for (i = 0; i < RUN_BISECT; i++) {
+                s = 0.5f * (good + bad);
+                if (CG_GoreRunWall(start, normal, down, s)) {
+                    good = s;
+                } else {
+                    bad = s;
+                }
+            }
+            return good;
+        }
+    }
+    return reach;
 }
 
 /*
