@@ -927,6 +927,9 @@ const void* RB_DrawSurfs(const void* data) {
 
                 RB_InstantQuad2(quadVerts, texCoords);
             }
+
+            // the material pass of the screen space reflections, main view only
+            RB_SsrMaterialPass(cmd->drawSurfs, cmd->numDrawSurfs, oldFbo);
         }
 
         FBO_Bind(oldFbo);
@@ -1262,10 +1265,13 @@ const void* RB_PostProcess(const void* data) {
     srcBox[2] = backEnd.viewParms.viewportWidth;
     srcBox[3] = backEnd.viewParms.viewportHeight;
 
-    // Missile smoke, sun shafts and distance haze are scene-referred, so
-    // they land before tone mapping, the haze last so it covers the others.
-    if (cmd)
+    // Reflections, missile smoke, sun shafts and distance haze are
+    // scene-referred, so they land before tone mapping: the reflections first,
+    // under the smoke, the haze last so it covers the others.
+    if (cmd) {
+        RB_Ssr(srcFbo, srcBox);
         RB_Smoke(srcFbo, srcBox);
+    }
     RB_SunShafts(srcFbo, srcBox);
     RB_DepthHaze(srcFbo, srcBox);
 

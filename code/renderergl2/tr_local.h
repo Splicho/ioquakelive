@@ -561,6 +561,14 @@ enum {
     SHADOWMAPDEF_COUNT = 0x0004
 };
 
+/* the material pass of the screen space reflections (r_ssr) */
+enum {
+    SSRDEF_STATIC = 0,
+    SSRDEF_VERTEX_ANIMATION,
+    SSRDEF_BONE_ANIMATION,
+    SSRDEF_COUNT
+};
+
 enum {
     GLSL_INT,
     GLSL_FLOAT,
@@ -1350,6 +1358,7 @@ typedef struct {
     qboolean depthFill;
     qboolean waterMask;      /* the depth fill in progress draws water surfaces only */
     qboolean waterMaskDrawn; /* and it found some */
+    qboolean ssrFill;        /* the depth fill in progress is the material pass of the screen space reflections */
 
     GLsync frameFences[MAX_FRAME_FENCES];
     int fenceIndex;
@@ -1453,6 +1462,7 @@ typedef struct {
     shaderProgram_t dlightShader[DLIGHTDEF_COUNT];
     shaderProgram_t lightallShader[LIGHTDEF_COUNT];
     shaderProgram_t shadowmapShader[SHADOWMAPDEF_COUNT];
+    shaderProgram_t ssrGbufferShader[SSRDEF_COUNT];
     shaderProgram_t pshadowShader;
     shaderProgram_t down4xShader;
     shaderProgram_t bokehShader;
@@ -1650,6 +1660,7 @@ extern cvar_t* r_depthPrepass;
 extern cvar_t* r_ssao;
 
 extern cvar_t* r_depthHaze;
+extern cvar_t* r_ssr;
 extern cvar_t* r_depthHazeAmount;
 extern cvar_t* r_depthHazeNear;
 extern cvar_t* r_depthHazeFar;
@@ -1711,7 +1722,7 @@ occlusion read the depth prepass.  Asking for either implies what it needs, so
 each works from a single switch and switching it off leaves nothing behind.
 */
 #define R_SUNLIGHT_MODE() (r_sunlightMode->integer ? r_sunlightMode->integer : (r_sunShadows->integer ? 1 : 0))
-#define R_DEPTH_PREPASS() (r_depthPrepass->integer || r_ssao->integer || r_sunShadows->integer)
+#define R_DEPTH_PREPASS() (r_depthPrepass->integer || r_ssao->integer || r_sunShadows->integer || r_ssr->integer)
 extern cvar_t* r_shadowFilter;
 extern cvar_t* r_shadowBlur;
 extern cvar_t* r_shadowMapSize;
@@ -2282,6 +2293,17 @@ void RB_Shockwaves(FBO_t* fbo, ivec4_t box);
 void R_SunShaftsInit(void);
 void R_SunShaftsShutdown(void);
 void RB_SunShafts(FBO_t* fbo, ivec4_t box);
+
+/* screen space reflections (tr_ssr.c) */
+void R_SsrInit(void);
+void R_SsrShutdown(void);
+qboolean R_SsrSupported(void);
+qboolean R_SsrBindOutputs(GLuint program);
+qboolean R_SsrStageLit(const shaderStage_t* stage);
+qboolean R_SsrMaterialParams(const shader_t* shader, const shaderStage_t* stage, qboolean world, qboolean lit, vec4_t out);
+shaderProgram_t* RB_SsrMaterialProgram(void);
+void RB_SsrMaterialPass(drawSurf_t* drawSurfs, int numDrawSurfs, FBO_t* viewFbo);
+void RB_Ssr(FBO_t* fbo, ivec4_t box);
 
 #define MAX_POLYS 8192
 #define MAX_POLYVERTS 32768
