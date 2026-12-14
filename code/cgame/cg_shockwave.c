@@ -49,6 +49,7 @@ static cgShockwave_t cg_waves[MAX_CG_SHOCKWAVES];
 
 static vmCvar_t cg_shockwave;
 static vmCvar_t cg_explosionShake;
+static vmCvar_t cg_explosionShakeMode;
 static qboolean cg_shockwaveRegistered;
 
 // The camera shake of a close blast (cg_explosionShake).
@@ -63,22 +64,36 @@ static void CG_ShockwaveRegister(void) {
     if (!cg_shockwaveRegistered) {
         trap_Cvar_Register(&cg_shockwave, "cg_shockwave", "1", CVAR_ARCHIVE);
         trap_Cvar_Register(&cg_explosionShake, "cg_explosionShake", "0", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_explosionShakeMode, "cg_explosionShakeMode", "2", CVAR_ARCHIVE);
         cg_shockwaveRegistered = qtrue;
     }
     trap_Cvar_Update(&cg_shockwave);
     trap_Cvar_Update(&cg_explosionShake);
+    trap_Cvar_Update(&cg_explosionShakeMode);
+}
+
+/*
+cg_explosionShake is the amount (degrees); cg_explosionShakeMode says where
+it applies, like the other effects: 0 nowhere, 1 always, 2 only while a demo
+plays.
+*/
+static qboolean CG_ExplosionShakeOn(void) {
+    if (cg_explosionShake.value <= 0.0f) {
+        return qfalse;
+    }
+    return (qboolean)(cg_explosionShakeMode.integer == 1 || (cg_explosionShakeMode.integer == 2 && cg.demoPlayback));
 }
 
 /*
 A blast close to the view shakes it a little: up to cg_explosionShake
-degrees right on top of it, nothing past 384 units.  Independent of
-r_shockwave.
+degrees right on top of it, nothing past 384 units, where
+cg_explosionShakeMode allows it.  Independent of r_shockwave.
 */
 static void CG_ShakeFromBlast(const vec3_t origin, float power) {
     float dist, f, amount;
     int age;
 
-    if (cg_explosionShake.value <= 0.0f) {
+    if (!CG_ExplosionShakeOn()) {
         return;
     }
     dist = Distance(origin, cg.refdef.vieworg);
@@ -107,7 +122,7 @@ void CG_ShockwaveShakeView(vec3_t angles) {
     float t, a, w;
     int age;
 
-    if (!cg_shake.duration || cg_explosionShake.value <= 0.0f) {
+    if (!cg_shake.duration || !CG_ExplosionShakeOn()) {
         return;
     }
     age = cg.time - cg_shake.startTime;
@@ -287,7 +302,8 @@ shockwavetest [count] [seconds] [distance] [kind] [phase]
 
 Spawns count waves in a row in front of the view, each a rocket blast
 (kind 0, or 1 for the plasma shimmer, 2 for the rail ring) that starts over
-until seconds have passed.  With phase (0 to 1) they hold still at that
+until seconds have passed.  A rocket blast (not pinned) also shakes the view
+once, as cg_explosionShake and cg_explosionShakeMode allow.  With phase (0 to 1) they hold still at that
 point of their life instead, even in a frozen demo, until the next
 shockwavetest.  For tuning and for timing the renderer pass with
 r_shockwaveProfile.  Needs a demo or sv_cheats 1.
@@ -301,16 +317,24 @@ void CG_ShockwaveTest_f(void) {
         CG_Printf("shockwavetest needs a demo or sv_cheats 1\n");
         return;
     }
-    if (!CG_ShockwaveWanted()) {
-        CG_Printf("shockwavetest: set r_shockwave 1 (and cg_shockwave 1) first\n");
-        return;
-    }
-
     count = trap_Argc() > 1 ? atoi(CG_Argv(1)) : 1;
     seconds = trap_Argc() > 2 ? atoi(CG_Argv(2)) : 0;
     dist = trap_Argc() > 3 ? atof(CG_Argv(3)) : 400.0f;
     kind = trap_Argc() > 4 ? atoi(CG_Argv(4)) : 0;
     phase = trap_Argc() > 5 ? atof(CG_Argv(5)) : -1.0f;
+
+    // A blast shakes the view as a real one would (cg_explosionShake and
+    // its mode), once, even without the renderer's waves.
+    if (kind == 0 && phase < 0.0f) {
+        CG_ShockwaveRegister();
+        AngleVectors(cg.refdefViewAngles, forward, NULL, NULL);
+        VectorMA(cg.refdef.vieworg, dist < 64.0f ? 64.0f : dist, forward, origin);
+        CG_ShakeFromBlast(origin, 1.0f);
+    }
+    if (!CG_ShockwaveWanted()) {
+        CG_Printf("shockwavetest: set r_shockwave 1 (and cg_shockwave 1) first\n");
+        return;
+    }
 
     for (i = 0; i < MAX_CG_SHOCKWAVES; i++) {
         if (cg_waves[i].pinned >= 0.0f) {
