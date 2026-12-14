@@ -895,6 +895,8 @@ static int CG_CalcViewValues(void) {
         CG_FreeCamera();
     }
 
+    CG_ShockwaveShakeView(cg.refdefViewAngles);
+
     AnglesToAxis(cg.refdefViewAngles, cg.refdef.viewaxis);
 
     if (cg.hyperspace) {
@@ -1180,6 +1182,7 @@ void CG_DrawActiveFrame(int serverTime, stereoFrame_t stereoView, qboolean demoP
 
     if (!cg.hyperspace) {
         CG_AddPacketEntities();
+        CG_SmokeAddInteractions();
         CG_AddMarks();
         CG_AddParticles();
         CG_AddAmbientParticles();

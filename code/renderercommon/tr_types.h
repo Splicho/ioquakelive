@@ -78,6 +78,12 @@ typedef enum {
     // position, oldorigin: missile velocity, radius: trail radius, frame:
     // game time of the puff in ms, oldframe: lifetime in ms, skinNum: trail
     // id (entity number), hModel: 1 rocket, 2 grenade.
+    // With cg_smoke 2 it also tells the volume what moves through it
+    // (frame: game time, skinNum: id): hModel 3 a player (origin,
+    // oldorigin: velocity, axis[0]/axis[1]: box), 4 a missile (origin,
+    // oldorigin: velocity, radius, oldframe: weapon), 5 an explosion
+    // (origin, radius, oldframe: weapon), 6 a rail shot (origin to
+    // oldorigin, radius).
     RT_SMOKE,
 
     // Not drawn: tells renderers with a screen space distortion pass that a

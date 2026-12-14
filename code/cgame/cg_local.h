@@ -2266,6 +2266,19 @@ void CG_GoreTest_f(void);
 void CG_ShockwaveImpact(int weapon, const vec3_t origin, const vec3_t dir);
 void CG_AddShockwaves(void);
 void CG_ShockwaveTest_f(void);
+void CG_ShockwaveShakeView(vec3_t angles);
+
+// cg_eventfx.c
+qboolean CG_EventFxTeleport(int clientNum, const vec3_t origin, qboolean out);
+qboolean CG_EventFxJumpPad(centity_t* cent);
+void CG_EventFxImpact(int weapon, int clientNum, const vec3_t origin, const vec3_t dir, qboolean metal,
+                      const float* railColor);
+void CG_EventFxLightningHit(int shooter, int target, const vec3_t point, const vec3_t forward);
+void CG_EventFxRailLine(const vec3_t start, const vec3_t end);
+void CG_EventFxPain(centity_t* cent);
+void CG_EventFxReload_f(void);
+void CG_EventFxList_f(void);
+void CG_EventFxTest_f(void);
 void CG_AddGoreBlood(localEntity_t* le);
 void CG_AddGoreChunk(localEntity_t* le);
 qboolean CG_Q3BloodEnabled(void);
@@ -2274,6 +2287,8 @@ void CG_BigExplode(vec3_t playerOrigin);
 
 void CG_Bleed(vec3_t origin, int entityNum);
 void CG_BloodSplatEffect(vec3_t origin, int entityNum);
+void CG_BloodSplatEffectDir(vec3_t origin, const vec3_t dir, int entityNum);
+void CG_GoreSplash(const vec3_t origin, const vec3_t dir, int entityNum);
 void CG_SpawnParticleEffect(vec3_t origin, vec3_t vel, float size, float r, float g, float b, float a, float lifetime, int startTime, int flags, qhandle_t shader);
 void CG_SpecAutoFollow(int clientNum, int mode);
 void CG_AddGameEvent(int clientNum, qhandle_t icon, const char* what);
@@ -2546,10 +2561,18 @@ int CG_NewParticleArea(int num);
 //
 typedef enum {
     SMOKE_TRAIL_ROCKET = 1,
-    SMOKE_TRAIL_GRENADE = 2
+    SMOKE_TRAIL_GRENADE = 2,
+    // what moves through volumetric smoke (cg_smoke 2)
+    SMOKE_MOVER_PLAYER = 3,
+    SMOKE_MOVER_MISSILE = 4,
+    SMOKE_EVENT_EXPLOSION = 5,
+    SMOKE_EVENT_RAIL = 6
 } smokeTrailType_t;
 
 int CG_SmokeMode(void);
 void CG_SmokeTrailPuff(const vec3_t origin, const vec3_t velocity, int time, int life, float radius, int trail, smokeTrailType_t type);
+void CG_SmokeAddInteractions(void);
+void CG_SmokeExplosion(int weapon, const vec3_t origin);
+void CG_SmokeRail(const vec3_t start, const vec3_t end);
 
 #endif // CG_LOCAL_H

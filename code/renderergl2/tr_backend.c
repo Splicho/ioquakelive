@@ -938,7 +938,16 @@ const void* RB_DrawSurfs(const void* data) {
     }
 
     if (!isShadowView) {
-        RB_RenderDrawSurfList(cmd->drawSurfs, cmd->numDrawSurfs);
+        // missile smoke goes over the opaque world and under what is blended
+        int opaque = RB_SmokeOpaqueSurfs(cmd->drawSurfs, cmd->numDrawSurfs);
+
+        if (opaque < 0) {
+            RB_RenderDrawSurfList(cmd->drawSurfs, cmd->numDrawSurfs);
+        } else {
+            RB_RenderDrawSurfList(cmd->drawSurfs, opaque);
+            RB_SmokeMidScene();
+            RB_RenderDrawSurfList(cmd->drawSurfs + opaque, cmd->numDrawSurfs - opaque);
+        }
 
         RB_WaterMask(cmd->drawSurfs, cmd->numDrawSurfs);
 

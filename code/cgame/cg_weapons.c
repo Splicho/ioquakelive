@@ -327,8 +327,11 @@ void CG_RailTrail(clientInfo_t* ci, vec3_t start, vec3_t end) {
     localEntity_t* le;
     refEntity_t* re;
 
+    CG_SmokeRail(start, end);
+
     VectorSubtract(end, start, temp);
     VectorNormalize(temp);
+    CG_EventFxRailLine(start, end);
     if (CG_FX_RunRailScript(EffectScripts.weapons[WP_RAILGUN].trailScript, ci, start, end)) {
         return;
     }
@@ -1225,6 +1228,10 @@ static void CG_LightningBolt(centity_t* cent, vec3_t origin) {
     }
 
     VectorCopy(trace.endpos, beam.oldorigin);
+
+    if (trace.entityNum < MAX_CLIENTS && trace.fraction < 1.0f) {
+        CG_EventFxLightningHit(cent->currentState.number, trace.entityNum, trace.endpos, forward);
+    }
 
     VectorCopy(origin, beam.origin);
 
@@ -2141,6 +2148,19 @@ void CG_MissileHitWall(int weapon, int clientNum, vec3_t origin, vec3_t dir, imp
     vec3_t sprOrg;
     vec3_t sprVel;
 
+    CG_SmokeExplosion(weapon, origin);
+
+    if (soundType != IMPACTSOUND_FLESH) {
+        vec3_t railColor;
+        qboolean haveColor = qfalse;
+
+        if (weapon == WP_RAILGUN && clientNum >= 0 && clientNum < MAX_CLIENTS) {
+            haveColor = CG_GetRailColorFloat(&cgs.clientinfo[clientNum], railColor, NULL);
+        }
+        CG_EventFxImpact(weapon, clientNum, origin, dir, (qboolean)(soundType == IMPACTSOUND_METAL),
+                         haveColor ? railColor : NULL);
+    }
+
     if (weapon >= 0 && weapon < WP_MAX_NUM_WEAPONS_ALL_PROTOCOLS &&
         CG_FX_RunImpactScript(EffectScripts.weapons[weapon].impactScript, NULL, origin, dir)) {
         return;
@@ -2328,9 +2348,12 @@ void CG_MissileHitPlayer(int weapon, vec3_t origin, vec3_t dir, int entityNum) {
         return;
     }
     if (entityNum != cg.snap->ps.clientNum) {
+        vec3_t shot;
         int i;
+
+        VectorNegate(dir, shot);
         for (i = 0; i < 2; i++) {
-            CG_BloodSplatEffect(origin, entityNum);
+            CG_BloodSplatEffectDir(origin, shot, entityNum);
         }
         if (cg_impactSparks.integer) {
             vec3_t vel = { 0, 0, cg_impactSparksVelocity.value };
@@ -2660,9 +2683,17 @@ void CG_Bullet(vec3_t end, int sourceEntityNum, vec3_t normal, qboolean flesh, i
 
     if (fleshEntityNum != ENTITYNUM_WORLD) {
         if (fleshEntityNum != cg.snap->ps.clientNum) {
+            vec3_t shot, from;
             int i;
+
+            // Away from the shooter; straight up if we cannot tell where it is.
+            VectorClear(shot);
+            if (sourceEntityNum >= 0 && sourceEntityNum < MAX_GENTITIES && CG_CalcMuzzlePoint(sourceEntityNum, from)) {
+                VectorSubtract(end, from, shot);
+                VectorNormalize(shot);
+            }
             for (i = 0; i < 2; i++) {
-                CG_BloodSplatEffect(end, fleshEntityNum);
+                CG_BloodSplatEffectDir(end, shot, fleshEntityNum);
             }
             if (cg_impactSparks.integer) {
                 vec3_t vel = { 0, 0, cg_impactSparksVelocity.value };
