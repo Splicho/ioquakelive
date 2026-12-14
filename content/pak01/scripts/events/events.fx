@@ -24,7 +24,8 @@
 // for the player hooks):
 //
 //   event/teleport/in, event/teleport/out, event/respawn
-//       origin   where the player arrives or leaves (the middle of the body)
+//       origin   where the player arrives or leaves (the middle of the body;
+//                the stock spawn sphere is drawn 16 units above it)
 //       color1, color2   the player's colours
 //   event/jumppad
 //       origin   the player, dir up, velocity the player's velocity
@@ -43,10 +44,19 @@
 //       end      the middle of the body, velocity the body's velocity
 
 // ---------------------------------------------------------------------
-// Teleports and respawns: a flash of cold light and motes that scatter
-// and drift up.
+// Teleports and respawns: a burst of motes centred on the stock spawn
+// sphere (models/powerups/pop.md3, drawn at origin + 16 z, radius 27),
+// thrown out in every direction, through its surface, then fading while
+// they turn slowly round it.
+//
+// Directions are uniform on the sphere: z = crand, angle = 360*rand, and
+// x, y = sqrt(1 - z*z) * cos|sin(angle). Note that sin and cos take
+// DEGREES in these scripts (q3mme), not radians.
 
 event/teleport/in {
+	copy origin v9
+	v92 v92 + 16
+	copy v9 origin
 	color 0.5 0.75 1
 	size 260
 	emitter 0.4 {
@@ -63,32 +73,57 @@ event/teleport/in {
 		sprite
 	}
 
-	copy origin v9
-	repeat 64 {
-		copy v9 origin
-		origin0 origin0 + 14*crand
-		origin1 origin1 + 14*crand
-		origin2 origin2 - 20 + 50*rand
-		random v0
-		scale v0 velocity 110 + 170*rand
-		velocity2 velocity2 + 50
+	// Motes that open out to about the sphere and hang there.
+	repeat 56 {
+		t0 crand
+		t1 360*rand
+		t2 sqrt(1 - t0*t0)
+		v00 t2*cos(t1)
+		v01 t2*sin(t1)
+		v02 t0
+		addScale v9 v0 origin 3 + 6*rand
+		scale v0 velocity 90 + 90*rand
 		size 1.3 + 1.7*rand
 		red 0.6 + 0.3*rand
 		green 0.85
 		blue 1
 		alpha 2.4
 		particle {
-			life 0.6 + 0.9*rand
+			life 0.6 + 0.6*rand
 			endColor 0.2 0.4 1
 			endAlpha 0
 			endSize 0.4
 			glow 1
 			fadeIn 0.03
-			gravity -60
 			drag 3
-			turbulence 120
+			swirl 1.5
+			turbulence 30
 			turbulenceFreq 4
 			stretch 0.02
+			minPixels 2
+			minPixelsDim 0.5
+		}
+	}
+	// Fast sparks that streak out past it.
+	repeat 16 {
+		t0 crand
+		t1 360*rand
+		t2 sqrt(1 - t0*t0)
+		v00 t2*cos(t1)
+		v01 t2*sin(t1)
+		v02 t0
+		addScale v9 v0 origin 4
+		scale v0 velocity 260 + 140*rand
+		size 1 + rand
+		color 0.75 0.9 1
+		alpha 2.4
+		particle {
+			life 0.3 + 0.2*rand
+			endColor 0.2 0.4 1
+			endAlpha 0
+			glow 1
+			drag 4
+			stretch 0.04
 			minPixels 2
 			minPixelsDim 0.5
 		}
@@ -96,6 +131,9 @@ event/teleport/in {
 }
 
 event/teleport/out {
+	copy origin v9
+	v92 v92 + 16
+	copy v9 origin
 	color 0.5 0.75 1
 	size 200
 	emitter 0.3 {
@@ -103,11 +141,15 @@ event/teleport/out {
 		light
 	}
 
-	// Motes pulled in to where the player was.
+	// Motes pulled in from a shell round the sphere to its centre.
 	shader ioqlAmbientMote
-	copy origin v9
 	repeat 36 {
-		random v0
+		t0 crand
+		t1 360*rand
+		t2 sqrt(1 - t0*t0)
+		v00 t2*cos(t1)
+		v01 t2*sin(t1)
+		v02 t0
 		scale v0 v1 40 + 20*rand
 		add v9 v1 origin
 		scale v1 velocity -2.2
@@ -122,6 +164,10 @@ event/teleport/out {
 			glow 1
 			fadeIn 0.1
 			drag 0.5
+			swirl -2
+			// The shell starts partly inside the teleporter's walls and
+			// floor; killing those on contact would lopside it.
+			collide 0
 			stretch 0.03
 			minPixels 2
 			minPixelsDim 0.5
@@ -129,8 +175,11 @@ event/teleport/out {
 	}
 }
 
-// Respawn: a warm column of light rising from the spawn point.
+// Respawn: the same burst in warm colours.
 event/respawn {
+	copy origin v9
+	v92 v92 + 16
+	copy v9 origin
 	color 1 0.85 0.55
 	size 240
 	emitter 0.5 {
@@ -147,34 +196,55 @@ event/respawn {
 		sprite
 	}
 
-	copy origin v9
-	repeat 56 {
-		copy v9 origin
-		t0 rand*6.2832
-		t1 6 + 12*rand
-		origin0 origin0 + t1*cos(t0)
-		origin1 origin1 + t1*sin(t0)
-		origin2 origin2 - 24 + 8*rand
-		velocity0 90*cos(t0)
-		velocity1 90*sin(t0)
-		velocity2 160 + 200*rand
+	repeat 48 {
+		t0 crand
+		t1 360*rand
+		t2 sqrt(1 - t0*t0)
+		v00 t2*cos(t1)
+		v01 t2*sin(t1)
+		v02 t0
+		addScale v9 v0 origin 3 + 6*rand
+		scale v0 velocity 90 + 90*rand
 		size 1.2 + 1.6*rand
 		red 1
 		green 0.8 + 0.2*rand
 		blue 0.5
 		alpha 2.4
 		particle {
-			life 0.7 + 0.8*rand
+			life 0.7 + 0.6*rand
 			endColor 1 0.4 0.1
 			endAlpha 0
 			endSize 0.4
 			glow 1
 			fadeIn 0.05
-			gravity -40
-			drag 1.6
-			turbulence 50
+			drag 3
+			swirl 1.5
+			turbulence 30
 			turbulenceFreq 3
 			stretch 0.02
+			minPixels 2
+			minPixelsDim 0.5
+		}
+	}
+	repeat 16 {
+		t0 crand
+		t1 360*rand
+		t2 sqrt(1 - t0*t0)
+		v00 t2*cos(t1)
+		v01 t2*sin(t1)
+		v02 t0
+		addScale v9 v0 origin 4
+		scale v0 velocity 260 + 140*rand
+		size 1 + rand
+		color 1 0.9 0.6
+		alpha 2.4
+		particle {
+			life 0.3 + 0.2*rand
+			endColor 1 0.4 0.1
+			endAlpha 0
+			glow 1
+			drag 4
+			stretch 0.04
 			minPixels 2
 			minPixelsDim 0.5
 		}
@@ -200,7 +270,7 @@ event/jumppad {
 	repeat 36 {
 		copy v9 origin
 		origin2 origin2 - 22
-		t0 rand*6.2832
+		t0 rand*360
 		t1 180 + 120*rand
 		velocity0 t1*cos(t0)
 		velocity1 t1*sin(t0)
