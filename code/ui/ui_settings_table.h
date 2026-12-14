@@ -46,6 +46,7 @@ static const stOption_t stOpts_r_picmip[] = {{"Low", "8"}, {"Medium", "2"}, {"Hi
 static const stOption_t stOpts_r_enablebloom[] = {{"Off", "0"}, {"On (One Pass)", "1"}, {"On (Two Passes)", "2"}};
 static const stOption_t stOpts_cl_renderer[] = {{"OpenGL 1", "opengl1"}, {"OpenGL 2", "opengl2"}};
 static const stOption_t stOpts_effectmode[] = {{"Off", "0"}, {"Always", "1"}, {"Demos Only", "2"}};
+static const stOption_t stOpts_r_filmlut[] = {{"None", ""}, {"Subtle Film", "filmic"}, {"Quake", "quake"}, {"Teal & Orange", "teal_orange"}, {"Cold Steel", "steel"}, {"Warm Golden", "golden"}, {"Bleach Bypass", "bleach_bypass"}, {"Gritty", "gritty"}, {"Punchy", "punchy"}, {"Neutral (Test)", "neutral"}};
 static const stOption_t stOpts_r_dlightmode[] = {{"Classic", "0"}, {"Per Pixel", "1"}, {"Per Pixel + Shadows", "2"}};
 static const stOption_t stOpts_r_sunshadows[] = {{"Off", "0"}, {"Maps Built For It", "1"}, {"Any Map With A Sun", "2"}};
 static const stOption_t stOpts_r_ext_framebuffer_multisample[] = {{"Off", "0"}, {"2x", "2"}, {"4x", "4"}, {"8x", "8"}};
@@ -389,6 +390,9 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_VIDEO, "Contrast", "r_filmContrast", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Deepens shadows and lifts highlights.", 0, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Saturation", "r_filmSaturation", ST_RANGE, 0.0f, 2.0f, 0.05f, NULL, 0, "1 leaves colours alone, 0 is black and white.", 0, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Split Toning", "r_filmTint", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Cools the shadows and warms the highlights.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Color Look (LUT)", "r_filmLut", ST_SELECT, 0.0f, 0.0f, 0.0f, stOpts_r_filmlut, 10, "A ready made colour grade, like a film or photo filter. Applied after the sliders above. Your own .cube files go in luts/ and are set with r_filmLut.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Look Strength", "r_filmLutStrength", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "How much of the colour look to use. 0 is none, 1 is all of it.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Per Map Looks", "r_filmLutPerMap", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Use luts/maps/<mapname>.cube instead on maps that have one.", 1, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Sharpen", "r_filmSharpen", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Counters the softness of antialiasing and bloom.", 1, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Vignette", "r_filmVignette", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Darkens the corners of the view.", 1, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Film Grain", "r_filmGrain", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Fine animated noise over the view.", 1, "cl_renderer", "opengl2"},

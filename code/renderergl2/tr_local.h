@@ -675,6 +675,9 @@ typedef enum {
 
     UNIFORM_FILMGRADE,
     UNIFORM_FILMLENS,
+    UNIFORM_FILMLUT,
+    UNIFORM_FILMDISPLAY,
+    UNIFORM_LUTMAP,
 
     UNIFORM_WATERDEPTHMAP,
     UNIFORM_EFFECTRECT,
@@ -1660,6 +1663,9 @@ extern cvar_t* r_filmVignette;
 extern cvar_t* r_filmGrain;
 extern cvar_t* r_filmAberration;
 extern cvar_t* r_filmGrainSize;
+extern cvar_t* r_filmLut;
+extern cvar_t* r_filmLutStrength;
+extern cvar_t* r_filmLutPerMap;
 
 extern cvar_t* r_dof;
 extern cvar_t* r_waterRefraction;
@@ -2247,6 +2253,8 @@ void RB_DepthHaze(FBO_t* dstFbo, ivec4_t dstBox);
 /* film look */
 void R_FilmInit(void);
 void RB_Film(FBO_t* fbo, ivec4_t box);
+void R_FilmLutReset(void);
+void R_FilmUpdateLut(void);
 
 /* depth of field */
 void R_DofInit(void);
