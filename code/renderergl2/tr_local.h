@@ -82,6 +82,17 @@ typedef struct dlight_s {
     int additive;
 } dlight_t;
 
+// A shock wave the game wants bent into the view: see RT_SHOCKWAVE.
+#define MAX_SHOCKWAVES 16
+
+typedef struct {
+    vec3_t origin;
+    float radius;   // ring radius now, world units
+    float width;    // ring thickness, world units
+    float strength; // 0 to 1, already faded
+    int kind;       // 0 ring, 1 heat shimmer
+} shockwave_t;
+
 typedef struct {
     refEntity_t e;
 
@@ -728,6 +739,9 @@ typedef struct {
 
     float autoExposureMinMax[2];
     float toneMinAvgMaxLinear[3];
+
+    int numShockwaves;
+    shockwave_t shockwaves[MAX_SHOCKWAVES];
 } trRefdef_t;
 
 #define MAX_SKIN_SURFACES 256
@@ -1447,6 +1461,7 @@ typedef struct {
     shaderProgram_t filmShader;
     shaderProgram_t dofShader;
     shaderProgram_t refractShader;
+    shaderProgram_t shockwaveShader;
     shaderProgram_t depthBlurShader[4];
     shaderProgram_t testcubeShader;
 
@@ -2217,6 +2232,14 @@ qboolean R_CaptureGammaCorrect(void);
 
 /* distance haze */
 void R_DepthHazeInit(void);
+
+/* missile smoke (tr_smoke.c) */
+void R_SmokeInit(void);
+void R_SmokeShutdown(void);
+int R_SmokeMode(void);
+void R_SmokeAddEvent(const refEntity_t* ent);
+void R_SmokeBeginScene(const trRefdef_t* refdef);
+void RB_Smoke(FBO_t* fbo, ivec4_t box);
 void RB_DepthHaze(FBO_t* dstFbo, ivec4_t dstBox);
 
 /* film look */
@@ -2232,6 +2255,15 @@ void R_WaterRefractionInit(void);
 void RB_RenderDrawSurfList(drawSurf_t* drawSurfs, int numDrawSurfs);
 void RB_WaterMask(drawSurf_t* drawSurfs, int numDrawSurfs);
 void RB_WaterRefraction(FBO_t* fbo, ivec4_t box);
+
+/* shock waves */
+extern cvar_t* r_shockwave;
+void R_ShockwaveInit(void);
+void R_ShockwaveShutdown(void);
+void R_AddShockwave(const refEntity_t* ent);
+void R_TakeShockwaves(trRefdef_t* refdef);
+void R_ClearShockwaves(void);
+void RB_Shockwaves(FBO_t* fbo, ivec4_t box);
 
 #define MAX_POLYS 8192
 #define MAX_POLYVERTS 32768

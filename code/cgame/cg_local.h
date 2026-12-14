@@ -1924,6 +1924,7 @@ extern vmCvar_t cg_rocketStyle;
 
 void CG_ProjectileLeadOffset(const centity_t* cent, vec3_t offset);
 extern vmCvar_t cg_smoke_SG;
+extern vmCvar_t cg_smoke;
 extern vmCvar_t cg_specFov;
 extern vmCvar_t cg_switchOnEmpty;
 extern vmCvar_t cg_switchToEmpty;
@@ -2260,6 +2261,11 @@ void CG_RegisterGore(void);
 qboolean CG_GoreActive(void);
 qboolean CG_GoreGibPlayer(centity_t* cent, const vec3_t dir);
 void CG_GoreTest_f(void);
+
+// cg_shockwave.c
+void CG_ShockwaveImpact(int weapon, const vec3_t origin, const vec3_t dir);
+void CG_AddShockwaves(void);
+void CG_ShockwaveTest_f(void);
 void CG_AddGoreBlood(localEntity_t* le);
 void CG_AddGoreChunk(localEntity_t* le);
 qboolean CG_Q3BloodEnabled(void);
@@ -2534,5 +2540,16 @@ void CG_ParticleMisc(qhandle_t pshader, vec3_t origin, int size, int duration, f
 void CG_ParticleExplosion(char* animStr, vec3_t origin, vec3_t vel, int duration, int sizeStart, int sizeEnd);
 extern qboolean initparticles;
 int CG_NewParticleArea(int num);
+
+//
+// cg_smoke.c
+//
+typedef enum {
+    SMOKE_TRAIL_ROCKET = 1,
+    SMOKE_TRAIL_GRENADE = 2
+} smokeTrailType_t;
+
+int CG_SmokeMode(void);
+void CG_SmokeTrailPuff(const vec3_t origin, const vec3_t velocity, int time, int life, float radius, int trail, smokeTrailType_t type);
 
 #endif // CG_LOCAL_H

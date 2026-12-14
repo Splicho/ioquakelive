@@ -1110,11 +1110,11 @@ qboolean R_EffectActive(const cvar_t* cv) {
 }
 
 /*
-The film look, depth of field and water refraction each rewrite the finished
+The film look, depth of field, water refraction and shock waves each rewrite the finished
 scene, which takes an off screen render target and a scratch copy of it.
 */
 qboolean R_ScenePassWanted(void) {
-    return r_film->integer || r_dof->integer || r_waterRefraction->integer;
+    return r_film->integer || r_dof->integer || r_waterRefraction->integer || r_shockwave->integer;
 }
 
 void R_Register(void) {
@@ -1452,6 +1452,8 @@ void R_Init(void) {
     R_FilmInit();
     R_DofInit();
     R_WaterRefractionInit();
+    R_SmokeInit();
+    R_ShockwaveInit();
 
     R_QLPostInit();
 
@@ -1501,7 +1503,9 @@ void RE_Shutdown(qboolean destroyWindow) {
 
     if (tr.registered) {
         R_IssuePendingRenderCommands();
+        R_SmokeShutdown();
         R_ShutDownQueries();
+        R_ShockwaveShutdown();
         if (glRefConfig.framebufferObject)
             FBO_Shutdown();
         R_DeleteTextures();

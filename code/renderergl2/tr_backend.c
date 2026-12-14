@@ -1231,7 +1231,10 @@ const void* RB_PostProcess(const void* data) {
     srcBox[2] = backEnd.viewParms.viewportWidth;
     srcBox[3] = backEnd.viewParms.viewportHeight;
 
-    // Distance haze is scene-referred, so it lands before tone mapping.
+    // Missile smoke and distance haze are scene-referred, so they land
+    // before tone mapping, smoke first so the haze covers it too.
+    if (cmd)
+        RB_Smoke(srcFbo, srcBox);
     RB_DepthHaze(srcFbo, srcBox);
 
     if (srcFbo) {
@@ -1255,6 +1258,10 @@ const void* RB_PostProcess(const void* data) {
     // From here on the image is display-referred, which is what the passes
     // below expect: they go through an 8 bit scratch target.
     RB_WaterRefraction(srcFbo, srcBox);
+
+    // Shock waves bend what was just refracted, and before the blur and
+    // depth of field so those soften their edges too.
+    RB_Shockwaves(srcFbo, srcBox);
 
     if (r_drawSunRays->integer)
         RB_SunRays(srcFbo, srcBox, srcFbo, srcBox);
