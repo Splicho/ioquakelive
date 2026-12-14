@@ -2267,6 +2267,11 @@ void R_TakeShockwaves(trRefdef_t* refdef);
 void R_ClearShockwaves(void);
 void RB_Shockwaves(FBO_t* fbo, ivec4_t box);
 
+/* sun shafts (tr_sunshafts.c) */
+void R_SunShaftsInit(void);
+void R_SunShaftsShutdown(void);
+void RB_SunShafts(FBO_t* fbo, ivec4_t box);
+
 #define MAX_POLYS 8192
 #define MAX_POLYVERTS 32768
 

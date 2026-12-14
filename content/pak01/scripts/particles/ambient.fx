@@ -29,6 +29,9 @@
 //     minPixels      far particles stay this wide, dimmed by grow^minPixelsDim
 //     rate           lava and flames: particles/s from a 64x64 patch
 //     collide        0 lets it fly through walls and water
+//     flat           1 lies flat on the water instead of facing the camera
+//     school, flee   fish only (zones.fx): how many are born together, and
+//                    how near a player or the camera scares them
 //   }
 //
 // Hooks:

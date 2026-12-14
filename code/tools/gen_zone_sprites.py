@@ -10,6 +10,10 @@ content/pak01/gfx/misc so it ends up in pak01.pk3:
   ioql_spark.png   a four-pointed glint
   ioql_drop.png    a water drop: rounded, bright edge and highlight
   ioql_wisp.png    a soft, uneven puff of steam or smoke
+  ioql_fish.png    a small fish seen from the side, head to the right, in
+                   four frames of its swim cycle stacked top to bottom
+                   (FX-06); light grey so the vertex colour tints it
+  ioql_ripple.png  a ring spreading on the water where a drop falls in
 
 The images are premultiplied (rgb already times alpha), for the shaders in
 content/pak01/scripts/ioql_zones.shader, which blend with
@@ -171,13 +175,67 @@ def wisp(out):
     save(os.path.join(out, "ioql_wisp.png"), np.ones_like(a), a * 0.9)
 
 
+def fish(out):
+    # One frame is 128x64; x runs -1..1 along the fish, y -0.5..0.5.
+    w, h = 128, 64
+    xs = (np.arange(w) + 0.5) / w * 2.0 - 1.0
+    ys = 0.5 - (np.arange(h) + 0.5) / h
+    x, y = np.meshgrid(xs, ys)
+    frames_rgb, frames_a = [], []
+    for k in range(4):
+        ph = 2.0 * np.pi * k / 4
+        # The back half flexes with the beat; the tail fin swings and turns
+        # edge-on (shorter) and back.
+        bend = 0.07 * np.sin(ph) * np.clip((0.25 - x) / 1.1, 0, None) ** 2
+        v = y - bend
+        t = np.clip((x + 0.55) / 1.4, 0, 1)
+        half = 0.045 + 0.2 * np.sin(np.pi * t ** 0.72) ** 0.85
+        half = np.where(x > 0.85, 0, half)
+        body = smooth(0.0, 0.025, half - np.abs(v)) * (x > -0.56) * (x < 0.86)
+        # Snout: round the front off.
+        body *= 1.0 - smooth(0.78, 0.86, x + np.abs(v) * 0.9)
+        tail_len = 0.3 * (0.55 + 0.45 * np.cos(ph))
+        u = np.clip((-0.55 - x) / max(tail_len, 1e-3), 0, None)
+        spread = 0.05 + 0.2 * u
+        notch = np.clip(u - 0.55, 0, None) * 0.25
+        tail = (u <= 1.0) * (x < -0.5) * smooth(0.0, 0.02, spread - np.abs(v)) * (np.abs(v) > notch)
+        dors_t = np.clip(1 - np.abs(x - 0.08) / 0.22, 0, 1)
+        dorsal = (v > 0) * smooth(0.0, 0.02, half + 0.09 * dors_t - v) * (dors_t > 0) * (1 - body)
+        pelv_t = np.clip(1 - np.abs(x - 0.25) / 0.1, 0, 1)
+        pelvic = (v < 0) * smooth(0.0, 0.02, half + 0.05 * pelv_t + v) * (pelv_t > 0) * (1 - body)
+        fins = np.clip(tail + dorsal + pelvic, 0, 1)
+        # Darker back, silvery belly, a faint line along the side.
+        rel = np.clip(v / np.maximum(half, 1e-3), -1, 1)
+        shade = 0.72 - 0.3 * rel
+        shade += 0.18 * np.exp(-((rel + 0.05) / 0.12) ** 2) * (x < 0.6)
+        shade -= 0.12 * (np.sin(x * 26.0) > 0.6) * (rel > 0.2)
+        eye = ellipse(x, v, 0.62, 0.04, 0.045, 0.09, 0.4)
+        glint = ellipse(x, v, 0.635, 0.06, 0.015, 0.03, 0.6)
+        rgb = shade * body * (1 - eye) + fins * (1 - body) * 0.7 + glint * 0.9
+        a = np.clip(body + fins * 0.6, 0, 1)
+        # A margin so the frames do not bleed into each other.
+        a[:2, :] = 0
+        a[-2:, :] = 0
+        frames_rgb.append(np.clip(rgb, 0, 1))
+        frames_a.append(a)
+    save(os.path.join(out, "ioql_fish.png"), np.concatenate(frames_rgb), np.concatenate(frames_a))
+
+
+def ripple(out):
+    x, y = grid()
+    r = np.sqrt(x * x + y * y)
+    ring = np.exp(-((r - 0.82) / 0.07) ** 2) + 0.45 * np.exp(-((r - 0.55) / 0.06) ** 2)
+    ring *= 1.0 - smooth(0.92, 1.0, r)
+    save(os.path.join(out, "ioql_ripple.png"), np.ones_like(ring), np.clip(ring, 0, 1))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.join(os.path.dirname(__file__), "..", "..", "content", "pak01"))
     args = ap.parse_args()
     out = os.path.join(args.out, "gfx", "misc")
     os.makedirs(out, exist_ok=True)
-    for f in (fly, leaf, bubble, spark, drop, wisp):
+    for f in (fly, leaf, bubble, spark, drop, wisp, fish, ripple):
         f(out)
 
 

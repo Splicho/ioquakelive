@@ -60,7 +60,19 @@ Zones (FX-02) come from the map too, each family with its own cvar:
                               flies over pits and spikes (cg_ambientHurt)
   under the sky               ambient/outdoor/dust, .../leaf, .../smoke, born
                               in the open air around the camera where the
-                              sky is straight above (cg_ambientOutdoor)
+                              sky is straight above (cg_ambientOutdoor);
+                              under a hell or fire sky (by its shader name)
+                              ambient/outdoor/hell/ember, .../ash and
+                              .../smoke take their place when they exist
+  fish                        ambient/underwater/fish: a school born
+                              together in the water around the camera, that
+                              wanders, keeps to the water and flees from
+                              players and the camera (cg_ambientFish)
+
+A trigger_hurt whose top is in a fog volume runs ambient/hurt/fog instead
+of ambient/hurt, if it exists: dark flies cannot be seen in thick fog.
+A particle of hook X that dies crossing a water surface (a drip falling in,
+a bubble coming out) runs X/splash there, with dir straight up.
 
 For all of these parentOrigin is the centre of the zone. Surface and
 trigger zones near the camera share one budget of births a second; the
@@ -112,6 +124,7 @@ enum {
     // volumes around the camera
     AMB_VOL_UNDERWATER,
     AMB_VOL_OUTDOOR,
+    AMB_VOL_FISH,
     AMB_NUM_KINDS
 };
 
@@ -124,6 +137,7 @@ enum {
     AMB_FAM_TELEPORTERS,
     AMB_FAM_HURT,
     AMB_FAM_OUTDOOR,
+    AMB_FAM_FISH,
     AMB_NUM_FAMS
 };
 
@@ -140,6 +154,7 @@ enum {
 typedef struct {
     int kind, place;
     const char* name;
+    const char* hellName; // used instead under a hell sky, when it exists
 } ambHookSpec_t;
 
 static const ambHookSpec_t hookSpecs[] = {
@@ -155,24 +170,25 @@ static const ambHookSpec_t hookSpecs[] = {
     {AMB_HOT_HURT, AMB_PLACE_TOP, "ambient/hurt"},
     {AMB_VOL_UNDERWATER, AMB_PLACE_VOLUME, "ambient/underwater/bubble"},
     {AMB_VOL_UNDERWATER, AMB_PLACE_VOLUME, "ambient/underwater/speck"},
-    {AMB_VOL_OUTDOOR, AMB_PLACE_VOLUME, "ambient/outdoor/dust"},
-    {AMB_VOL_OUTDOOR, AMB_PLACE_VOLUME, "ambient/outdoor/leaf"},
-    {AMB_VOL_OUTDOOR, AMB_PLACE_VOLUME, "ambient/outdoor/smoke"},
+    {AMB_VOL_OUTDOOR, AMB_PLACE_VOLUME, "ambient/outdoor/dust", "ambient/outdoor/hell/ember"},
+    {AMB_VOL_OUTDOOR, AMB_PLACE_VOLUME, "ambient/outdoor/leaf", "ambient/outdoor/hell/ash"},
+    {AMB_VOL_OUTDOOR, AMB_PLACE_VOLUME, "ambient/outdoor/smoke", "ambient/outdoor/hell/smoke"},
+    {AMB_VOL_FISH, AMB_PLACE_VOLUME, "ambient/underwater/fish"},
 };
 #define AMB_NUM_SPECS ARRAY_LEN(hookSpecs)
 
 static const int kindFamily[AMB_NUM_KINDS] = {
     AMB_FAM_EMBERS, AMB_FAM_EMBERS, AMB_FAM_EMBERS, AMB_FAM_WATER, AMB_FAM_WATER, AMB_FAM_JUMPPADS,
-    AMB_FAM_TELEPORTERS, AMB_FAM_TELEPORTERS, AMB_FAM_HURT, AMB_FAM_UNDERWATER, AMB_FAM_OUTDOOR,
+    AMB_FAM_TELEPORTERS, AMB_FAM_TELEPORTERS, AMB_FAM_HURT, AMB_FAM_UNDERWATER, AMB_FAM_OUTDOOR, AMB_FAM_FISH,
 };
 
 static const char* const famCvarNames[AMB_NUM_FAMS] = {
     "cg_ambientEmbers", "cg_ambientWater", "cg_ambientUnderwater", "cg_ambientJumppads",
-    "cg_ambientTeleporters", "cg_ambientHurt", "cg_ambientOutdoor",
+    "cg_ambientTeleporters", "cg_ambientHurt", "cg_ambientOutdoor", "cg_ambientFish",
 };
 
-// The camera's box for volume hooks: half sizes.
-static const vec3_t volRange[2] = {{320, 320, 200}, {768, 768, 384}};
+// The camera's box for volume hooks: half sizes (underwater, outdoor, fish).
+static const vec3_t volRange[3] = {{320, 320, 200}, {768, 768, 384}, {480, 480, 240}};
 
 #define AMB_SCRIPT_DIR "scripts/particles"
 #define AMB_SCRIPT_BUF (96 * 1024)
@@ -201,6 +217,7 @@ typedef struct {
     int numVariants, nextVariant;
     unsigned int births;
     unsigned int spawned; // particles born since the scripts were loaded
+    int splash;           // <name>/splash, run where its particles cross a water surface; -1 if none
 } ambHook_t;
 
 // What a dust mote keeps of its script.
@@ -241,11 +258,56 @@ typedef struct {
     float stretch, minPx, minPxDim;
     float swirl, spin;
     vec2_t center;          // of the swirl
-    byte shader, collide, ambient;
+    short splash;           // hook to run where it dies crossing a water surface, -1 if none
+    byte shader, collide, ambient, flat;
 } ambParticle_t;
 
 #define AMB_COLLIDE_SOLID 1 // dies in solids and liquids
 #define AMB_COLLIDE_WATER 2 // dies in solids and out of water
+
+#define AMB_MAX_SPLASHES 8 // splash scripts run at most this often a frame
+
+/*
+Fish swim in schools: each school has a spot it heads for, and every fish
+steers towards it, keeps with the others (cohesion, alignment), out of their
+way (separation), away from players and the camera, and inside the water. A
+probe ahead of each fish turns it before it leaves the water; one that ends
+up out of it anyway goes back to its last spot in the water.
+*/
+#define AMB_MAX_FISH 96
+#define AMB_MAX_SCHOOLS 16
+#define AMB_FISH_FRAMES 4 // swim cycle in the sprite, stacked top to bottom
+
+typedef struct {
+    vec3_t org, vel;
+    vec3_t lastGood;        // last spot known to be in water
+    float birth, life, ph;
+    float size, speed;      // half length; cruise speed in units/s
+    float panic;            // 0..1, decays
+    float beat;             // swim cycle, in frames
+    float outTime;          // seconds out of the water
+    float fadeIn, fadeOut, minPx, minPxDim, glow, lit;
+    vec4_t color;
+    vec3_t light;           // light grid colour where it swims, smoothed
+    int nextLight;
+    int school;
+    byte shader;
+    signed char side;       // which way it faces on screen when it swims at the camera
+} ambFish_t;
+
+typedef struct {
+    vec3_t target;          // where it swims to
+    float nextTarget;       // seconds
+    vec3_t center, vel;     // means of its fish, from the last frame
+    int count;
+    float flee;             // how near a threat scares them
+    float scaredUntil;      // seconds; it fled to a new spot and keeps to it until then
+} ambSchool_t;
+
+static ambFish_t fish[AMB_MAX_FISH];
+static int numFish;
+static ambSchool_t schools[AMB_MAX_SCHOOLS];
+static int statFish;
 
 // A surface triangle (v0, e1, e2) or a trigger box (mins, maxs).
 typedef struct {
@@ -274,7 +336,7 @@ static int hookDust = -1;
 static int specHook[AMB_NUM_SPECS]; // hook of each spec, -1 if not loaded
 static vmCvar_t famCvars[AMB_NUM_FAMS];
 static int famCvarCount;            // sum of modification counts
-static qboolean mapHasWater, mapHasSky, mapSkyIsSpace;
+static qboolean mapHasWater, mapHasSky, mapSkyIsSpace, mapSkyIsHell;
 static float volAccum[AMB_NUM_SPECS];
 static int statVolTries, statVolBirths;
 
@@ -319,6 +381,8 @@ static ambMote_t* runMote;
 static int runEmitted;
 static vec3_t runOrigin;
 static const void* runSrc;   // the trigger box a hook runs for, if any
+static fxParticleDef_t* runCapture; // when set the particle lands here (fish)
+static int splashRuns;       // splash scripts left this frame
 static vec3_t runCenter;     // its centre, for swirl
 
 static int lastTime;
@@ -471,8 +535,26 @@ static void Amb_LoadScripts(void) {
     Amb_FinishPendingHook();
 
     hookDust = Amb_FindHook("ambient/dust");
+}
+
+// Once the map is read: the hook of each spec (a hell sky has its own) and
+// the splash of each hook.
+static void Amb_ResolveHooks(void) {
+    char name[MAX_QPATH + 8];
+    int i;
+
     for (i = 0; i < (int)AMB_NUM_SPECS; i++) {
-        specHook[i] = Amb_FindHook(hookSpecs[i].name);
+        specHook[i] = -1;
+        if (mapSkyIsHell && hookSpecs[i].hellName) {
+            specHook[i] = Amb_FindHook(hookSpecs[i].hellName);
+        }
+        if (specHook[i] < 0) {
+            specHook[i] = Amb_FindHook(hookSpecs[i].name);
+        }
+    }
+    for (i = 0; i < numHooks; i++) {
+        Com_sprintf(name, sizeof(name), "%s/splash", hooks[i].name);
+        hooks[i].splash = Amb_FindHook(name);
     }
 }
 
@@ -566,11 +648,16 @@ static void Amb_MoteDefFromParticle(ambMoteDef_t* d, const fxParticleDef_t* def)
     d->shader = Amb_ShaderIndex(def->shader);
 }
 
+static qboolean Amb_HookLiveSplash(int hook) {
+    int s = hooks[hook].splash;
+    return s >= 0 && !hooks[s].empty && !hooks[s].broken;
+}
+
 static void Amb_KillParticle(int i) {
     parts[i] = parts[--numParts];
 }
 
-static void Amb_AddParticle(const fxParticleDef_t* def, float birth, qboolean ambient, const vec3_t center) {
+static void Amb_AddParticle(const fxParticleDef_t* def, float birth, qboolean ambient, const vec3_t center, int hook) {
     ambParticle_t* p;
 
     if (def->life <= 0 || numParts >= AMB_MAX_PARTICLES) {
@@ -614,6 +701,8 @@ static void Amb_AddParticle(const fxParticleDef_t* def, float birth, qboolean am
     p->spin = def->spin;
     p->center[0] = center[0];
     p->center[1] = center[1];
+    p->flat = def->flat > 0;
+    p->splash = (short)(hook >= 0 && Amb_HookLiveSplash(hook) ? hooks[hook].splash : -1);
 
     // Take the colour of the light where it is born: leaves, smoke and
     // flies that are not lights of their own.
@@ -636,6 +725,17 @@ static void Amb_AddParticle(const fxParticleDef_t* def, float birth, qboolean am
 
 void CG_AmbientParticle(const fxParticleDef_t* def) {
     runEmitted++;
+    if (runCapture) {
+        // A fish: the native school code takes it from here.
+        ambHook_t* h = &hooks[runHook];
+        if (h->rate != def->rate) {
+            h->rate = def->rate;
+            rateChanged = qtrue;
+        }
+        h->spawned++;
+        *runCapture = *def;
+        return;
+    }
     if (runMote) {
         Amb_MoteDefFromParticle(&runMote->d, def);
         VectorCopy(def->origin, runMote->org);
@@ -643,7 +743,7 @@ void CG_AmbientParticle(const fxParticleDef_t* def) {
     }
     if (runHook < 0) {
         // From another script (an impact, a teleport...).
-        Amb_AddParticle(def, cg.time * 0.001f, qfalse, ScriptVars.parentOrigin);
+        Amb_AddParticle(def, cg.time * 0.001f, qfalse, ScriptVars.parentOrigin, -1);
         return;
     }
     {
@@ -662,7 +762,7 @@ void CG_AmbientParticle(const fxParticleDef_t* def) {
             h->numVariants++;
         }
     }
-    Amb_AddParticle(def, runBirth, qtrue, runCenter);
+    Amb_AddParticle(def, runBirth, qtrue, runCenter, runHook);
 }
 
 /*
@@ -844,12 +944,72 @@ static qboolean Amb_PushVelocity(const vec3_t from, const vec3_t to, vec3_t vel)
     return qtrue;
 }
 
+#define AMB_MAX_FOGS 64
+static int numFoggedHurt;
+
+// The bounds of the map's fog volumes: the axial sides of each fog brush.
+static int Amb_LoadFogBounds(fileHandle_t f, int fileLen, const dheader_t* header, vec3_t mins[], vec3_t maxs[]) {
+    dfog_t* fogs;
+    dbrush_t* brushes;
+    dbrushside_t* sides;
+    dplane_t* planes;
+    int numFogs, numBrushes, numSides, numPlanes, i, j, n = 0;
+
+    fogs = Amb_ReadLump(f, fileLen, &header->lumps[LUMP_FOGS], sizeof(dfog_t), &numFogs);
+    if (!fogs) {
+        return 0;
+    }
+    brushes = Amb_ReadLump(f, fileLen, &header->lumps[LUMP_BRUSHES], sizeof(dbrush_t), &numBrushes);
+    sides = Amb_ReadLump(f, fileLen, &header->lumps[LUMP_BRUSHSIDES], sizeof(dbrushside_t), &numSides);
+    planes = Amb_ReadLump(f, fileLen, &header->lumps[LUMP_PLANES], sizeof(dplane_t), &numPlanes);
+    for (i = 0; brushes && sides && planes && i < numFogs && n < AMB_MAX_FOGS; i++) {
+        const dbrush_t* b;
+        int axes = 0;
+        if (fogs[i].brushNum < 0 || fogs[i].brushNum >= numBrushes) {
+            continue;
+        }
+        b = &brushes[fogs[i].brushNum];
+        VectorSet(mins[n], -MAX_WORLD_COORD, -MAX_WORLD_COORD, -MAX_WORLD_COORD);
+        VectorSet(maxs[n], MAX_WORLD_COORD, MAX_WORLD_COORD, MAX_WORLD_COORD);
+        for (j = 0; j < b->numSides; j++) {
+            int sn = b->firstSide + j, k;
+            const dplane_t* pl;
+            if (sn < 0 || sn >= numSides || sides[sn].planeNum < 0 || sides[sn].planeNum >= numPlanes) {
+                continue;
+            }
+            pl = &planes[sides[sn].planeNum];
+            for (k = 0; k < 3; k++) {
+                if (pl->normal[k] > 0.999f) {
+                    maxs[n][k] = pl->dist;
+                    axes |= 1 << (k * 2);
+                } else if (pl->normal[k] < -0.999f) {
+                    mins[n][k] = -pl->dist;
+                    axes |= 2 << (k * 2);
+                }
+            }
+        }
+        if (axes == 63) {
+            n++;
+        }
+    }
+    CG_FreeMem(fogs);
+    if (brushes) CG_FreeMem(brushes);
+    if (sides) CG_FreeMem(sides);
+    if (planes) CG_FreeMem(planes);
+    return n;
+}
+
 static void Amb_LoadBoxes(fileHandle_t f, int fileLen, const dheader_t* header) {
     char* text = NULL;
     dmodel_t* models = NULL;
     ambEnt_t* ents = NULL;
-    int numModels, numEnts = 0, i, n;
+    int numModels, numEnts = 0, i, n, numFogs;
     const char* p;
+    vec3_t fogMins[AMB_MAX_FOGS], fogMaxs[AMB_MAX_FOGS];
+    int hurtFogHook = Amb_FindHook("ambient/hurt/fog");
+
+    numFoggedHurt = 0;
+    numFogs = Amb_LoadFogBounds(f, fileLen, header, fogMins, fogMaxs);
 
     models = Amb_ReadLump(f, fileLen, &header->lumps[LUMP_MODELS], sizeof(dmodel_t), &numModels);
     n = header->lumps[LUMP_ENTITIES].filelen;
@@ -982,7 +1142,24 @@ static void Amb_LoadBoxes(fileHandle_t f, int fileLen, const dheader_t* header) 
             if (trap_CM_PointContents(top, 0) & (CONTENTS_LAVA | CONTENTS_SLIME)) {
                 continue;
             }
-            Amb_AddBox(AMB_HOT_HURT, mins, maxs);
+            b = Amb_AddBox(AMB_HOT_HURT, mins, maxs);
+            // In thick fog dark flies are lost: is the top of the zone, where
+            // they fly, inside a fog volume?
+            if (b) {
+                int k;
+                for (k = 0; k < numFogs; k++) {
+                    if (fogMins[k][0] < maxs[0] && fogMaxs[k][0] > mins[0] && fogMins[k][1] < maxs[1] &&
+                        fogMaxs[k][1] > mins[1] && fogMins[k][2] < maxs[2] + 64.0f && fogMaxs[k][2] > maxs[2] - 16.0f) {
+                        break;
+                    }
+                }
+                if (k < numFogs) {
+                    numFoggedHurt++;
+                    if (hurtFogHook >= 0) {
+                        b->hook = hurtFogHook;
+                    }
+                }
+            }
         }
     }
 
@@ -1009,7 +1186,7 @@ static void Amb_LoadHotSurfaces(void) {
     numBoxes = 0;
     numNearHot = 0;
     nearRate = 0;
-    mapHasWater = mapHasSky = mapSkyIsSpace = qfalse;
+    mapHasWater = mapHasSky = mapSkyIsSpace = mapSkyIsHell = qfalse;
     memset(count, 0, sizeof(count));
     memset(skyCache, 0, sizeof(skyCache));
 
@@ -1053,6 +1230,11 @@ static void Amb_LoadHotSurfaces(void) {
                 mapSkyIsSpace = qtrue;
             } else {
                 mapHasSky = qtrue;
+                // Ash and embers fall from a burning sky, not leaves.
+                if (strstr(sky, "hell") || strstr(sky, "fire") || strstr(sky, "inferno") || strstr(sky, "lava") ||
+                    strstr(sky, "magma") || strstr(sky, "volcan") || strstr(sky, "brimstone")) {
+                    mapSkyIsHell = qtrue;
+                }
             }
         }
     }
@@ -1128,10 +1310,10 @@ done:
         count[boxes[i].type]++;
     }
     CG_Printf("Ambient particles: %i lava, %i flame, %i water, %i slime triangles; %i jump pads, %i teleporters (%i exits), "
-              "%i hurt zones;%s%s\n",
+              "%i hurt zones (%i in fog);%s%s\n",
               count[AMB_HOT_LAVA], count[AMB_HOT_FIRE], count[AMB_HOT_WATER], count[AMB_HOT_SLIME], count[AMB_HOT_PUSH],
-              count[AMB_HOT_TELE], count[AMB_HOT_TELEEXIT], count[AMB_HOT_HURT], mapHasWater ? " water" : "",
-              mapHasSky ? " sky" : mapSkyIsSpace ? " space sky" : "");
+              count[AMB_HOT_TELE], count[AMB_HOT_TELEEXIT], count[AMB_HOT_HURT], numFoggedHurt, mapHasWater ? " water" : "",
+              mapHasSky ? (mapSkyIsHell ? " hell sky" : " sky") : mapSkyIsSpace ? " space sky" : "");
     trap_FS_FCloseFile(f);
     if (shaders) CG_FreeMem(shaders);
     if (surfs) CG_FreeMem(surfs);
@@ -1434,7 +1616,15 @@ static void Amb_AddSourceHooks(const ambHot_t* h, float area, float* total, cons
     int k;
 
     if (h->hook >= 0) {
-        Amb_AddNear(h, h->hook, AMB_PLACE_SURFACE, area, total, mins, maxs);
+        // Born where its type's are (hurt/fog at the top of the zone).
+        int place = AMB_PLACE_SURFACE;
+        for (k = 0; k < (int)AMB_NUM_SPECS; k++) {
+            if (hookSpecs[k].kind == h->type) {
+                place = hookSpecs[k].place;
+                break;
+            }
+        }
+        Amb_AddNear(h, h->hook, place, area, total, mins, maxs);
         return;
     }
     for (k = 0; k < (int)AMB_NUM_SPECS; k++) {
@@ -1529,7 +1719,7 @@ static void Amb_Birth(int hook, const vec3_t p, const vec3_t dir, float now, con
             fxParticleDef_t def = hk->variants[v];
             hk->spawned++;
             VectorAdd(def.origin, p, def.origin);
-            Amb_AddParticle(&def, now, qtrue, src ? src->center : p);
+            Amb_AddParticle(&def, now, qtrue, src ? src->center : p, hook);
             return;
         }
     }
@@ -1696,6 +1886,363 @@ static void Amb_EmitEmbers(float now, float dt) {
 
 /*
 =============================================================================
+Fish: schools in the water around the camera
+=============================================================================
+*/
+
+static float fishLife = 40.0f; // of the last school, to fill the water at a reset
+
+static qboolean Amb_InWater(const vec3_t p) {
+    int c = trap_CM_PointContents(p, 0);
+    return (c & CONTENTS_WATER) && !(c & (CONTENTS_SOLID | CONTENTS_LAVA | CONTENTS_SLIME));
+}
+
+static void Amb_KillFish(int i) {
+    schools[fish[i].school].count--;
+    fish[i] = fish[--numFish];
+}
+
+static void Amb_ClearFish(void) {
+    numFish = 0;
+    memset(schools, 0, sizeof(schools));
+}
+
+// A new spot for a school to swim to, in the water it can reach in a line;
+// away from `from` when it is set.
+static void Amb_SchoolTarget(ambSchool_t* sc, float now, const float* from) {
+    vec3_t away;
+    int k;
+
+    sc->nextTarget = now + 3.0f + Amb_Rand() * 5.0f;
+    if (from) {
+        VectorSubtract(sc->center, from, away);
+        away[2] *= 0.3f;
+        VectorNormalize(away);
+    }
+    for (k = 0; k < 6; k++) {
+        vec3_t q;
+        trace_t tr;
+        if (from) {
+            // Straight away first, then more and more to the side.
+            float spread = 0.25f + 0.25f * k;
+            q[0] = sc->center[0] + (away[0] + Amb_CRand() * spread) * 200.0f;
+            q[1] = sc->center[1] + (away[1] + Amb_CRand() * spread) * 200.0f;
+            q[2] = sc->center[2] + Amb_CRand() * 30.0f;
+        } else {
+            q[0] = sc->center[0] + Amb_CRand() * 160.0f;
+            q[1] = sc->center[1] + Amb_CRand() * 160.0f;
+            q[2] = sc->center[2] + Amb_CRand() * 40.0f;
+        }
+        if (!Amb_InWater(q)) {
+            continue;
+        }
+        trap_CM_BoxTrace(&tr, sc->center, q, NULL, NULL, 0, CONTENTS_SOLID);
+        if (tr.fraction < 1.0f) {
+            continue;
+        }
+        VectorCopy(q, sc->target);
+        return;
+    }
+}
+
+static void Amb_FishLight(ambFish_t* f) {
+    vec3_t amb, dirLight, dir;
+    int k;
+
+    f->nextLight = cg.time + 300 + (int)(Amb_Rand() * 300);
+    if (!trap_R_LightForPoint(f->org, amb, dirLight, dir)) {
+        VectorSet(amb, 96, 96, 96);
+        VectorClear(dirLight);
+    }
+    for (k = 0; k < 3; k++) {
+        float l = MIN((amb[k] + 0.6f * dirLight[k]) * (1.0f / 200.0f), 1.0f);
+        f->light[k] = f->light[k] < 0 ? l : f->light[k] + (l - f->light[k]) * 0.5f;
+    }
+}
+
+// Runs the fish hook at p once and lets a school of what it describes loose.
+static void Amb_SpawnSchool(int hook, const vec3_t p, float now, qboolean scatter) {
+    static const vec3_t up = {0, 0, 1};
+    fxParticleDef_t def;
+    ambSchool_t* sc;
+    int s, n, i, maxFish, shader;
+    float speed, birth, yaw;
+
+    maxFish = (int)(AMB_MAX_FISH / 3 * Com_Clamp(0, 3, cg_ambientParticleDensity.value));
+    if (numFish >= maxFish) {
+        return;
+    }
+    for (s = 0; s < AMB_MAX_SCHOOLS && schools[s].count > 0; s++) {
+    }
+    // Not right in front of the camera either: they would pop up in its face.
+    if (s == AMB_MAX_SCHOOLS || DistanceSquared(p, cg.refdef.vieworg) < 160.0f * 160.0f) {
+        return;
+    }
+    memset(&def, 0, sizeof(def));
+    runCapture = &def;
+    Amb_RunHook(hook, p, up, now, NULL, NULL);
+    runCapture = NULL;
+    if (def.life <= 0 || def.size <= 0) {
+        return;
+    }
+    fishLife = def.life;
+    n = (int)Com_Clamp(1, 12, def.school);
+    n = MIN(n, maxFish - numFish);
+    shader = Amb_ShaderIndex(def.shader);
+    speed = VectorLength(def.velocity);
+    if (speed < 1.0f) {
+        speed = 20.0f;
+    }
+
+    sc = &schools[s];
+    memset(sc, 0, sizeof(*sc));
+    sc->flee = def.flee > 0 ? def.flee : 100.0f;
+    VectorCopy(p, sc->center);
+    VectorCopy(p, sc->target);
+    Amb_SchoolTarget(sc, now, NULL);
+    birth = scatter ? now - Amb_Rand() * def.life * 0.6f : now;
+    yaw = Amb_Rand() * 2.0f * M_PI;
+
+    for (i = 0; i < n; i++) {
+        ambFish_t* f = &fish[numFish];
+        vec3_t q;
+        int k;
+        float y = yaw + Amb_CRand() * 0.3f;
+
+        VectorCopy(p, q);
+        for (k = 0; k < 4; k++) {
+            vec3_t t;
+            t[0] = p[0] + Amb_CRand() * (10.0f + 3.0f * n);
+            t[1] = p[1] + Amb_CRand() * (10.0f + 3.0f * n);
+            t[2] = p[2] + Amb_CRand() * 6.0f;
+            if (Amb_InWater(t)) {
+                VectorCopy(t, q);
+                break;
+            }
+        }
+        memset(f, 0, sizeof(*f));
+        VectorCopy(q, f->org);
+        VectorCopy(q, f->lastGood);
+        f->speed = speed * (0.9f + 0.2f * Amb_Rand());
+        VectorSet(f->vel, cos(y) * f->speed, sin(y) * f->speed, 0);
+        f->birth = birth;
+        f->life = def.life * (0.85f + 0.3f * Amb_Rand());
+        f->ph = Amb_Rand() * 2.0f * M_PI;
+        f->beat = Amb_Rand() * AMB_FISH_FRAMES;
+        f->size = def.size * (0.8f + 0.4f * Amb_Rand());
+        f->fadeIn = def.fadeIn;
+        f->fadeOut = def.fadeOut;
+        f->minPx = def.minPixels;
+        f->minPxDim = def.minPixelsDim;
+        f->glow = def.glow;
+        f->lit = MIN(def.lit, 1.0f);
+        Vector4Copy(def.color, f->color);
+        VectorSet(f->light, -1, -1, -1);
+        Amb_FishLight(f);
+        f->school = s;
+        f->shader = (byte)shader;
+        numFish++;
+        sc->count++;
+    }
+}
+
+static void Amb_UpdateFish(float now, float dt) {
+    vec3_t threats[8], sumOrg[AMB_MAX_SCHOOLS], sumVel[AMB_MAX_SCHOOLS];
+    int numThreats = 0, i, j, s;
+    float maxDist = 2.0f * volRange[AMB_VOL_FISH - AMB_VOL_UNDERWATER][0];
+
+    if (!numFish) {
+        return;
+    }
+    if (!Amb_FamilyOn(AMB_VOL_FISH)) {
+        Amb_ClearFish();
+        return;
+    }
+    if (dt <= 0) {
+        return;
+    }
+
+    // What scares them: the camera and the players.
+    // (VectorCopy is a macro: no ++ inside it.)
+    VectorCopy(cg.refdef.vieworg, threats[numThreats]);
+    numThreats++;
+    if (cg.snap) {
+        if (cg.snap->ps.pm_type != PM_SPECTATOR && cg.snap->ps.pm_type != PM_INTERMISSION) {
+            VectorCopy(cg.predictedPlayerState.origin, threats[numThreats]);
+            numThreats++;
+        }
+        for (i = 0; i < cg.snap->numEntities && numThreats < (int)ARRAY_LEN(threats); i++) {
+            const entityState_t* es = &cg.snap->entities[i];
+            if (es->eType == ET_PLAYER) {
+                VectorCopy(cg_entities[es->number].lerpOrigin, threats[numThreats]);
+                numThreats++;
+            }
+        }
+    }
+
+    // Where each school is and where it goes.
+    memset(sumOrg, 0, sizeof(sumOrg));
+    memset(sumVel, 0, sizeof(sumVel));
+    for (i = 0; i < numFish; i++) {
+        VectorAdd(sumOrg[fish[i].school], fish[i].org, sumOrg[fish[i].school]);
+        VectorAdd(sumVel[fish[i].school], fish[i].vel, sumVel[fish[i].school]);
+    }
+    for (s = 0; s < AMB_MAX_SCHOOLS; s++) {
+        ambSchool_t* sc = &schools[s];
+        if (sc->count <= 0) {
+            continue;
+        }
+        VectorScale(sumOrg[s], 1.0f / sc->count, sc->center);
+        VectorScale(sumVel[s], 1.0f / sc->count, sc->vel);
+        if (now >= sc->scaredUntil &&
+            (now >= sc->nextTarget || DistanceSquared(sc->center, sc->target) < 24.0f * 24.0f)) {
+            Amb_SchoolTarget(sc, now, NULL);
+        }
+    }
+
+    for (i = 0; i < numFish; i++) {
+        ambFish_t* f = &fish[i];
+        ambSchool_t* sc = &schools[f->school];
+        vec3_t acc, d, q;
+        float l, sep, maxSpeed, horiz;
+
+        if (now - f->birth > f->life || now < f->birth || DistanceSquared(f->org, cg.refdef.vieworg) > maxDist * maxDist) {
+            Amb_KillFish(i--);
+            continue;
+        }
+
+        // Towards the school's goal, with the others, at its own pace.
+        VectorSubtract(sc->target, f->org, d);
+        VectorNormalize(d);
+        VectorScale(d, f->speed, d);
+        VectorSubtract(d, f->vel, acc);
+        VectorSubtract(sc->center, f->org, d);
+        VectorMA(acc, 0.6f, d, acc);
+        VectorSubtract(sc->vel, f->vel, d);
+        VectorMA(acc, 0.8f, d, acc);
+
+        // Out of each other's way.
+        sep = f->size * 3.0f + 4.0f;
+        for (j = 0; j < numFish; j++) {
+            float dd;
+            if (j == i || fish[j].school != f->school) {
+                continue;
+            }
+            VectorSubtract(f->org, fish[j].org, d);
+            dd = VectorLengthSquared(d);
+            if (dd < sep * sep && dd > 0.0001f) {
+                dd = (float)sqrt(dd);
+                VectorMA(acc, (1.0f - dd / sep) * f->speed * 6.0f / dd, d, acc);
+            }
+        }
+
+        // Away from whoever comes near, fast.
+        VectorClear(q);
+        for (j = 0; j < numThreats; j++) {
+            float dist;
+            VectorSubtract(f->org, threats[j], d);
+            dist = VectorLength(d);
+            if (dist < sc->flee && dist > 0.01f) {
+                float p = 1.0f - dist / sc->flee;
+                VectorMA(q, p * 900.0f / dist, d, q);
+                f->panic = MAX(f->panic, p);
+                // The whole school makes off somewhere else.
+                if (p > 0.2f && now >= sc->scaredUntil) {
+                    Amb_SchoolTarget(sc, now, threats[j]);
+                    sc->scaredUntil = now + 2.5f;
+                }
+            }
+        }
+        if (q[0] != 0 || q[1] != 0 || q[2] != 0) {
+            // Cornered: if the way out leads out of the water, slip along
+            // the wall instead, to one side or the other.
+            vec3_t probe, side;
+            float push = VectorLength(q);
+            int turn;
+            VectorScale(q, (12.0f + f->size * 2.0f) / push, d);
+            VectorAdd(f->org, d, probe);
+            for (turn = 0; turn < 2 && !Amb_InWater(probe); turn++) {
+                float sgn = ((f->ph > (float)M_PI) != (turn == 1)) ? 1.0f : -1.0f;
+                VectorSet(side, -q[1] * sgn, q[0] * sgn, 0);
+                if (VectorNormalize(side) < 0.001f) {
+                    break;
+                }
+                VectorScale(side, push, q);
+                VectorMA(f->org, 12.0f + f->size * 2.0f, side, probe);
+            }
+            VectorAdd(acc, q, acc);
+        }
+        f->panic = MAX(0.0f, f->panic - dt * 0.5f);
+
+        // A little wandering of its own.
+        acc[0] += Amb_Sin(now * 1.3f + f->ph) * f->speed * 0.8f;
+        acc[1] += Amb_Sin(now * 1.1f + f->ph * 2.0f) * f->speed * 0.8f;
+        acc[2] += Amb_Sin(now * 0.7f + f->ph * 3.0f) * f->speed * 0.2f;
+
+        // Keep to the water: turn before what is ahead leaves it, and stay
+        // under the surface.
+        l = VectorLength(f->vel);
+        if (l > 0.1f) {
+            VectorMA(f->org, (6.0f + f->size * 3.0f) / l, f->vel, q);
+            if (!Amb_InWater(q)) {
+                VectorMA(acc, -3.0f, f->vel, acc);
+                VectorSubtract(sc->center, f->org, d);
+                VectorNormalize(d);
+                VectorMA(acc, f->speed * 3.0f, d, acc);
+                sc->nextTarget = MIN(sc->nextTarget, now + 0.5f);
+            }
+        }
+        VectorSet(q, f->org[0], f->org[1], f->org[2] + 4.0f + f->size);
+        if (!Amb_InWater(q)) {
+            acc[2] -= f->speed * 4.0f;
+        }
+
+        VectorMA(f->vel, dt, acc, f->vel);
+        // Mostly level, between a slow cruise and a dash when scared.
+        horiz = (float)sqrt(f->vel[0] * f->vel[0] + f->vel[1] * f->vel[1]);
+        if (fabs(f->vel[2]) > horiz * 0.4f + 2.0f) {
+            f->vel[2] = f->vel[2] > 0 ? horiz * 0.4f + 2.0f : -(horiz * 0.4f + 2.0f);
+        }
+        maxSpeed = f->speed * (1.0f + 3.0f * f->panic);
+        l = VectorLength(f->vel);
+        if (l > maxSpeed) {
+            VectorScale(f->vel, maxSpeed / l, f->vel);
+        } else if (l < f->speed * 0.35f) {
+            if (l < 0.01f) {
+                VectorSet(f->vel, 1, 0, 0);
+                l = 1.0f;
+            }
+            VectorScale(f->vel, f->speed * 0.35f / l, f->vel);
+        }
+        VectorMA(f->org, dt, f->vel, f->org);
+
+        // Out of the water anyway: back to where it was, turned round.
+        if (!Amb_InWater(f->org)) {
+            VectorCopy(f->lastGood, f->org);
+            VectorScale(f->vel, -0.5f, f->vel);
+            f->outTime += dt;
+            if (f->outTime > 1.5f) {
+                Amb_KillFish(i--);
+                continue;
+            }
+        } else {
+            VectorCopy(f->org, f->lastGood);
+            f->outTime = 0;
+        }
+
+        // The tail beats faster the faster it swims.
+        f->beat += dt * (1.2f + VectorLength(f->vel) * 0.05f) * AMB_FISH_FRAMES;
+        if (f->beat >= AMB_FISH_FRAMES) {
+            f->beat -= AMB_FISH_FRAMES * (float)floor(f->beat / AMB_FISH_FRAMES);
+        }
+        if (cg.time >= f->nextLight) {
+            Amb_FishLight(f);
+        }
+    }
+}
+
+/*
+=============================================================================
 Volumes around the camera: water and open air
 =============================================================================
 */
@@ -1716,7 +2263,7 @@ static void Amb_EmitVolumes(float now, float dt) {
             volAccum[i] = 0;
             continue;
         }
-        if ((kind == AMB_VOL_UNDERWATER && !mapHasWater) || (kind == AMB_VOL_OUTDOOR && !mapHasSky)) {
+        if ((kind != AMB_VOL_OUTDOOR && !mapHasWater) || (kind == AMB_VOL_OUTDOOR && !mapHasSky)) {
             continue;
         }
         range = volRange[kind - AMB_VOL_UNDERWATER];
@@ -1728,7 +2275,7 @@ static void Amb_EmitVolumes(float now, float dt) {
             int c;
 
             volAccum[i] -= 1.0f;
-            if (numParts >= AMB_MAX_PARTICLES) {
+            if (kind != AMB_VOL_FISH && numParts >= AMB_MAX_PARTICLES) {
                 break;
             }
             statVolTries++;
@@ -1736,7 +2283,7 @@ static void Amb_EmitVolumes(float now, float dt) {
             p[1] = cg.refdef.vieworg[1] + Amb_CRand() * range[1];
             p[2] = cg.refdef.vieworg[2] + Amb_CRand() * range[2];
             c = trap_CM_PointContents(p, 0);
-            if (kind == AMB_VOL_UNDERWATER) {
+            if (kind != AMB_VOL_OUTDOOR) {
                 if ((c & (CONTENTS_SOLID | CONTENTS_LAVA | CONTENTS_SLIME)) || !(c & CONTENTS_WATER)) {
                     continue;
                 }
@@ -1750,10 +2297,44 @@ static void Amb_EmitVolumes(float now, float dt) {
                 continue;
             }
             statVolBirths++;
-            Amb_Birth(hook, p, up, now, NULL);
+            if (kind == AMB_VOL_FISH) {
+                Amb_SpawnSchool(hook, p, now, qfalse);
+            } else {
+                Amb_Birth(hook, p, up, now, NULL);
+            }
         }
         if (volAccum[i] > 4.0f) {
             volAccum[i] = 0;
+        }
+    }
+}
+
+// After a reset the water should already have its fish, of all ages: as
+// many schools as a life of births would leave.
+static void Amb_WarmFish(float now) {
+    int i, k, tries = 192;
+
+    for (i = 0; i < (int)AMB_NUM_SPECS; i++) {
+        int hook = specHook[i];
+        const float* range;
+        float chance;
+
+        if (hookSpecs[i].kind != AMB_VOL_FISH || !mapHasWater || !Amb_HookLive(hook) || !Amb_FamilyOn(AMB_VOL_FISH)) {
+            continue;
+        }
+        range = volRange[AMB_VOL_FISH - AMB_VOL_UNDERWATER];
+        for (k = 0; k < tries; k++) {
+            vec3_t p;
+            // The rate and life are known once the script has run.
+            chance = hooks[hook].rate < 0 ? 1.0f
+                                          : hooks[hook].rate * 8.0f * range[0] * range[1] * range[2] / AMB_RATE_CELL *
+                                                cg_ambientParticleDensity.value * fishLife / tries;
+            p[0] = cg.refdef.vieworg[0] + Amb_CRand() * range[0];
+            p[1] = cg.refdef.vieworg[1] + Amb_CRand() * range[1];
+            p[2] = cg.refdef.vieworg[2] + Amb_CRand() * range[2];
+            if (Amb_Rand() < chance && Amb_InWater(p) && trap_R_inPVS(cg.refdef.vieworg, p)) {
+                Amb_SpawnSchool(hook, p, now, qtrue);
+            }
         }
     }
 }
@@ -1764,6 +2345,44 @@ The particle pool
 =============================================================================
 */
 
+#define AMB_IN_LIQUID(c) (((c) & (CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA)) != 0)
+
+// A particle of a hook with a splash died crossing a water surface: find
+// the surface between where it was a moment ago and where it is, and run the
+// splash just above it.
+static void Amb_Splash(const ambParticle_t* p, float back, float now) {
+    static const vec3_t up = {0, 0, 1};
+    vec3_t a, b, m;
+    qboolean wetA, wetB;
+    int k;
+
+    VectorCopy(p->org, b);
+    wetB = AMB_IN_LIQUID(trap_CM_PointContents(b, 0));
+    for (k = 0; k < 2; k++, back *= 3.0f) {
+        VectorMA(p->org, -back, p->vel, a);
+        wetA = AMB_IN_LIQUID(trap_CM_PointContents(a, 0));
+        if (wetA != wetB) {
+            break;
+        }
+    }
+    if (k == 2) {
+        return; // not a surface it crossed (a wall, say)
+    }
+    for (k = 0; k < 6; k++) {
+        VectorAdd(a, b, m);
+        VectorScale(m, 0.5f, m);
+        if (AMB_IN_LIQUID(trap_CM_PointContents(m, 0)) == wetA) {
+            VectorCopy(m, a);
+        } else {
+            VectorCopy(m, b);
+        }
+    }
+    VectorCopy(wetA ? b : a, m);
+    m[2] += 1.0f;
+    splashRuns--;
+    Amb_RunHook(p->splash, m, up, now, NULL, NULL);
+}
+
 static void Amb_UpdateParticles(float now, float dt, qboolean keepAmbient) {
     int i;
     float lastDrag = -1, dragScale = 1; // particles mostly share their drag
@@ -1772,6 +2391,7 @@ static void Amb_UpdateParticles(float now, float dt, qboolean keepAmbient) {
     if (dt <= 0) {
         return;
     }
+    splashRuns = AMB_MAX_SPLASHES;
     for (i = 0; i < numParts; i++) {
         ambParticle_t* p = &parts[i];
         float age = now - p->birth;
@@ -1830,6 +2450,10 @@ static void Amb_UpdateParticles(float now, float dt, qboolean keepAmbient) {
             int c = trap_CM_PointContents(p->org, 0);
             if (p->collide == AMB_COLLIDE_WATER ? (c & CONTENTS_SOLID) || !(c & CONTENTS_WATER)
                                                 : (c & (CONTENTS_SOLID | CONTENTS_WATER | CONTENTS_SLIME)) != 0) {
+                if (p->splash >= 0 && splashRuns > 0 && !(c & CONTENTS_SOLID)) {
+                    // Checked every fourth frame: it crossed within 4 dt.
+                    Amb_Splash(p, dt * 4.0f, now);
+                }
                 Amb_KillParticle(i--);
             }
         }
@@ -2102,6 +2726,11 @@ static void Amb_DrawParticles(const ambView_t* v, float now) {
                 VectorScale(ax, size, ax);
                 VectorScale(vp, len, ay);
                 VectorMA(p->org, -len * 0.5f, vp, c);
+            } else if (p->flat) {
+                // Lying on the water: ripples.
+                VectorSet(ax, size, 0, 0);
+                VectorSet(ay, 0, size, 0);
+                VectorCopy(p->org, c);
             } else if (p->spin != 0) {
                 // Turned on screen: leaves, flies.
                 float ang = p->ph + p->spin * age, sa = Amb_Sin(ang), ca = Amb_Sin(ang + 1.5707963f);
@@ -2139,6 +2768,116 @@ static void Amb_DrawParticles(const ambView_t* v, float now) {
     }
 }
 
+// Fish face the way they swim: the sprite's head (right of the image) along
+// the motion on screen, its back up, shorter when it swims towards or away
+// from the camera; each frame of the swim cycle is a strip of the image.
+static void Amb_DrawFish(const ambView_t* v, float now) {
+    int i, s, n;
+    float sizeScale = cg_ambientParticleSize.value;
+    float bright = cg_ambientParticleBrightness.value;
+
+    statFish = 0;
+    if (!numFish || sizeScale <= 0 || bright <= 0) {
+        return;
+    }
+    for (s = 0; s < numShaders; s++) {
+        if (!shaderHandles[s]) {
+            continue;
+        }
+        n = 0;
+        for (i = 0; i < numFish; i++) {
+            ambFish_t* f = &fish[i];
+            float dist, size, len, hgt, a, age, speed, fore, lit, t0, r, u;
+            vec3_t vd, vp, ax, ay, col;
+            byte rgba[4];
+            polyVert_t* qv;
+            int k, frame;
+
+            if (f->shader != s) {
+                continue;
+            }
+            size = f->size * sizeScale;
+            if (!Amb_InView(v, f->org, size * 2.0f, &dist)) {
+                continue;
+            }
+            age = now - f->birth;
+            a = f->color[3];
+            if (f->fadeIn > 0) {
+                a *= MIN(1.0f, age / f->fadeIn);
+            }
+            if (f->fadeOut > 0) {
+                a *= MIN(1.0f, (f->life - age) / f->fadeOut);
+            }
+            if (dist < 24.0f) {
+                a *= MAX(0.0f, (dist - 8.0f) / 16.0f);
+            }
+
+            VectorSubtract(f->org, cg.refdef.vieworg, vd);
+            VectorScale(vd, 1.0f / dist, vd);
+            speed = MAX(VectorLength(f->vel), 0.01f);
+            // Its motion across the screen. A fish keeps level on screen
+            // (it swims level), and one that swims at the camera or away
+            // keeps facing the side it faced: no spinning on the spot.
+            r = -DotProduct(f->vel, cg.refdef.viewaxis[1]);
+            u = DotProduct(f->vel, cg.refdef.viewaxis[2]);
+            fore = MIN((float)sqrt(r * r + u * u) / speed, 1.0f);
+            if (fabs(r) > 0.3f * speed) {
+                f->side = r > 0 ? 1 : -1;
+            } else if (!f->side) {
+                f->side = r >= 0 ? 1 : -1;
+            }
+            if (fabs(r) < 0.3f * speed || (r > 0) != (f->side > 0)) {
+                r = f->side * 0.3f * speed;
+            }
+            u = Com_Clamp(-0.7f * fabs(r), 0.7f * fabs(r), u);
+            VectorScale(cg.refdef.viewaxis[1], -r, vp);
+            VectorMA(vp, u, cg.refdef.viewaxis[2], vp);
+            VectorNormalize(vp);
+            len = size * (0.3f + 0.7f * fore);
+            hgt = size * 0.5f;
+            {
+                float l0 = len;
+                Amb_MinPixels(v, dist, f->minPx, f->minPxDim, &len, &a);
+                hgt *= len / l0;
+            }
+            a *= bright;
+            if (a <= 0.004f) {
+                continue;
+            }
+            CrossProduct(vd, vp, ay);
+            VectorNormalize(ay);
+            if (DotProduct(ay, cg.refdef.viewaxis[2]) < 0) {
+                VectorNegate(ay, ay);
+            }
+            VectorScale(vp, len, ax);
+            VectorScale(ay, hgt, ay);
+
+            lit = f->lit;
+            for (k = 0; k < 3; k++) {
+                col[k] = f->color[k] * (1.0f - lit + lit * f->light[k]);
+            }
+            rgba[0] = Amb_Byte(col[0] * a);
+            rgba[1] = Amb_Byte(col[1] * a);
+            rgba[2] = Amb_Byte(col[2] * a);
+            rgba[3] = Amb_Byte(a * (1.0f - f->glow));
+
+            qv = &quadVerts[n * 4];
+            Amb_EmitQuad(qv, f->org, ax, ay, rgba);
+            frame = (int)f->beat % AMB_FISH_FRAMES;
+            t0 = (float)frame / AMB_FISH_FRAMES;
+            qv[0].st[1] = t0;
+            qv[1].st[1] = t0 + 1.0f / AMB_FISH_FRAMES;
+            qv[2].st[1] = t0 + 1.0f / AMB_FISH_FRAMES;
+            qv[3].st[1] = t0;
+            n++;
+        }
+        statFish += n;
+        if (n) {
+            trap_R_AddPolysToScene(shaderHandles[s], 4, quadVerts, n);
+        }
+    }
+}
+
 /*
 =============================================================================
 Entry points
@@ -2147,6 +2886,7 @@ Entry points
 
 static void Amb_ClearState(void) {
     numParts = 0;
+    Amb_ClearFish();
     numDustTemplates = 0;
     nextDustTemplate = 0;
     emberAccum = 0;
@@ -2168,6 +2908,7 @@ void CG_AmbientInit(void) {
     Amb_ShaderIndex(AMB_DEFAULT_SHADER);
     Amb_LoadScripts();
     Amb_LoadHotSurfaces();
+    Amb_ResolveHooks();
     Amb_ClearState();
 }
 
@@ -2180,6 +2921,7 @@ void CG_AmbientReload(void) {
 
     Amb_LoadScripts();
     Amb_LoadHotSurfaces();
+    Amb_ResolveHooks();
     Amb_ClearState();
     for (i = 0; i < numHooks; i++) {
         n += !hooks[i].empty;
@@ -2189,20 +2931,23 @@ void CG_AmbientReload(void) {
 }
 
 // Somewhere to look at a zone from: a clear spot 120 to 320 units away
-// that sees the target, printed as a setviewpos command.
-static void Amb_PrintViewpoint(const char* label, const vec3_t target) {
-    static const float dists[] = {320, 240, 160, 120};
+// that sees the target (in the water for fish, 60 to 160 units away),
+// printed as a setviewpos command.
+static void Amb_PrintViewpoint(const char* label, const vec3_t target, qboolean inWater) {
+    static const float dists[] = {320, 240, 160, 120}, waterDists[] = {90, 70, 120, 50};
     int d, k;
 
     for (d = 0; d < (int)ARRAY_LEN(dists); d++) {
         for (k = 0; k < 16; k++) {
             float yaw = k * (float)M_PI / 8.0f;
+            float dist = inWater ? waterDists[d] : dists[d];
             vec3_t eye;
             trace_t tr;
-            eye[0] = target[0] - cos(yaw) * dists[d];
-            eye[1] = target[1] - sin(yaw) * dists[d];
-            eye[2] = target[2] + 40.0f;
-            if (trap_CM_PointContents(eye, 0) & (CONTENTS_SOLID | CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA)) {
+            eye[0] = target[0] - cos(yaw) * dist;
+            eye[1] = target[1] - sin(yaw) * dist;
+            eye[2] = target[2] + (inWater ? 24.0f : 40.0f);
+            if (inWater ? !Amb_InWater(eye)
+                        : (trap_CM_PointContents(eye, 0) & (CONTENTS_SOLID | CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA)) != 0) {
                 continue;
             }
             trap_CM_BoxTrace(&tr, eye, target, NULL, NULL, 0, CONTENTS_SOLID);
@@ -2232,7 +2977,7 @@ static void Amb_ListZones(void) {
         } else if (b->type == AMB_HOT_HURT) {
             t[2] = b->maxs[2] - 24.0f;
         }
-        Amb_PrintViewpoint(names[b->type], t);
+        Amb_PrintViewpoint(names[b->type], t, qfalse);
     }
     // Liquids: one line per 512 unit cell.
     for (i = 0; i < numHot && shown < 16; i++) {
@@ -2250,7 +2995,7 @@ static void Amb_ListZones(void) {
         }
         VectorCopy(h->center, seen[numSeen++]);
         VectorMA(h->center, 16.0f, h->normal, t);
-        Amb_PrintViewpoint(names[h->type], t);
+        Amb_PrintViewpoint(names[h->type], t, qfalse);
         shown++;
     }
 }
@@ -2265,6 +3010,28 @@ void CG_AmbientList(void) {
             Amb_ListZones();
             return;
         }
+        if (!Q_stricmp(arg, "fish")) {
+            // Each school and a spot in the water to watch it from.
+            // How far from the camera and how fast they swim shows them flee.
+            for (i = 0; i < AMB_MAX_SCHOOLS; i++) {
+                float dist = 0, speed = 0, panic = 0;
+                int j;
+                if (schools[i].count <= 0) {
+                    continue;
+                }
+                for (j = 0; j < numFish; j++) {
+                    if (fish[j].school == i) {
+                        dist += Distance(fish[j].org, cg.refdef.vieworg);
+                        speed += VectorLength(fish[j].vel);
+                        panic += fish[j].panic;
+                    }
+                }
+                CG_Printf("school %i: %i fish, %.0f from the camera, %.0f u/s, panic %.2f (flees at %.0f)\n", i, schools[i].count,
+                          dist / schools[i].count, speed / schools[i].count, panic / schools[i].count, schools[i].flee);
+                Amb_PrintViewpoint(va("%i fish", schools[i].count), schools[i].center, qtrue);
+            }
+            return;
+        }
     }
 
     for (i = 0; i < numHooks; i++) {
@@ -2272,10 +3039,10 @@ void CG_AmbientList(void) {
         CG_Printf("%-40s %-6s rate %-8s %u born\n", h->name, h->empty ? "empty" : h->broken ? "^1error^7" : "ok",
                   h->rate < 0 ? "-" : va("%.3g", h->rate), h->spawned);
     }
-    CG_Printf("%i particles alive, %i motes, %i shaders\n", numParts, numMotes, numShaders);
+    CG_Printf("%i particles alive, %i motes, %i fish, %i shaders\n", numParts, numMotes, numFish, numShaders);
 }
 
-static void Amb_Reset(float now, qboolean underwater) {
+static void Amb_Reset(float now, qboolean underwater, qboolean keepFish) {
     int i;
     float density = cg_ambientParticleDensity.value;
 
@@ -2302,6 +3069,10 @@ static void Amb_Reset(float now, qboolean underwater) {
     nextNearScan = 0;
 
     memset(volAccum, 0, sizeof(volAccum));
+    if (!keepFish) {
+        Amb_ClearFish();
+        Amb_WarmFish(now);
+    }
 
     // Run the embers and zones for a while so a seek or a screenshot finds
     // them in flight, not just being born.
@@ -2321,7 +3092,7 @@ static void Amb_Frame(void) {
     static float lastDensity;
     static qboolean wasUnderwater;
     float now, dt;
-    qboolean underwater;
+    qboolean underwater, keepFish;
     ambView_t view;
     int mode = Amb_Active() ? 1 : 0;
 
@@ -2351,8 +3122,11 @@ static void Amb_Frame(void) {
     }
 
     underwater = (trap_CM_PointContents(cg.refdef.vieworg, 0) & CONTENTS_WATER) != 0;
+    // Diving in or coming out starts the motes afresh, but the fish stay.
+    keepFish = !needReset;
     if (!lastMode || dt < 0 || dt > 0.5f || lastDensity != cg_ambientParticleDensity.value) {
         needReset = qtrue;
+        keepFish = qfalse;
     }
     if (underwater != wasUnderwater) {
         needReset = qtrue;
@@ -2363,7 +3137,7 @@ static void Amb_Frame(void) {
 
     if (needReset) {
         needReset = qfalse;
-        Amb_Reset(now, underwater);
+        Amb_Reset(now, underwater, keepFish);
         dt = 0;
     }
 
@@ -2373,10 +3147,12 @@ static void Amb_Frame(void) {
     Amb_EmitEmbers(now, dt);
     Amb_EmitVolumes(now, dt);
     Amb_UpdateParticles(now, dt, qtrue);
+    Amb_UpdateFish(now, dt);
 
     Amb_SetupView(&view);
     Amb_DrawMotes(&view, now);
     Amb_DrawParticles(&view, now);
+    Amb_DrawFish(&view, now);
 }
 
 static double Amb_Microseconds(void) {
@@ -2437,9 +3213,9 @@ void CG_AddAmbientParticles(void) {
             }
         }
         CG_Printf("ambient: %.0f us/frame, %i motes (%i parked, %i lit, mean light %.3f), drawn %i motes %i/%i particles (%i ambient), "
-                  "%i sources near, rate %.1f/s, volumes %i births of %i tries, %i script runs (%.1f us each)\n",
+                  "%i sources near, rate %.1f/s, volumes %i births of %i tries, %i/%i fish, %i script runs (%.1f us each)\n",
                   avgUs, numMotes, parked, lit, numMotes > parked ? sum / (numMotes - parked) : 0, statMotes, statParts, numParts, embers,
-                  numNearHot, nearRate, sumVolBirths, sumVolTries, sumRuns, sumRuns ? statRunUs / sumRuns : 0.0);
+                  numNearHot, nearRate, sumVolBirths, sumVolTries, statFish, numFish, sumRuns, sumRuns ? statRunUs / sumRuns : 0.0);
         sumRuns = 0;
         sumVolTries = sumVolBirths = 0;
         statRunUs = 0;
