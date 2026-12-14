@@ -93,11 +93,6 @@ float Noise3(vec3 p)
 	return a * 2.0 - 1.0;
 }
 
-float Fbm3(vec3 p)
-{
-	return Noise3(p) * 0.55 + Noise3(p * 2.03 + 17.1) * 0.3 + Noise3(p * 4.11 + 41.7) * 0.15;
-}
-
 // the light grid at p: ambient, directed colour and direction (to the light)
 void GridLight(vec3 p, out vec3 ambient, out vec3 directed, out vec3 L)
 {
