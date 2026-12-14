@@ -171,6 +171,9 @@ static uniformInfo_t uniformsInfo[] =
 
         {"u_FilmGrade", GLSL_VEC4},
         {"u_FilmLens", GLSL_VEC4},
+        {"u_FilmLut", GLSL_VEC4},
+        {"u_FilmDisplay", GLSL_VEC4},
+        {"u_LutMap", GLSL_INT},
 
         {"u_WaterDepthMap", GLSL_INT},
         {"u_EffectRect", GLSL_VEC4},
@@ -1239,6 +1242,7 @@ void GLSL_InitGPUShaders(void) {
         GLSL_InitUniforms(&tr.filmShader);
 
         GLSL_SetUniformInt(&tr.filmShader, UNIFORM_TEXTUREMAP, TB_COLORMAP);
+        GLSL_SetUniformInt(&tr.filmShader, UNIFORM_LUTMAP, TB_LEVELSMAP);
 
         GLSL_FinishGPUShader(&tr.filmShader);
 

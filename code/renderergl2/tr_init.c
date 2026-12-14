@@ -1498,6 +1498,7 @@ void RE_Shutdown(qboolean destroyWindow) {
     ri.Cmd_RemoveCommand("minimize");
     ri.Cmd_RemoveCommand("gfxmeminfo");
     ri.Cmd_RemoveCommand("exportCubemaps");
+    ri.Cmd_RemoveCommand("filmLutReload");
 
     if (tr.registered) {
         R_IssuePendingRenderCommands();
