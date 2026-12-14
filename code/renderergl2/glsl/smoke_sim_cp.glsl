@@ -1,19 +1,81 @@
-// Volumetric smoke simulation step (cg_smoke 2), compute shader.
+// Volumetric smoke simulation (cg_smoke 2), compute shaders.
 //
-// One dispatch advances the grid by one fixed step of game time:
-//   - semi-Lagrangian advection of velocity, density and temperature,
-//   - dissipation of density and cooling of temperature,
-//   - buoyancy (hot smoke rises, dense smoke sinks a little),
-//   - curl noise turbulence where there is smoke,
-//   - injection of the missile trails as capsules of hot, dense smoke.
-// The grid follows the camera; u_Shift is how many voxels it moved since the
-// previous step, so the old contents are read from their new position.
+// tr_smoke.c compiles this file several times with a different PASS:
 //
-// Hooks for later rounds: u_Obstacle is the solid world (0 free, 1 solid,
-// all free for now) and the velocity field is where players, missiles and
-// explosions will push the smoke.
+//   PASS_CLEAR    zero a grid.
+//   PASS_STEP     one fixed step of game time: semi-Lagrangian advection of
+//                 velocity, density and temperature, dissipation, buoyancy,
+//                 curl noise and vorticity confinement, trail injection, and
+//                 what moves through the smoke (players and missiles push it,
+//                 missiles punch a tunnel and shed a swirling wake,
+//                 explosions heat it, rail slugs cut it).
+//   PASS_DIVERGENCE  divergence and curl of the new velocity.  Explosions
+//                 add a divergence source here, so the pressure solve makes
+//                 them blow the smoke outwards.
+//   PASS_JACOBI   one Jacobi iteration of the pressure Poisson equation.
+//   PASS_PROJECT  subtract the pressure gradient: the flow goes around
+//                 players and walls instead of piling up in them.
+//   PASS_LIGHT    once a frame: the light that reaches each voxel (light
+//                 grid, sun shadow and self-shadowing towards the dominant
+//                 light, dynamic lights, the missiles' motors), so the ray
+//                 march only has to read it back.
+//
+// The grid follows the camera in steps of 8 voxels; u_Shift is how far it
+// moved since the previous step, so old contents are read from their new
+// place.  The solid world comes from the BSP brushes as a toroidal 3D
+// texture in world voxel coordinates (u_Obstacle, 0 free, 1 solid).
+// The pressure passes only run over the box that can hold smoke.
 
+#if PASS == PASS_CLEAR || PASS == PASS_STEP || PASS == PASS_JACOBI || PASS == PASS_DIVERGENCE || PASS == PASS_PROJECT
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in;
+#else
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+#endif
+
+uniform ivec3 u_GridSize;
+uniform vec3  u_GridMin;            // world position of the grid corner
+uniform float u_VoxelSize;
+uniform ivec3 u_BoxMin;             // the voxels this dispatch covers
+uniform ivec3 u_BoxMax;
+uniform ivec3 u_ObstacleOrigin;     // grid corner in the toroidal obstacle texture
+
+uniform sampler3D u_Obstacle;
+
+float solidAt(ivec3 c)
+{
+	ivec3 size = textureSize(u_Obstacle, 0);
+	if (size.x < 2)
+		return 0.0;
+	return texelFetch(u_Obstacle, (c + u_ObstacleOrigin) % size, 0).r;
+}
+
+bool outside(ivec3 c)
+{
+	return any(lessThan(c, ivec3(0))) || any(greaterThanEqual(c, u_GridSize));
+}
+
+ivec3 cellId()
+{
+	return ivec3(gl_GlobalInvocationID) + u_BoxMin;
+}
+
+// ---------------------------------------------------------------------------
+#if PASS == PASS_CLEAR
+
+layout(rgba16f, binding = 0) writeonly uniform image3D u_OutVelocity;
+layout(rg16f,   binding = 1) writeonly uniform image3D u_OutScalar;
+
+void main()
+{
+	ivec3 id = cellId();
+	if (any(greaterThanEqual(id, u_BoxMax)))
+		return;
+	imageStore(u_OutVelocity, id, vec4(0.0));
+	imageStore(u_OutScalar, id, vec4(0.0));
+}
+
+// ---------------------------------------------------------------------------
+#elif PASS == PASS_STEP
 
 layout(rgba16f, binding = 0) writeonly uniform image3D u_OutVelocity;
 layout(rg16f,   binding = 1) writeonly uniform image3D u_OutScalar;
@@ -21,19 +83,26 @@ layout(rg16f,   binding = 1) writeonly uniform image3D u_OutScalar;
 uniform sampler3D u_Velocity;       // previous step, world units per second
 uniform sampler3D u_Scalar;         // r: density, g: temperature
 uniform sampler3D u_Noise;          // tiling noise, rgb independent channels
-uniform sampler3D u_Obstacle;
+uniform sampler3D u_Curl;           // xyz: curl of the last step, w: divergence
 
-uniform ivec3 u_GridSize;
-uniform vec3  u_GridMin;            // world position of the grid corner
-uniform float u_VoxelSize;
 uniform ivec3 u_Shift;
 uniform vec4  u_Step;               // x: dt, y: time, z: density keep per step, w: heat keep per step
 uniform vec4  u_Forces;             // x: buoyancy, y: weight, z: turbulence, w: velocity keep per step
-uniform int   u_Clear;
+uniform vec4  u_Interact;           // x: vorticity confinement, y: interaction strength
 
 #define MAX_SMOKE_SOURCES 32
 uniform int  u_NumSources;
 uniform vec4 u_Sources[MAX_SMOKE_SOURCES * 3];
+
+// players and missiles: a capsule a..b of radius r moving at v
+#define MAX_SMOKE_MOVERS 24
+uniform int  u_NumMovers;
+uniform vec4 u_Movers[MAX_SMOKE_MOVERS * 3];      // a, radius | b, kind | velocity, unused
+
+// explosions and rail shots
+#define MAX_SMOKE_IMPULSES 8
+uniform int  u_NumImpulses;
+uniform vec4 u_Impulses[MAX_SMOKE_IMPULSES * 3];  // a, radius | b, kind | strength, age (s), unused
 
 vec3 curlNoise(vec3 p)
 {
@@ -44,18 +113,18 @@ vec3 curlNoise(vec3 p)
 	return vec3(dy.z - dz.y, dz.x - dx.z, dx.y - dy.x) / (2.0 * e);
 }
 
+// closest point parameter of p on the segment a..b
+float segmentT(vec3 p, vec3 a, vec3 b)
+{
+	vec3 ab = b - a;
+	return clamp(dot(p - a, ab) / max(dot(ab, ab), 0.0001), 0.0, 1.0);
+}
+
 void main()
 {
-	ivec3 id = ivec3(gl_GlobalInvocationID);
+	ivec3 id = cellId();
 	if (any(greaterThanEqual(id, u_GridSize)))
 		return;
-
-	if (u_Clear != 0)
-	{
-		imageStore(u_OutVelocity, id, vec4(0.0));
-		imageStore(u_OutScalar, id, vec4(0.0));
-		return;
-	}
 
 	vec3 invSize = 1.0 / vec3(u_GridSize);
 	vec3 cell = vec3(id) + 0.5;
@@ -80,6 +149,21 @@ void main()
 	{
 		vec3 np = world * (1.0 / 1536.0) + vec3(0.0, 0.0, u_Step.y * 0.02);
 		vel += curlNoise(np) * (u_Forces.z * dt * min(s.r * 4.0, 1.0));
+
+		// vorticity confinement: feed back the small swirls the coarse
+		// grid and the advection smear away
+		ivec3 pc = ivec3(prev);
+		if (u_Interact.x > 0.0 && !outside(pc - 1) && !outside(pc + 1))
+		{
+			vec4 c = texelFetch(u_Curl, pc, 0);
+			vec3 grad = vec3(
+				length(texelFetch(u_Curl, pc + ivec3(1, 0, 0), 0).xyz) - length(texelFetch(u_Curl, pc - ivec3(1, 0, 0), 0).xyz),
+				length(texelFetch(u_Curl, pc + ivec3(0, 1, 0), 0).xyz) - length(texelFetch(u_Curl, pc - ivec3(0, 1, 0), 0).xyz),
+				length(texelFetch(u_Curl, pc + ivec3(0, 0, 1), 0).xyz) - length(texelFetch(u_Curl, pc - ivec3(0, 0, 1), 0).xyz));
+			float gl = length(grad);
+			if (gl > 0.0001)
+				vel += cross(grad / gl, c.xyz) * (u_Interact.x * u_VoxelSize * dt);
+		}
 	}
 
 	vel *= u_Forces.w;
@@ -90,9 +174,7 @@ void main()
 		vec4 sa = u_Sources[i * 3 + 0];   // a, radius
 		vec4 sb = u_Sources[i * 3 + 1];   // b, density
 		vec4 sv = u_Sources[i * 3 + 2];   // velocity, heat
-		vec3 ab = sb.xyz - sa.xyz;
-		float t = clamp(dot(world - sa.xyz, ab) / max(dot(ab, ab), 0.0001), 0.0, 1.0);
-		vec3 off = world - (sa.xyz + ab * t);
+		vec3 off = world - mix(sa.xyz, sb.xyz, segmentT(world, sa.xyz, sb.xyz));
 		float d2 = dot(off, off) / (sa.w * sa.w);
 		if (d2 < 4.0)
 		{
@@ -106,8 +188,98 @@ void main()
 		}
 	}
 
+	float strength = u_Interact.y;
+
+	// players and missiles
+	for (int i = 0; i < u_NumMovers; i++)
+	{
+		vec4 ma = u_Movers[i * 3 + 0];
+		vec4 mb = u_Movers[i * 3 + 1];
+		vec3 mv = u_Movers[i * 3 + 2].xyz;
+		float r = ma.w;
+		float t = segmentT(world, ma.xyz, mb.xyz);
+		vec3 off = world - mix(ma.xyz, mb.xyz, t);
+		float d = length(off);
+
+		if (d > r * 6.0)
+			continue;
+
+		// inside the body the air moves with it; at the skin it is
+		// dragged along
+		float inside = 1.0 - smoothstep(r * 0.8, r * 1.3, d);
+		vel = mix(vel, mv, inside * strength);
+
+		if (mb.w < 1.5)
+		{
+			// a player: the smoke is shoved out of the body
+			s.r *= 1.0 - inside * 0.3 * strength;
+			continue;
+		}
+
+		// a missile: the step's sweep a..b is the tunnel it punched
+		s.r *= 1.0 - inside * 0.9 * strength;
+		s.g += inside * 0.15 * strength;
+
+		// its wake: air dragged along behind it, rolling up into swirls
+		// that turn one way then the other down the trail
+		float speed = length(mv);
+		if (speed > 1.0)
+		{
+			vec3 dir = mv / speed;
+			vec3 rel = world - mb.xyz;
+			float behind = -dot(rel, dir);
+			vec3 side = rel + dir * behind;
+			float rd = length(side);
+			if (behind > -r && behind < r * 10.0)
+			{
+				float wake = exp(-max(behind, 0.0) / (r * 4.0)) * exp(-(rd * rd) / (r * r * 4.0));
+				vec3 tangent = cross(dir, side / max(rd, 0.001));
+				float roll = sin(behind / r * 1.3);
+				vel += (dir * 0.12 + tangent * 0.18 * roll) * (speed * wake * strength);
+				// and the bow pushes it aside
+				if (behind < 0.0)
+					vel += side / max(rd, 0.001) * (speed * 0.1 * wake * strength);
+			}
+		}
+	}
+
+	// explosions and rails
+	for (int i = 0; i < u_NumImpulses; i++)
+	{
+		vec4 ia = u_Impulses[i * 3 + 0];
+		vec4 ib = u_Impulses[i * 3 + 1];
+		vec4 ip = u_Impulses[i * 3 + 2];
+		float r = ia.w;
+
+		if (ib.w < 1.5)
+		{
+			// explosion: a short burst of heat; the push is a divergence
+			// source in the pressure solve
+			vec3 off = world - ia.xyz;
+			float d2 = dot(off, off) / (r * r);
+			if (d2 < 2.0 && ip.y < 0.12)
+			{
+				float w = exp(-d2 * 3.0) * ip.x * strength;
+				s.g += w * 0.35;
+				vel += off / max(length(off), 0.001) * (w * 400.0 * dt / 0.016);
+			}
+		}
+		else
+		{
+			// rail: a thin line through the smoke, cut and blown open
+			vec3 off = world - mix(ia.xyz, ib.xyz, segmentT(world, ia.xyz, ib.xyz));
+			float d = length(off);
+			if (d < r * 3.0 && ip.y < 0.08)
+			{
+				float w = exp(-(d * d) / (r * r)) * ip.x * strength;
+				s.r *= 1.0 - w * 0.5;
+				vel += off / max(d, 0.001) * (w * 260.0);
+			}
+		}
+	}
+
 	// world solids hold no smoke and stop it
-	float solid = texture(u_Obstacle, cell * invSize).r;
+	float solid = solidAt(id);
 	vel *= 1.0 - solid;
 	s *= 1.0 - solid;
 
@@ -124,3 +296,287 @@ void main()
 	imageStore(u_OutVelocity, id, vec4(vel, 0.0));
 	imageStore(u_OutScalar, id, vec4(s, 0.0, 0.0));
 }
+
+// ---------------------------------------------------------------------------
+#elif PASS == PASS_DIVERGENCE
+
+layout(rgba16f, binding = 2) writeonly uniform image3D u_OutCurl;
+
+uniform sampler3D u_Velocity;
+
+#define MAX_SMOKE_IMPULSES 8
+uniform int  u_NumImpulses;
+uniform vec4 u_Impulses[MAX_SMOKE_IMPULSES * 3];
+uniform vec4 u_Interact;
+
+vec3 velAt(ivec3 c)
+{
+	// walls and the grid edge: still air
+	if (outside(c) || solidAt(c) > 0.5)
+		return vec3(0.0);
+	return texelFetch(u_Velocity, c, 0).xyz;
+}
+
+void main()
+{
+	ivec3 id = cellId();
+	if (any(greaterThanEqual(id, u_BoxMax)))
+		return;
+
+	vec3 xp = velAt(id + ivec3(1, 0, 0)), xm = velAt(id - ivec3(1, 0, 0));
+	vec3 yp = velAt(id + ivec3(0, 1, 0)), ym = velAt(id - ivec3(0, 1, 0));
+	vec3 zp = velAt(id + ivec3(0, 0, 1)), zm = velAt(id - ivec3(0, 0, 1));
+	float h2 = 0.5 / u_VoxelSize;
+
+	float div = ((xp.x - xm.x) + (yp.y - ym.y) + (zp.z - zm.z)) * h2;
+	vec3 curl = vec3((yp.z - ym.z) - (zp.y - zm.y),
+	                 (zp.x - zm.x) - (xp.z - xm.z),
+	                 (xp.y - xm.y) - (yp.x - ym.x)) * h2;
+
+	// explosions: the air in the fireball expands, fast at first
+	vec3 world = u_GridMin + (vec3(id) + 0.5) * u_VoxelSize;
+	for (int i = 0; i < u_NumImpulses; i++)
+	{
+		vec4 ia = u_Impulses[i * 3 + 0];
+		vec4 ib = u_Impulses[i * 3 + 1];
+		vec4 ip = u_Impulses[i * 3 + 2];
+		if (ib.w > 1.5 || ip.y > 0.2)
+			continue;
+		vec3 off = world - ia.xyz;
+		float d2 = dot(off, off) / (ia.w * ia.w);
+		float env = 1.0 - ip.y / 0.2;
+		div -= 45.0 * env * env * exp(-d2 * 2.0) * ip.x * u_Interact.y;
+	}
+
+	imageStore(u_OutCurl, id, vec4(curl, div));
+}
+
+// ---------------------------------------------------------------------------
+#elif PASS == PASS_JACOBI
+
+layout(r16f, binding = 3) writeonly uniform image3D u_OutPressure;
+
+uniform sampler3D u_Pressure;
+uniform sampler3D u_Curl;           // w: divergence
+
+float pAt(ivec3 c, float self)
+{
+	// open at the edge of the box, closed at walls
+	if (any(lessThan(c, u_BoxMin)) || any(greaterThanEqual(c, u_BoxMax)))
+		return 0.0;
+	if (solidAt(c) > 0.5)
+		return self;
+	return texelFetch(u_Pressure, c, 0).r;
+}
+
+void main()
+{
+	ivec3 id = cellId();
+	if (any(greaterThanEqual(id, u_BoxMax)))
+		return;
+
+	float self = texelFetch(u_Pressure, id, 0).r;
+	float sum = pAt(id + ivec3(1, 0, 0), self) + pAt(id - ivec3(1, 0, 0), self)
+	          + pAt(id + ivec3(0, 1, 0), self) + pAt(id - ivec3(0, 1, 0), self)
+	          + pAt(id + ivec3(0, 0, 1), self) + pAt(id - ivec3(0, 0, 1), self);
+	float div = texelFetch(u_Curl, id, 0).w;
+
+	imageStore(u_OutPressure, id, vec4((sum - div * u_VoxelSize * u_VoxelSize) / 6.0));
+}
+
+// ---------------------------------------------------------------------------
+#elif PASS == PASS_PROJECT
+
+layout(rgba16f, binding = 0) uniform image3D u_InOutVelocity;
+
+uniform sampler3D u_Pressure;
+
+float pAt(ivec3 c, float self)
+{
+	if (any(lessThan(c, u_BoxMin)) || any(greaterThanEqual(c, u_BoxMax)))
+		return 0.0;
+	if (solidAt(c) > 0.5)
+		return self;
+	return texelFetch(u_Pressure, c, 0).r;
+}
+
+void main()
+{
+	ivec3 id = cellId();
+	if (any(greaterThanEqual(id, u_BoxMax)))
+		return;
+	if (any(equal(id, ivec3(0))) || any(equal(id, u_GridSize - 1)))
+		return;
+
+	float self = texelFetch(u_Pressure, id, 0).r;
+	vec3 grad = vec3(pAt(id + ivec3(1, 0, 0), self) - pAt(id - ivec3(1, 0, 0), self),
+	                 pAt(id + ivec3(0, 1, 0), self) - pAt(id - ivec3(0, 1, 0), self),
+	                 pAt(id + ivec3(0, 0, 1), self) - pAt(id - ivec3(0, 0, 1), self)) * (0.5 / u_VoxelSize);
+
+	vec4 v = imageLoad(u_InOutVelocity, id);
+	v.xyz = clamp(v.xyz - grad, vec3(-2000.0), vec3(2000.0));
+	imageStore(u_InOutVelocity, id, v);
+}
+
+// ---------------------------------------------------------------------------
+#elif PASS == PASS_LIGHT
+
+layout(rgba16f, binding = 4) writeonly uniform image3D u_OutLight;
+
+uniform sampler3D u_Scalar;
+
+uniform sampler3D u_GridAmbient;
+uniform sampler3D u_GridDirected;
+uniform sampler3D u_GridDir;
+uniform vec3 u_GridScale;
+uniform vec3 u_GridOffset;
+uniform vec4 u_LightParams;          // x: grid present, y: light scale, z: ambient floor, w: shadowed directed
+
+uniform sampler2DShadow u_ShadowMap;
+uniform sampler2DShadow u_ShadowMap2;
+uniform sampler2DShadow u_ShadowMap3;
+uniform sampler2DShadow u_ShadowMap4;
+uniform mat4 u_ShadowMvp;
+uniform mat4 u_ShadowMvp2;
+uniform mat4 u_ShadowMvp3;
+uniform mat4 u_ShadowMvp4;
+uniform vec4 u_SunParams;            // x: shadows on, y: add sun explicitly, z: self shadow strength
+uniform vec3 u_SunDir;
+uniform vec3 u_SunColor;
+
+uniform vec3 u_ViewOrigin;
+uniform vec4 u_MarchParams;          // y: extinction per density per unit
+
+#define MAX_SMOKE_DLIGHTS 16
+uniform int  u_NumDlights;
+uniform vec4 u_Dlights[MAX_SMOKE_DLIGHTS];        // xyz origin, w radius
+uniform vec4 u_DlightColors[MAX_SMOKE_DLIGHTS];   // rgb, w unused
+
+#define MAX_SMOKE_HEADS 16
+uniform int  u_NumHeads;
+uniform vec4 u_Heads[MAX_SMOKE_HEADS];   // missiles in flight: xyz, radius
+
+float sunShadow(vec3 pos)
+{
+	vec4 sp = u_ShadowMvp * vec4(pos, 1.0);
+	if (all(lessThan(abs(sp.xyz), vec3(abs(sp.w)))))
+		return texture(u_ShadowMap, sp.xyz * (0.5 / sp.w) + vec3(0.5));
+	sp = u_ShadowMvp2 * vec4(pos, 1.0);
+	if (all(lessThan(abs(sp.xyz), vec3(abs(sp.w)))))
+		return texture(u_ShadowMap2, sp.xyz * (0.5 / sp.w) + vec3(0.5));
+	sp = u_ShadowMvp3 * vec4(pos, 1.0);
+	if (all(lessThan(abs(sp.xyz), vec3(abs(sp.w)))))
+		return texture(u_ShadowMap3, sp.xyz * (0.5 / sp.w) + vec3(0.5));
+	sp = u_ShadowMvp4 * vec4(pos, 1.0);
+	if (all(lessThan(abs(sp.xyz), vec3(abs(sp.w)))))
+		return texture(u_ShadowMap4, sp.xyz * (0.5 / sp.w) + vec3(0.5));
+	return 1.0;
+}
+
+// Two lobe Henyey-Greenstein: a strong forward lobe (smoke glows when
+// backlit) and a weak backward one, normalised so isotropic is 1.
+float phaseHG(float cosTheta, float g)
+{
+	float g2 = g * g;
+	return (1.0 - g2) / pow(1.0 + g2 - 2.0 * g * cosTheta, 1.5);
+}
+
+float phase2(float cosTheta)
+{
+	return mix(phaseHG(cosTheta, -0.15), phaseHG(cosTheta, 0.6), 0.55);
+}
+
+vec3 invSize;
+
+// transmittance from p towards a light along dir, through the smoke
+float towards(vec3 p, vec3 dir, float maxDist)
+{
+	float optical = 0.0;
+	float d = u_VoxelSize * 0.75;
+	for (int i = 0; i < 6 && d < maxDist; i++)
+	{
+		vec3 q = p + dir * d;
+		float step = d * 0.6;
+		optical += texture(u_Scalar, (q - u_GridMin) * invSize).r * step;
+		d += step;
+	}
+	return exp(-optical * u_MarchParams.y * u_SunParams.z);
+}
+
+void main()
+{
+	ivec3 id = cellId();
+	if (any(greaterThanEqual(id, u_BoxMax)))
+		return;
+
+	invSize = 1.0 / (vec3(u_GridSize) * u_VoxelSize);
+	vec3 pos = u_GridMin + (vec3(id) + 0.5) * u_VoxelSize;
+	vec3 viewDir = normalize(pos - u_ViewOrigin);
+
+	vec3 ambient, direct = vec3(0.0);
+
+	// ambient: the light grid, dimmed where the cloud is thick around it
+	float occl = 0.0;
+	occl += texture(u_Scalar, (pos + vec3(0, 0, 2.0 * u_VoxelSize) - u_GridMin) * invSize).r;
+	occl += texture(u_Scalar, (pos + vec3(2.0 * u_VoxelSize, 0, 0) - u_GridMin) * invSize).r;
+	occl += texture(u_Scalar, (pos - vec3(2.0 * u_VoxelSize, 0, 0) - u_GridMin) * invSize).r;
+	occl += texture(u_Scalar, (pos + vec3(0, 2.0 * u_VoxelSize, 0) - u_GridMin) * invSize).r;
+	occl += texture(u_Scalar, (pos - vec3(0, 2.0 * u_VoxelSize, 0) - u_GridMin) * invSize).r;
+	float ambientKeep = exp(-occl * u_VoxelSize * 2.0 * u_MarchParams.y * u_SunParams.z * 0.35);
+
+	if (u_LightParams.x <= 0.0)
+		ambient = vec3(u_LightParams.z);
+	else
+	{
+		vec3 tc = pos * u_GridScale + u_GridOffset;
+		vec3 directed = texture(u_GridDirected, tc).rgb;
+		vec3 gdir = texture(u_GridDir, tc).xyz * 2.0 - 1.0;
+
+		if (u_SunParams.x > 0.0 && u_SunParams.y == 0.0)
+			directed *= mix(u_LightParams.w, 1.0, sunShadow(pos));
+
+		ambient = texture(u_GridAmbient, tc).rgb * 0.6;
+		if (dot(gdir, gdir) > 0.0001)
+		{
+			// the dominant light of the grid: shadowed by the smoke towards it
+			gdir = normalize(gdir);
+			direct += directed * (towards(pos, gdir, 400.0) * phase2(dot(viewDir, -gdir)) * 0.45);
+		}
+		else
+			ambient += directed * 0.3;
+	}
+	if (u_SunParams.y > 0.0)
+	{
+		float sh = u_SunParams.x > 0.0 ? sunShadow(pos) : 1.0;
+		direct += u_SunColor * (sh * towards(pos, u_SunDir, 600.0) * phase2(dot(viewDir, -u_SunDir)) * 0.6);
+	}
+
+	vec3 light = min(ambient * ambientKeep * u_LightParams.y + direct * u_LightParams.y, vec3(1.5));
+
+	// dynamic lights: explosions, plasma, the rocket's own flame
+	for (int i = 0; i < u_NumDlights; i++)
+	{
+		vec3 delta = u_Dlights[i].xyz - pos;
+		float dist = length(delta);
+		float r = u_Dlights[i].w;
+		float atten = 2.0 * r * r / max(dist * dist, 48.0 * 48.0) / 255.0;
+		atten *= 1.0 - smoothstep(r * 0.6, r * 1.2, dist);
+		if (atten > 0.002)
+		{
+			vec3 l = delta / max(dist, 0.001);
+			light += u_DlightColors[i].rgb * (atten * phase2(dot(viewDir, -l)) * towards(pos, l, min(dist, 200.0)));
+		}
+	}
+
+	// the motor of each missile lights the smoke around it, so a rocket
+	// inside a cloud still reads as a glow
+	for (int h = 0; h < u_NumHeads; h++)
+	{
+		vec3 d = u_Heads[h].xyz - pos;
+		light += vec3(1.0, 0.55, 0.2) * (1500.0 / (dot(d, d) + 400.0));
+	}
+
+	imageStore(u_OutLight, id, vec4(light, 1.0));
+}
+
+#endif

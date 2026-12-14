@@ -327,6 +327,8 @@ void CG_RailTrail(clientInfo_t* ci, vec3_t start, vec3_t end) {
     localEntity_t* le;
     refEntity_t* re;
 
+    CG_SmokeRail(start, end);
+
     VectorSubtract(end, start, temp);
     VectorNormalize(temp);
     if (CG_FX_RunRailScript(EffectScripts.weapons[WP_RAILGUN].trailScript, ci, start, end)) {
@@ -2140,6 +2142,8 @@ void CG_MissileHitWall(int weapon, int clientNum, vec3_t origin, vec3_t dir, imp
     int duration;
     vec3_t sprOrg;
     vec3_t sprVel;
+
+    CG_SmokeExplosion(weapon, origin);
 
     if (weapon >= 0 && weapon < WP_MAX_NUM_WEAPONS_ALL_PROTOCOLS &&
         CG_FX_RunImpactScript(EffectScripts.weapons[weapon].impactScript, NULL, origin, dir)) {

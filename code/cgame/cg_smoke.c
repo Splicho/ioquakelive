@@ -27,6 +27,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // the smoke; see code/renderergl2/tr_smoke.c.  The renderer says what it can
 // do through r_smokeCaps, so with another renderer, or without compute
 // shaders for mode 2, the mode drops to what works.
+//
+// In mode 2 the smoke is also told what moves through it, so it can react:
+// players and missiles every frame (CG_SmokeAddInteractions), explosions and
+// rail shots when they happen.  These ride the same RT_SMOKE entity with
+// their own types; see tr_types.h.
 
 #include "cg_local.h"
 
@@ -64,4 +69,130 @@ void CG_SmokeTrailPuff(const vec3_t origin, const vec3_t velocity, int time, int
     re.skinNum = trail;
     re.hModel = type;
     trap_R_AddRefEntityToScene(&re);
+}
+
+// Players and missiles of this frame, for the volumetric smoke to push around.
+static void CG_SmokeMover(int id, smokeTrailType_t type, const vec3_t origin, const vec3_t velocity,
+                          const vec3_t mins, const vec3_t maxs, float radius, int weapon) {
+    refEntity_t re;
+
+    memset(&re, 0, sizeof(re));
+    re.reType = RT_SMOKE;
+    VectorCopy(origin, re.origin);
+    VectorCopy(velocity, re.oldorigin);
+    if (mins)
+        VectorCopy(mins, re.axis[0]);
+    if (maxs)
+        VectorCopy(maxs, re.axis[1]);
+    re.radius = radius;
+    re.frame = cg.time;
+    re.oldframe = weapon;
+    re.skinNum = id;
+    re.hModel = type;
+    trap_R_AddRefEntityToScene(&re);
+}
+
+static void CG_SmokePlayerBox(const entityState_t* es, vec3_t mins, vec3_t maxs) {
+    int x, zd, zu;
+
+    if (es->solid && es->solid != SOLID_BMODEL) {
+        x = es->solid & 255;
+        zd = (es->solid >> 8) & 255;
+        zu = ((es->solid >> 16) & 255) - 32;
+    } else {
+        x = 15;
+        zd = 24;
+        zu = (es->eFlags & EF_DEAD) ? -8 : 32;
+    }
+    VectorSet(mins, -x, -x, -zd);
+    VectorSet(maxs, x, x, zu);
+}
+
+void CG_SmokeAddInteractions(void) {
+    int i;
+    vec3_t mins, maxs;
+
+    if (CG_SmokeMode() < 2 || !cg.snap)
+        return;
+
+    for (i = 0; i < cg.snap->numEntities; i++) {
+        centity_t* cent = &cg_entities[cg.snap->entities[i].number];
+        const entityState_t* es = &cent->currentState;
+
+        if (!cent->currentValid || (es->eFlags & EF_NODRAW))
+            continue;
+
+        if (es->eType == ET_PLAYER) {
+            if (es->clientNum == cg.snap->ps.clientNum)
+                continue;   // the predicted entity below stands for it
+            CG_SmokePlayerBox(es, mins, maxs);
+            CG_SmokeMover(es->number, SMOKE_MOVER_PLAYER, cent->lerpOrigin, es->pos.trDelta, mins, maxs, 0.0f, 0);
+        } else if (es->eType == ET_MISSILE) {
+            float radius;
+            vec3_t velocity;
+
+            switch (es->weapon) {
+                case WP_ROCKET_LAUNCHER:
+                    radius = 12.0f;
+                    break;
+                case WP_GRENADE_LAUNCHER:
+                case WP_PROX_LAUNCHER:
+                    radius = 10.0f;
+                    break;
+                case WP_PLASMAGUN:
+                    radius = 9.0f;
+                    break;
+                case WP_BFG:
+                    radius = 18.0f;
+                    break;
+                default:
+                    radius = 6.0f;
+                    break;
+            }
+            BG_EvaluateTrajectoryDelta(&es->pos, cg.time, velocity);
+            CG_SmokeMover(0x20000 + es->number, SMOKE_MOVER_MISSILE, cent->lerpOrigin, velocity, NULL, NULL, radius, es->weapon);
+        }
+    }
+
+    // the player the camera follows is not among the snapshot entities
+    if (cg.snap->ps.pm_type != PM_SPECTATOR && cg.snap->ps.pm_type != PM_INTERMISSION) {
+        const centity_t* cent = &cg.predictedPlayerEntity;
+        CG_SmokePlayerBox(&cent->currentState, mins, maxs);
+        if (cg.predictedPlayerState.pm_flags & PMF_DUCKED)
+            maxs[2] = 16;
+        CG_SmokeMover(cg.snap->ps.clientNum, SMOKE_MOVER_PLAYER, cg.predictedPlayerState.origin, cg.predictedPlayerState.velocity, mins, maxs, 0.0f, 0);
+    }
+}
+
+// A missile went off: a pulse of expanding hot air through the smoke.
+void CG_SmokeExplosion(int weapon, const vec3_t origin) {
+    vec3_t zero = {0, 0, 0};
+    float radius;
+
+    if (CG_SmokeMode() < 2)
+        return;
+
+    switch (weapon) {
+        case WP_ROCKET_LAUNCHER:
+        case WP_GRENADE_LAUNCHER:
+        case WP_PROX_LAUNCHER:
+            radius = 120.0f;
+            break;
+        case WP_BFG:
+            radius = 160.0f;
+            break;
+        case WP_PLASMAGUN:
+            radius = 40.0f;
+            break;
+        default:
+            return;
+    }
+    CG_SmokeMover(0, SMOKE_EVENT_EXPLOSION, origin, zero, NULL, NULL, radius, weapon);
+}
+
+// A rail slug cuts a thin line through the smoke.
+void CG_SmokeRail(const vec3_t start, const vec3_t end) {
+    if (CG_SmokeMode() < 2)
+        return;
+    CG_SmokeMover(0, SMOKE_EVENT_RAIL, start, end, NULL, NULL, 8.0f, WP_RAILGUN);
 }
