@@ -1196,9 +1196,12 @@ else
 endif
 
 .PHONY: git_version_header
+# Prefer python3: on Apple Silicon a bare `python` is often an Intel (x86_64)
+# Homebrew build that runs under Rosetta, and a wedged Rosetta daemon makes it
+# hang forever in this step. Override with `make PYTHON=...`.
+PYTHON ?= $(firstword $(shell command -v python3 2>/dev/null) $(shell command -v python 2>/dev/null) python3)
 git_version_header:
-	@python code/tools/make_git_version_header.py code/qcommon/git_version.h \
-	  || python3 code/tools/make_git_version_header.py code/qcommon/git_version.h
+	@$(PYTHON) code/tools/make_git_version_header.py code/qcommon/git_version.h
 
 targets: git_version_header makedirs
 	@echo ""
