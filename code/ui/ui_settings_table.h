@@ -51,6 +51,7 @@ static const stOption_t stOpts_cg_smoke[] = {{"Classic", "0"}, {"Lit Particles",
 static const stOption_t stOpts_r_smokevolumequality[] = {{"Low", "1"}, {"Medium", "2"}, {"High", "3"}};
 static const stOption_t stOpts_r_sunshafts[] = {{"Off", "0"}, {"Shadow Traced", "1"}, {"Screen Space", "2"}};
 static const stOption_t stOpts_cg_gore[] = {{"Off", "0"}, {"Light", "1"}, {"Heavy", "2"}};
+static const stOption_t stOpts_cg_goreQuality[] = {{"Classic Marks", "0"}, {"Liquid (Play)", "1"}, {"Liquid (Capture)", "2"}};
 static const stOption_t stOpts_r_lava[] = {{"Original", "0"}, {"Flowing Crust", "1"}, {"Crust + Bubbles", "2"}, {"Simulated Crust", "3"}};
 static const stOption_t stOpts_r_lavalook[] = {{"No Crust", "1"}, {"Drifting Floes", "2"}, {"Half Crusted", "3"}};
 static const stOption_t stOpts_r_ao[] = {{"Off", "0"}, {"Game (Half Res)", "1"}, {"Capture (Full Res)", "2"}};
@@ -465,6 +466,8 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_VIDEO, "Lightning Gun", "cg_eventFxLightning", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_effectmode, 3, "Small arcs crawl over players hit by the lightning gun.", 1},
     {ST_TAB_VIDEO, "Gore", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1},
     {ST_TAB_VIDEO, "Enabled", "cg_gore", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_cg_gore, 3, "Blood spray, mist and drops on hits and gibs. Needs blood on. The options below need it too.", 0},
+    {ST_TAB_VIDEO, "Blood Quality", "cg_goreQuality", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_cg_goreQuality, 3, "Liquid blood lit by the surface it lands on, running and drying. Capture is heavier, for recording demos.", 0},
+    {ST_TAB_VIDEO, "Amount of Blood", "cg_goreAmount", ST_RANGE, 0.25f, 2.0f, 0.25f, NULL, 0, "How much blood each hit and gib spills.", 1},
     {ST_TAB_VIDEO, "Blood Stain Time", "cg_goreMarkTime", ST_RANGE, 0.0f, 60000.0f, 1000.0f, NULL, 0, "Milliseconds blood marks stay, drying as they age. 0 uses the normal mark time.", 0},
     {ST_TAB_VIDEO, "Keep Off Glass", "cg_goreMask", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_effectmode, 3, "Blood never paints over glass, water or the holes of grates. Demos Only keeps it off while you play.", 0},
     {ST_TAB_VIDEO, "Blood Runs", "cg_goreRun", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Blood crawls down walls, pools on floors and drips from ceilings.", 1},
