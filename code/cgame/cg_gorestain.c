@@ -153,9 +153,10 @@ void CG_GoreStainClear(void) {
     gs.lastTime = 0;
 }
 
-/* MARKF_OPAQUE when cg_goreMask is on and the renderer can do it. */
+/* MARKF_OPAQUE when cg_goreMask is on and the renderer can do it.
+   cg_goreMask: 0 off, 1 always, 2 only during demo playback (default). */
 int CG_GoreMarkFlags(void) {
-    if (!cg_goreMask.integer) {
+    if (!cg_goreMask.integer || (cg_goreMask.integer == 2 && !cg.demoPlayback)) {
         return 0;
     }
     if (gs.capsTime != cg.time || !gs.capsTime) {

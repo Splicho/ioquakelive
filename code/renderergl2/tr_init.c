@@ -1462,6 +1462,7 @@ void R_Init(void) {
     R_HeatHazeInit();
     R_SunShaftsInit();
     R_SsrInit();
+    R_LavaInit();
 
     R_QLPostInit();
 
@@ -1521,6 +1522,7 @@ void RE_Shutdown(qboolean destroyWindow) {
         R_HeatHazeShutdown();
         R_SunShaftsShutdown();
         R_SsrShutdown();
+        R_LavaShutdown();
         R_AoShutdown();
         if (glRefConfig.framebufferObject)
             FBO_Shutdown();

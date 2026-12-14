@@ -656,7 +656,7 @@ static cvarTable_t cvarTable[] = {
     {&cg_gibSparksSize, "cg_gibSparksSize", "3.5", CVAR_ARCHIVE},
     {&cg_gore, "cg_gore", "0", CVAR_ARCHIVE},
     {&cg_goreMetal, "cg_goreMetal", "2", CVAR_ARCHIVE},
-    {&cg_goreMask, "cg_goreMask", "1", CVAR_ARCHIVE},
+    {&cg_goreMask, "cg_goreMask", "2", CVAR_ARCHIVE},
     {&cg_goreMarkTime, "cg_goreMarkTime", "0", CVAR_ARCHIVE},
     {&cg_goreRun, "cg_goreRun", "0", CVAR_ARCHIVE},
     {&cg_goreWater, "cg_goreWater", "0", CVAR_ARCHIVE},
@@ -3614,6 +3614,7 @@ void CG_Init(int serverMessageNum, int serverCommandSequence, int clientNum) {
     CG_InitMarkPolys();
 
     CG_AmbientInit();
+    CG_LavaFxInit();
     CG_EventFxInit();
 
     cg.infoScreenText[0] = 0;
