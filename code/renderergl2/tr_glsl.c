@@ -56,6 +56,8 @@ extern const char* fallbackShader_depthhaze_fp;
 extern const char* fallbackShader_film_fp;
 extern const char* fallbackShader_dof_fp;
 extern const char* fallbackShader_refract_fp;
+extern const char* fallbackShader_ssrgbuffer_vp;
+extern const char* fallbackShader_ssrgbuffer_fp;
 extern const char* fallbackShader_shockwave_fp;
 extern const char* fallbackShader_qlpost_vp;
 extern const char* fallbackShader_qlcolorcorrect_fp;
@@ -1292,6 +1294,71 @@ void GLSL_InitGPUShaders(void) {
         numEtcShaders++;
     }
 
+    /*
+    the material pass of the screen space reflections: always built where it
+    can run (three small programs), so r_ssr switches on without a restart
+    */
+    if (R_SsrSupported()) {
+        for (i = 0; i < SSRDEF_COUNT; i++) {
+            attribs = ATTR_POSITION | ATTR_TEXCOORD | ATTR_LIGHTCOORD | ATTR_COLOR | ATTR_NORMAL;
+            extradefines[0] = '\0';
+
+            if (r_cubeMapping->integer && !r_pbr->integer) {
+                Q_strcat(extradefines, 1024, "#define USE_CUBEMAP\n");
+                if (r_cubeMapping->integer == 2)
+                    Q_strcat(extradefines, 1024, "#define USE_BOX_CUBEMAP_PARALLAX\n");
+            }
+
+            switch (r_glossType->integer) {
+                case 0:
+                default:
+                    Q_strcat(extradefines, 1024, "#define GLOSS_IS_GLOSS\n");
+                    break;
+                case 1:
+                    Q_strcat(extradefines, 1024, "#define GLOSS_IS_SMOOTHNESS\n");
+                    break;
+                case 2:
+                    Q_strcat(extradefines, 1024, "#define GLOSS_IS_ROUGHNESS\n");
+                    break;
+                case 3:
+                    Q_strcat(extradefines, 1024, "#define GLOSS_IS_SHININESS\n");
+                    break;
+            }
+
+            if (i == SSRDEF_VERTEX_ANIMATION) {
+                if (!glRefConfig.gpuVertexAnimation)
+                    continue;
+                Q_strcat(extradefines, 1024, "#define USE_VERTEX_ANIMATION\n");
+                attribs |= ATTR_POSITION2 | ATTR_NORMAL2;
+            } else if (i == SSRDEF_BONE_ANIMATION) {
+                if (!glRefConfig.glslMaxAnimatedBones)
+                    continue;
+                Q_strcat(extradefines, 1024, va("#define USE_BONE_ANIMATION\n#define MAX_GLSL_BONES %d\n", glRefConfig.glslMaxAnimatedBones));
+                attribs |= ATTR_BONE_INDEXES | ATTR_BONE_WEIGHTS;
+            }
+
+            if (!GLSL_InitGPUShader(&tr.ssrGbufferShader[i], "ssrgbuffer", attribs, qtrue, extradefines, qtrue, fallbackShader_ssrgbuffer_vp, fallbackShader_ssrgbuffer_fp)) {
+                ri.Error(ERR_FATAL, "Could not load ssrgbuffer shader!");
+            }
+
+            // two render targets: pin the outputs and link again, before the uniforms are looked up
+            if (!R_SsrBindOutputs(tr.ssrGbufferShader[i].program)) {
+                GLSL_DeleteGPUShader(&tr.ssrGbufferShader[i]);
+                break;
+            }
+
+            GLSL_InitUniforms(&tr.ssrGbufferShader[i]);
+
+            GLSL_SetUniformInt(&tr.ssrGbufferShader[i], UNIFORM_DIFFUSEMAP, TB_DIFFUSEMAP);
+            GLSL_SetUniformInt(&tr.ssrGbufferShader[i], UNIFORM_SPECULARMAP, TB_SPECULARMAP);
+            GLSL_SetUniformInt(&tr.ssrGbufferShader[i], UNIFORM_CUBEMAP, TB_CUBEMAP);
+
+            GLSL_FinishGPUShader(&tr.ssrGbufferShader[i]);
+
+            numEtcShaders++;
+        }
+    }
+
     /* shock waves: optional in the same way */
     if (r_shockwave->integer) {
         attribs = ATTR_POSITION | ATTR_TEXCOORD;
@@ -1569,6 +1636,8 @@ void GLSL_ShutdownGPUShaders(void) {
     GLSL_DeleteGPUShader(&tr.dofShader);
     GLSL_DeleteGPUShader(&tr.refractShader);
     GLSL_DeleteGPUShader(&tr.shockwaveShader);
+    for (i = 0; i < SSRDEF_COUNT; i++)
+        GLSL_DeleteGPUShader(&tr.ssrGbufferShader[i]);
     for (i = 0; i < 4; i++)
         GLSL_DeleteGPUShader(&tr.qlColorCorrectShader[i]);
 

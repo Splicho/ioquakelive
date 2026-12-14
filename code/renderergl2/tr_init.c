@@ -1458,6 +1458,7 @@ void R_Init(void) {
     R_SmokeInit();
     R_ShockwaveInit();
     R_SunShaftsInit();
+    R_SsrInit();
 
     R_QLPostInit();
 
@@ -1512,6 +1513,7 @@ void RE_Shutdown(qboolean destroyWindow) {
         R_ShutDownQueries();
         R_ShockwaveShutdown();
         R_SunShaftsShutdown();
+        R_SsrShutdown();
         if (glRefConfig.framebufferObject)
             FBO_Shutdown();
         R_DeleteTextures();

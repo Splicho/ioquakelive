@@ -1099,6 +1099,43 @@ void R_DecomposeSort(uint64_t sort, int* entityNum, shader_t** shader, int* fogN
     *dlightMap = sort & 1;
 }
 
+static int R_CompareCubemaps(const void* a, const void* b) {
+    return ((const drawSurf_t*)a)->cubemapIndex - ((const drawSurf_t*)b)->cubemapIndex;
+}
+
+/*
+The world arrives in BSP order, so surfaces that share a shader come with
+their cube maps interleaved, and every change of cube map starts a new batch:
+on blackcathedral four to five times as many draws with r_cubeMapping 1.
+Group each run of opaque surfaces with the same sort key by cube map.  Their
+order among themselves does not show (the depth test decides), and with
+r_cubeMapping 0 every index is 0, so nothing moves.
+*/
+static void R_GroupByCubemap(drawSurf_t* drawSurfs, int numDrawSurfs) {
+    int start, end;
+
+    if (!r_cubeMapping->integer || !tr.numCubemaps)
+        return;
+
+    for (start = 0; start < numDrawSurfs; start = end) {
+        qboolean mixed = qfalse;
+
+        for (end = start + 1; end < numDrawSurfs && drawSurfs[end].sort == drawSurfs[start].sort; end++) {
+            if (drawSurfs[end].cubemapIndex != drawSurfs[start].cubemapIndex)
+                mixed = qtrue;
+        }
+
+        if (mixed) {
+            shader_t* shader;
+            int entityNum, fogNum, dlighted, pshadowed;
+
+            R_DecomposeSort(drawSurfs[start].sort, &entityNum, &shader, &fogNum, &dlighted, &pshadowed);
+            if (shader && shader->sort <= SS_OPAQUE)
+                qsort(drawSurfs + start, end - start, sizeof(drawSurf_t), R_CompareCubemaps);
+        }
+    }
+}
+
 void R_SortDrawSurfs(drawSurf_t* drawSurfs, int numDrawSurfs) {
     shader_t* shader;
     int fogNum;
@@ -1113,6 +1150,7 @@ void R_SortDrawSurfs(drawSurf_t* drawSurfs, int numDrawSurfs) {
     }
 
     R_RadixSort(drawSurfs, numDrawSurfs);
+    R_GroupByCubemap(drawSurfs, numDrawSurfs);
 
     if (tr.viewParms.flags & (VPF_SHADOWMAP | VPF_DEPTHSHADOW)) {
         R_AddDrawSurfCmd(drawSurfs, numDrawSurfs);
