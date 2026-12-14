@@ -208,8 +208,12 @@ void main()
 			float l0 = length(d0), l1 = length(d1);
 			float c0 = dot(d0, V) / max(l0, 1e-4);
 			float c1 = dot(d1, V) / max(l1, 1e-4);
+			// a smooth step, not a ramp: no kink where the falloff starts or
+			// ends, so the gradient out of a corner fades with no edge
 			float w0 = clamp(l0 * falloffMul + falloffAdd, 0.0, 1.0);
 			float w1 = clamp(l1 * falloffMul + falloffAdd, 0.0, 1.0);
+			w0 = w0 * w0 * (3.0 - 2.0 * w0);
+			w1 = w1 * w1 * (3.0 - 2.0 * w1);
 
 			h0 = max(h0, mix(low0, c0, w0));
 			h1 = max(h1, mix(low1, c1, w1));
