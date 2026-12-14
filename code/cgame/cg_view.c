@@ -1254,7 +1254,7 @@ void CG_DrawActiveFrame(int serverTime, stereoFrame_t stereoView, qboolean demoP
 
     CG_CheckAutoFollow();
 
-    trap_S_Respatialize(cg.snap->ps.clientNum, cg.refdef.vieworg, cg.refdef.viewaxis, 0);
+    trap_S_Respatialize(CG_DirectorListener(cg.snap->ps.clientNum), cg.refdef.vieworg, cg.refdef.viewaxis, 0);
 
     if (stereoView != STEREO_RIGHT) {
         cg.frametime = cg.time - cg.oldTime;

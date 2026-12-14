@@ -2342,6 +2342,7 @@ void CG_DirectorView(void);
 void CG_DirectorDraw2D(void);
 void CG_Director_f(void);
 qboolean CG_DirectorHidesClient(int clientNum);
+int CG_DirectorListener(int fallback);
 void CG_DirectorLerpEntity(centity_t* cent);
 
 int trap_Argc(void);

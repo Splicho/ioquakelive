@@ -139,6 +139,7 @@ static float dcFade;
 static vec3_t dcChaseSmooth;
 static float dcChaseTime = -1;
 static int dcHideClient = -1;
+static qboolean dcMoved;  // the director placed the camera this frame
 
 // Clock state.
 static int dcClockFrame = -1;
@@ -633,6 +634,7 @@ void CG_DirectorView(void) {
     int i;
 
     dcHideClient = -1;
+    dcMoved = qfalse;
     if (!CG_DirectorActive()) {
         return;
     }
@@ -876,6 +878,7 @@ void CG_DirectorView(void) {
         cg.hyperspace = qfalse;
         cg.refdef.rdflags &= ~(RDF_NOWORLDMODEL | RDF_HYPERSPACE);
     }
+    dcMoved = moved && !(shot && shot->type == DC_FP);
     if (moved || CG_ItemAt(t, 1 << DC_SHAKE)) {
         VectorCopy(origin, cg.refdef.vieworg);
         VectorCopy(angles, cg.refdefViewAngles);
@@ -887,6 +890,18 @@ void CG_DirectorView(void) {
         cg.refdef.fov_x = fov;
         cg.refdef.fov_y = RAD2DEG(atan2(cg.refdef.height, x)) * 2.0f;
     }
+}
+
+/*
+Who hears: the demo player's own sounds are played unspatialised. When the
+director moves the camera, the player whose eyes it uses hears (eye), or
+nobody, so every sound, the demo player's too, comes from where it happens.
+*/
+int CG_DirectorListener(int fallback) {
+    if (!cg.demoPlayback || !dcMoved) {
+        return fallback;
+    }
+    return dcHideClient >= 0 ? dcHideClient : ENTITYNUM_NONE;
 }
 
 qboolean CG_DirectorHidesClient(int clientNum) {
