@@ -2700,6 +2700,11 @@ void UI_Settings_Open(void) {
     itemDef_t* item;
 
     if (!st.loaded) {
+        int i;
+
+        for (i = 0; i < (int)ARRAY_LEN(stLateCvars); i++) {
+            trap_Cvar_Register(NULL, stLateCvars[i].name, stLateCvars[i].value, CVAR_ARCHIVE);
+        }
         st.tab = ST_TAB_BASIC;
         st.previewYaw[0] = 150;
         st.previewYaw[1] = 210;

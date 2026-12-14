@@ -510,5 +510,21 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_STREAMING, "Next Split Player", "splitnext", ST_BIND, 0.0f, 0.0f, 0.0f, NULL, 0, "Change the player shown on the right side of the split screen.", 1},
 };
 
+/* Cvars of the rows above that the cgame only registers when a map loads.
+   The menu registers them with the cgame's defaults, so before the first map
+   they show their value instead of "Select..." and a change is archived. */
+static const struct {
+    const char* name;
+    const char* value;
+} stLateCvars[] = {
+    {"cg_lightFx", "0"},
+    {"cg_lavaSmoke", "0"},
+    {"cg_eventFxTeleport", "0"},
+    {"cg_eventFxImpacts", "0"},
+    {"cg_eventFxRail", "0"},
+    {"cg_eventFxLightning", "0"},
+    {"cg_eventFxJumpPad", "0"},
+};
+
 static const char* const stTabNames[] = {"INPUT", "GAMEPAD", "BASIC", "GAME", "CROSSHAIR", "HUD", "TEAM", "WEAPONS", "VIDEO", "SOUND", "SPECTATING", "STREAMING"};
 
