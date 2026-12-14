@@ -105,6 +105,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #ifndef GL_QUERY_RESULT
 #define GL_QUERY_RESULT 0x8866
 #endif
+#ifndef GL_QUERY_COUNTER_BITS
+#define GL_QUERY_COUNTER_BITS 0x8864
+#endif
 #ifndef GL_QUERY_RESULT_AVAILABLE
 #define GL_QUERY_RESULT_AVAILABLE 0x8867
 #endif
@@ -1057,8 +1060,21 @@ static qboolean Smoke_InitGL(void) {
     }
 
     if (sQueryCounter && sGetQueryObjectui64v) {
-        for (i = 0; i < SMOKE_QUERY_FRAMES; i++)
-            qglGenQueries(SMOKE_MAX_MARKS, smoke.queries[i]);
+        // timestamps can exist as an entry point and still count nothing:
+        // Apple's OpenGL reports 0 bits for GL_TIMESTAMP, and r_smokeStats
+        // would then print 0 ms
+        typedef void(APIENTRY * getQueryiv_t)(GLenum, GLenum, GLint*);
+        getQueryiv_t getQueryiv = (getQueryiv_t)Smoke_GetProc("glGetQueryiv");
+        GLint bits = 0;
+
+        if (getQueryiv)
+            getQueryiv(GL_TIMESTAMP, GL_QUERY_COUNTER_BITS, &bits);
+        if (bits > 0) {
+            for (i = 0; i < SMOKE_QUERY_FRAMES; i++)
+                qglGenQueries(SMOKE_MAX_MARKS, smoke.queries[i]);
+        } else {
+            ri.Printf(PRINT_DEVELOPER, "smoke: no GPU timestamps on this driver, r_smokeStats shows no GPU time\n");
+        }
     }
 
     return qtrue;
@@ -3429,9 +3445,14 @@ static void Smoke_PrintStats(int mode) {
         for (i = ST_LIGHT; i < ST_COUNT; i++)
             draw += smoke.statSection[i];
         draw /= smoke.statFrames;
-        ri.Printf(PRINT_ALL, "smoke: mode %i  %ix%i  %i particles  %i missiles  %i test trails  gpu %.3f ms (sim %.3f, draw %.3f)\n",
-                  mode, glConfig.vidWidth, glConfig.vidHeight, smoke.frameNumParticles, smoke.frameNumHeads,
-                  r_smokeTestTrails->integer, sim + draw, sim, draw);
+        if (smoke.queries[0][0])
+            ri.Printf(PRINT_ALL, "smoke: mode %i  %ix%i  %i particles  %i missiles  %i test trails  gpu %.3f ms (sim %.3f, draw %.3f)\n",
+                      mode, glConfig.vidWidth, glConfig.vidHeight, smoke.frameNumParticles, smoke.frameNumHeads,
+                      r_smokeTestTrails->integer, sim + draw, sim, draw);
+        else
+            ri.Printf(PRINT_ALL, "smoke: mode %i  %ix%i  %i particles  %i missiles  %i test trails  gpu time n/a (no GPU timestamps)\n",
+                      mode, glConfig.vidWidth, glConfig.vidHeight, smoke.frameNumParticles, smoke.frameNumHeads,
+                      r_smokeTestTrails->integer);
         if (r_smokeStats->integer >= 3) {
             char line[512];
             int len = 0;
@@ -3549,10 +3570,10 @@ void RB_Smoke(FBO_t* fbo, ivec4_t box) {
     else
         Smoke_DrawVolume(fbo, box);
 
-    if (timing) {
+    if (timing)
         smoke.queryFrame++;
+    if (r_smokeStats->integer)
         Smoke_PrintStats(mode);
-    }
     smoke.timing = qfalse;
 
     // the steps ran; a second post process pass this frame must not rerun them
