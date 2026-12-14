@@ -49,7 +49,11 @@ If the reader needs the original failure analysis, sections 9-10 are retained be
 turns the blood of cg_gore into a liquid drawn by renderergl2 (`r_fluidCaps 1`):
 drops and lumps simulated in `cg_gorefluid.c`, screen-space fluid surfaces,
 one lit stain layer for every stain, run and pool (`cg_gorestain.c`), mist and
-dye as volumes (`tr_fluid.c`). `0` keeps the FX-16 sprites and decals.
+dye as volumes (`tr_fluid.c`). `0` keeps the FX-16 sprites and decals; since
+FX-27 its stains go to the renderer's stain layer too (`cg_goreStainLayer`, below),
+and its flying drops and mist multiply what is behind them like the stains do
+(`gore/drop`, `gore/mist`: absorption textures, `GL_ZERO GL_ONE_MINUS_SRC_COLOR`),
+so they are as dark as the place they fly through instead of lit by the light grid.
 
 Cost controls (archived; a budget of 0 follows cg_goreQuality):
 
@@ -62,9 +66,63 @@ Cost controls (archived; a budget of 0 follows cg_goreQuality):
 | `cg_goreAmount` | 1 | how much blood, 0.25 .. 2: fewer and bigger drops below 1, bigger above |
 | `cg_goreLodNear` | 600 | up to here (units) every drop is simulated |
 | `cg_goreLodFar` | 1600 | up to here half the drops (each with the blood of two) and half the mist; beyond, out of the PVS or outside the view cone (past 160 units) no drop is simulated, only its stain is left where its arc lands, and no mist. New mist also stops while a frame already has 48 puffs (96 at q2) |
-| `cg_goreStats` | 0 (not saved) | 1: CPU time of the gore simulation, stains and bursts once a second; 2: every frame |
-| `r_fluidStats` | 0 (not saved) | 1: GPU time of the copy, stain, drop and mist passes once a second (average and worst); 2: every frame |
-| `r_fluidSkip` | 0 (not saved) | debug: 1 no stains, 2 no drops, 4 no mist |
+| `cg_goreStainLayer` | 1 | FX-27: at `cg_goreQuality 0`, when the renderer keeps a stain layer (`r_fluidCaps 3`), the stains go there instead of being polygons: overlapping stains merge (the largest of them, `GL_MAX`) and are shaded matte, the scene multiplied by what the blood lets through, so an overlap does not darken twice. 0: the FX-25 polygon stains (also what opengl1 and other renderers get) |
+| `cg_goreStats` | 0 (not saved) | 1: CPU time of the gore simulation, stains and bursts once a second; 2: every frame; 3: also the live stains by kind (splats, trail stretches, runs, beads) and splat size every frame |
+| `r_fluidStats` | 0 (not saved) | 1: GPU time of the copy, stain (layer + shading), drop and mist passes once a second (average and worst); 2: every frame |
+| `r_fluidSkip` | 0 (not saved) | debug: 1 no stains, 2 no drops, 4 no mist, 8 stain gloss shaded to the last drop (as before FX-27, for A/B images) |
+
+### The persistent stain table (FX-25, FX-27)
+
+The renderer keeps the stain layer from frame to frame; the cgame only sends
+what changed. `r_fluidCaps` says what the renderer can do: bit 1 takes
+`RT_FLUID` (drops, mist, stains), bit 2 keeps the stains; renderergl2 sets 3,
+other renderers 0 (the cgame then draws the FX-16/FX-25 polygons and sprites).
+
+- **The table.** 2048 slots (`FLUID_MAX_WET`), one per stain, the same index as
+  the cgame's `gs.wets[]` (`cg_gorestain.c`). A row is 5 RGBA float texels
+  (`R_FluidAddEntity`, `fluid_wet_vp`): centre + dryness, u half extent + uv
+  offset, v half extent + uv offset, normal + wetness, uv scale + thickness +
+  a code (0 a stain, `1 + drain` a run draining from the top, `-(1 + drain)` a
+  wall splat draining into its runs, 0.5 a trail stretch). The shape is the
+  stain shader's first image (its mask).
+- **Messages** (`refEntity_t`, `reType RT_FLUID`). `frame FLUID_WET`, `skinNum`
+  the slot: thickness 0 (or no shader) frees the slot, anything else
+  (re)writes the row; the row is marked dirty. `frame FLUID_WET_SCENE` once a
+  scene: draw the table in this scene; `oldframe 1` first forgets it all. The
+  cgame sends that clear when it is out of step: a demo seek (time going
+  back), a new cgame or renderer (`CG_GoreStainRegister`), or stains coming
+  back on after `cg_addMarks 0` / liquid gore off.
+- **When the cgame sends a stain** (`CG_GoreDrawWets`): when new; every frame
+  while it grows, crawls (runs), drains or fades; a trail stretch whenever it
+  has grown; once settled (`CG_GoreWetSettle`: grown, crawled and drained)
+  only when the refresh sweep passes its slot (`WET_REFRESH`, all 2048 slots
+  every 100 ms) and its bytes (thickness, dryness, wetness, drain) changed;
+  when it expires, as freed. A paused demo sends nothing.
+- **Renderer side** (`tr_fluid.c`). `Fluid_WetSync`: when shapes came, went or
+  changed, the live slots are grouped by mask (a counting sort, at most 32
+  shapes) into an order texture; dirty rows go up in runs (gaps of up to 8
+  clean rows sent along), or the whole table after a clear. `Fluid_WetPass`
+  culls the rows to the view frustum for the scissor box and the light
+  bounds. `Fluid_DrawWet`: one instanced-like draw per shape (6 vertices a
+  stain, the vertex shader reads its row), each stain a deferred decal over
+  the depth copy writing thickness, wetness and dryness into the stain layer
+  with `GL_MAX`, so overlapping stains are one pool; then one full-screen
+  pass shades the layer over the scene (`fluid_stain_fp`). A stain under
+  about 1.5 pixels across is dropped in the vertex shader.
+- **Budget.** `cg_goreMaxStains` (1024 at q1, 1536 at q2, at most 1638 with
+  what is fading); past 3/4 of it up to 8 a frame start their 5 s fade, the
+  smallest of the oldest 48 first (trail dots and spatter before big pools).
+- **FX-27 cost.** The settled scene (`work/FX-27/tools/idle.py`: 5 bursts on a
+  floor, 25 s later, 1440p, RTX 4070) went from 0.74-0.77 ms to 0.40-0.53 ms
+  GPU: a stain whose gloss is under 3% is shaded by its colour alone (the
+  relief, light grid, dynamic lights, cube map and screen-space reflection
+  run only where it is still wet; this was most of the shading time once the
+  stains live their whole life), and a blob running down a wall leaves one
+  stain a stretch (`CG_GoreTrail`: a band as wide as the blob, round at both
+  ends, that grows with it; a new stretch past 40 units, a bend, another wall
+  or a thinner blob) instead of a splat every few units (hundreds a burst on a
+  wall). What is left is the layer itself: the pixels of big overlapping
+  floor pools.
 
 ## Muzzle flash light with cg_lightFx (FX-26)
 

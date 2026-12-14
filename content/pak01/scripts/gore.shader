@@ -67,15 +67,18 @@ models/gore/metal
 	}
 }
 
+// FX-27: the mist and the drops of cg_goreQuality 0 multiply what is
+// behind them, like the stains: their textures hold what they take away,
+// the vertex colour fades it (cg_effects.c), so they are as dark as the
+// place they fly through
 gore/mist
 {
 	nopicmip
 	entityMergable
 	{
 		clampmap gfx/gore/mist.png
-		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		blendFunc GL_ZERO GL_ONE_MINUS_SRC_COLOR
 		rgbGen vertex
-		alphaGen vertex
 	}
 }
 
@@ -85,9 +88,8 @@ gore/drop
 	entityMergable
 	{
 		clampmap gfx/gore/drop.png
-		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		blendFunc GL_ZERO GL_ONE_MINUS_SRC_COLOR
 		rgbGen vertex
-		alphaGen vertex
 	}
 }
 

@@ -51,7 +51,10 @@ renderer does the rest (tr_fluid.c). The mist of cg_gore and the dye clouds
 in water go the same way as gaussian volumes, and the stains get a wet film
 that dries (cg_gorestain.c).
 
-cg_goreQuality 0 keeps the FX-16 sprites. 2 is for video capture: more,
+cg_goreQuality 0 keeps the FX-16 sprites (FX-27: and with cg_goreStainLayer 1,
+the default, its stains go to the renderer's stain layer when it keeps one,
+r_fluidCaps 3: there they merge, matte, where they overlap instead of
+darkening the surface twice). 2 is for video capture: more,
 finer drops and longer streams here, full resolution and screen space
 reflections in the renderer.
 
@@ -111,7 +114,8 @@ typedef struct {
     qboolean dripped;
     qboolean soaked;    // stuck: it has left its blood as a stain (CG_GoreSoak)
     int fadeStart;      // budget: taken back, it shrinks away from here (0: no)
-    float trail;        // stuck on a wall: how far it has run since its last trail mark
+    float trail;        // stuck on a wall: how far it has run since its trail last grew
+    int trailSlot, trailSerial;  // the stretch of its trail it is on (CG_GoreTrail)
     float probe;        // stuck: how far it has moved since it last looked for an edge
     int next;           // merge grid chain
 } gfDrop_t;
@@ -163,16 +167,37 @@ int CG_GoreNextBit(const unsigned int* bits, int words, int i) {
 
 #define GF_FOR_LIVE(i) for (i = CG_GoreNextBit(gf.live, GF_WORDS, 0); i >= 0; i = CG_GoreNextBit(gf.live, GF_WORDS, i + 1))
 
+/* r_fluidCaps, read once a frame. */
+static int CG_GoreFluidCaps(void) {
+    if (gf.capsTime != cg.time || !gf.capsTime) {
+        gf.capsTime = cg.time;
+        gf.caps = (int)trap_Cvar_VariableValue("r_fluidCaps");
+    }
+    return gf.caps;
+}
+
 /* Liquid gore on: cg_gore, cg_goreQuality and a renderer that draws it. */
 qboolean CG_GoreFluidOn(void) {
     if (cg_goreQuality.integer < 1 || !CG_GoreActive()) {
         return qfalse;
     }
-    if (gf.capsTime != cg.time || !gf.capsTime) {
-        gf.capsTime = cg.time;
-        gf.caps = (int)trap_Cvar_VariableValue("r_fluidCaps");
+    return (qboolean)(CG_GoreFluidCaps() > 0);
+}
+
+/*
+FX-27: the stains go to the renderer's stain layer (cg_gorestain.c): with
+liquid gore, and at cg_goreQuality 0 with cg_goreStainLayer when the
+renderer keeps one (r_fluidCaps 3), which merges overlapping stains (the
+largest of them, not one darkening the other) and shades them matte.
+*/
+qboolean CG_GoreStainLayerOn(void) {
+    if (CG_GoreFluidOn()) {
+        return qtrue;
     }
-    return (qboolean)(gf.caps > 0);
+    if (!cg_goreStainLayer.integer || !CG_GoreActive()) {
+        return qfalse;
+    }
+    return (qboolean)((CG_GoreFluidCaps() & 2) != 0);
 }
 
 void CG_GoreFluidClear(void) {
@@ -661,6 +686,9 @@ static void CG_GoreFluidFly(gfDrop_t* d, float dt) {
     }
 }
 
+// a trail's half width over the blob's radius, through the round shape it is drawn with
+#define TRAIL_WIDTH 1.0f
+
 static void CG_GoreFluidStuck(gfDrop_t* d, float dt) {
     vec3_t down, a, b;
     trace_t tr;
@@ -762,9 +790,10 @@ static void CG_GoreFluidStuck(gfDrop_t* d, float dt) {
         CG_Trace(&tr, d->pos, NULL, NULL, newPos, -1, CONTENTS_SOLID);
         if (tr.fraction == 1.0f) {
             if (d->normal[2] <= 0.7f && d->normal[2] > -0.7f && d->markKind >= 0) {
-                // running down a wall: it leaves a thinning trail behind,
-                // a mark every 1 + radius units near, as far apart on
-                // screen past cg_goreLodNear (the drop thins as much)
+                // running down a wall: it leaves a thinning trail behind
+                // (FX-27: one stain a stretch, CG_GoreTrail), that grows
+                // every 1 + radius units near, as far apart on screen past
+                // cg_goreLodNear (the drop thins as much)
                 float near = cg_goreLodNear.value, dist = Distance(d->pos, cg.refdef.vieworg), apart = 1.0f;
 
                 if (near > 0.0f && dist > near) {
@@ -773,8 +802,8 @@ static void CG_GoreFluidStuck(gfDrop_t* d, float dt) {
                 d->trail += move;
                 if (d->trail > (1.0f + d->radius) * apart) {
                     d->trail = 0.0f;
-                    // the light it had when it was thrown: no new sample a mark
-                    CG_GoreFluidMarkLit(d->pos, d->normal, d->radius * (0.9f + 0.3f * random()), GORE_STAIN_TRAIL, d->light);
+                    // the light it had when it was thrown: no new sample
+                    CG_GoreTrail(&d->trailSlot, &d->trailSerial, d->pos, d->normal, d->radius * TRAIL_WIDTH, d->light);
                     d->radius *= apart > 1.0f ? (float)pow(0.985f, apart) : 0.985f;
                 }
             }

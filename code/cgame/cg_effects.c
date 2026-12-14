@@ -1290,7 +1290,10 @@ Sprites are not lit: darken the blood in dark places once, at spawn.
 FX-25: the sprites and marks of cg_goreQuality 0 (or a renderer without
 liquid gore) take the light of the place as it is, down to near black in
 the dark, like the liquid stains; the liquid gore (which lights itself and
-only tints its mist with this) keeps a floor.
+only tints its mist with this) keeps a floor. FX-27: the flying drops and
+the mist of cg_goreQuality 0 no longer use it for their colour (they
+multiply what is behind them); it is still what they hand on to the blood
+in water.
 */
 static float CG_GoreLight(const vec3_t origin) {
     vec3_t ambient, directed, dir;
@@ -1369,8 +1372,9 @@ static localEntity_t* CG_GoreBlood(const vec3_t origin, const vec3_t velocity, f
     VectorCopy(origin, re->origin);
     VectorCopy(origin, re->oldorigin);
     AxisClear(re->axis);
-    re->shaderRGBA[0] = re->shaderRGBA[1] = re->shaderRGBA[2] = (byte)(255 * light);
-    re->shaderRGBA[3] = (byte)(255 * alpha);
+    // FX-27: the sprite multiplies what is behind it (gore.shader): the
+    // colour is how much it takes away, faded with it (CG_AddGoreBlood)
+    re->shaderRGBA[0] = re->shaderRGBA[1] = re->shaderRGBA[2] = re->shaderRGBA[3] = (byte)(255 * alpha);
 
     return le;
 }
@@ -1551,7 +1555,8 @@ void CG_AddGoreBlood(localEntity_t* le) {
         alpha = le->color[3] * (c < 0.7f ? 1.0f : (1.0f - c) / 0.3f);
     }
 
-    re->shaderRGBA[3] = (byte)(255.0f * (alpha < 0.0f ? 0.0f : alpha));
+    re->shaderRGBA[3] = (byte)(255.0f * (alpha < 0.0f ? 0.0f : alpha > 1.0f ? 1.0f : alpha));
+    re->shaderRGBA[0] = re->shaderRGBA[1] = re->shaderRGBA[2] = re->shaderRGBA[3];
     trap_R_AddRefEntityToScene(re);
 }
 
