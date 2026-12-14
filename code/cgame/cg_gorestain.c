@@ -380,7 +380,7 @@ static void CG_GoreSplat(qhandle_t shader, const vec3_t origin, const vec3_t nor
             w->radius = radius;
             w->grow0 = grow0;
             w->growTime = growTime;
-            w->thickness = (shader == gs.puddle[0] || shader == gs.puddle[1]) ? 1.4f : growTime >= 900 ? 1.0f : growTime >= 250 ? 0.75f : 0.5f;
+            w->thickness = (shader == gs.puddle[0] || shader == gs.puddle[1]) ? 1.5f : growTime >= 900 ? 1.25f : growTime >= 250 ? 1.0f : 0.8f;
         }
     }
 }
@@ -534,7 +534,7 @@ static void CG_GoreRuns(const vec3_t origin, const vec3_t normal, float radius, 
                 w->len = len;
                 w->bead = bead;
                 w->runTime = runTime;
-                w->thickness = 0.45f;
+                w->thickness = 0.6f;
                 w->light = light;
                 CG_GoreRunEnd(w, start, normal, down, len);
                 if (gs.bead) {
@@ -617,7 +617,7 @@ void CG_GoreStainMark(qhandle_t shader, const vec3_t origin, const vec3_t normal
                 w->radius = radius;
                 w->grow0 = 0.6f;
                 w->growTime = 200;
-                w->thickness = kind == GORE_STAIN_DROP ? 0.5f : 0.8f;
+                w->thickness = kind == GORE_STAIN_DROP ? 0.8f : 1.1f;
             }
         }
         return;
