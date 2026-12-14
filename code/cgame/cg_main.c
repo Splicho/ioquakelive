@@ -189,6 +189,11 @@ vmCvar_t cg_showmiss;
 vmCvar_t cg_footsteps;
 vmCvar_t cg_addMarks;
 vmCvar_t cg_brassTime;
+vmCvar_t cg_ambientParticles;
+vmCvar_t cg_ambientParticleDensity;
+vmCvar_t cg_ambientParticleSize;
+vmCvar_t cg_ambientParticleBrightness;
+vmCvar_t cg_ambientEmbers;
 vmCvar_t cg_viewsize;
 vmCvar_t cg_drawGun;
 vmCvar_t cg_gunSkin;
@@ -664,6 +669,11 @@ static cvarTable_t cvarTable[] = {
     {&cg_crosshairX, "cg_crosshairX", "0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "-320", "320"},
     {&cg_crosshairY, "cg_crosshairY", "0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "-240", "240"},
     {&cg_brassTime, "cg_brassTime", "2500", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "10000"},
+    {&cg_ambientParticles, "cg_ambientParticles", "0", CVAR_ARCHIVE, "0", "2"},
+    {&cg_ambientParticleDensity, "cg_ambientParticleDensity", "1", CVAR_ARCHIVE, "0", "4"},
+    {&cg_ambientParticleSize, "cg_ambientParticleSize", "1", CVAR_ARCHIVE, "0.25", "4"},
+    {&cg_ambientParticleBrightness, "cg_ambientParticleBrightness", "1", CVAR_ARCHIVE, "0", "4"},
+    {&cg_ambientEmbers, "cg_ambientEmbers", "1", CVAR_ARCHIVE, "0", "1"},
     {&cg_simpleItems, "cg_simpleItems", "0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
     {&cg_skipItems, "cg_skipItems", "0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
     {&cg_addMarks, "cg_marks", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
@@ -3586,6 +3596,8 @@ void CG_Init(int serverMessageNum, int serverCommandSequence, int clientNum) {
     CG_InitLocalEntities();
 
     CG_InitMarkPolys();
+
+    CG_AmbientInit();
 
     cg.infoScreenText[0] = 0;
 

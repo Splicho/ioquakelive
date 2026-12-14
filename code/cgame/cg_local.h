@@ -1646,6 +1646,11 @@ extern vmCvar_t cg_showmiss;
 extern vmCvar_t cg_footsteps;
 extern vmCvar_t cg_addMarks;
 extern vmCvar_t cg_brassTime;
+extern vmCvar_t cg_ambientParticles;
+extern vmCvar_t cg_ambientParticleDensity;
+extern vmCvar_t cg_ambientParticleSize;
+extern vmCvar_t cg_ambientParticleBrightness;
+extern vmCvar_t cg_ambientEmbers;
 extern vmCvar_t cg_bob;
 extern vmCvar_t cg_gun_frame;
 extern vmCvar_t cg_gun_x;
@@ -2498,6 +2503,13 @@ qboolean trap_GetEntityToken(char* buffer, int bufferSize);
 
 void CG_ClearParticles(void);
 void CG_AddParticles(void);
+
+//
+// cg_ambient.c
+//
+void CG_AmbientInit(void);
+void CG_AmbientReset(void);
+void CG_AddAmbientParticles(void);
 void CG_ParticleSnow(qhandle_t pshader, vec3_t origin, vec3_t origin2, int turb, float range, int snum);
 void CG_ParticleSmoke(qhandle_t pshader, centity_t* cent);
 void CG_AddParticleShrapnel(localEntity_t* le);

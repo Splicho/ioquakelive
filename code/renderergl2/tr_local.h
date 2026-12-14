@@ -2233,8 +2233,8 @@ void RB_RenderDrawSurfList(drawSurf_t* drawSurfs, int numDrawSurfs);
 void RB_WaterMask(drawSurf_t* drawSurfs, int numDrawSurfs);
 void RB_WaterRefraction(FBO_t* fbo, ivec4_t box);
 
-#define MAX_POLYS 600
-#define MAX_POLYVERTS 3000
+#define MAX_POLYS 8192
+#define MAX_POLYVERTS 32768
 
 typedef struct {
     drawSurf_t drawSurfs[MAX_DRAWSURFS];
