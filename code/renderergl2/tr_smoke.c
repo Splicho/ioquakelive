@@ -238,7 +238,20 @@ typedef struct {
     int id;
     int count;          // events in hist, oldest first
     smokeEvent_t hist[SMOKE_HISTORY];
+    int path;           // 1 + the path segment this trail is drawing, or 0
 } smokeEmitter_t;
+
+// Where a missile flew, for the lit particles of cg_smoke 1 to be pushed
+// aside when another missile goes through them: a rocket's flight is one
+// straight segment, a grenade's arc a segment every 100 ms.
+#define SMOKE_MAX_PATHS 128
+#define SMOKE_PATH_LIFE 2600
+typedef struct {
+    int emitter;
+    vec3_t a, b;
+    int ta, tb;
+    int type;
+} smokePath_t;
 
 typedef struct {
     vec3_t origin;
@@ -248,6 +261,7 @@ typedef struct {
     int spawnTime;
     int life;
     int type;
+    int emitter;
 } smokeParticle_t;
 
 // explosions and rail shots
@@ -478,6 +492,8 @@ static struct {
     smokeEmitter_t movers[SMOKE_MAX_MOVER_SLOTS];      // players and missiles
     smokeImpulse_t impulses[SMOKE_MAX_IMPULSE_SLOTS];  // ring
     int impulseHead;
+    smokePath_t paths[SMOKE_MAX_PATHS];                // ring
+    int pathHead;
 
     // particles (mode 1)
     smokeParticle_t particles[SMOKE_MAX_PARTICLES];
@@ -624,7 +640,7 @@ void R_SmokeInit(void) {
     ri.Cvar_CheckRange(r_smokeTestType, 1, 2, qtrue);
 
     r_smokeInteraction = ri.Cvar_Get("r_smokeInteraction", "1", CVAR_ARCHIVE);
-    ri.Cvar_SetDescription(r_smokeInteraction, "How hard players, missiles, explosions and rail shots push volumetric smoke (cg_smoke 2), 0 to 2. 0: they pass through it.");
+    ri.Cvar_SetDescription(r_smokeInteraction, "How hard players, missiles, explosions and rail shots push volumetric smoke (cg_smoke 2), 0 to 2. 0: they pass through it.\nIn cg_smoke 1, above 0 missiles push the lit puffs aside.");
 
     r_smokeSelfShadow = ri.Cvar_Get("r_smokeSelfShadow", "1", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_smokeSelfShadow, "How much volumetric smoke (cg_smoke 2) shades itself from its light, 0 to 4. 0: lit through.");
@@ -1789,6 +1805,8 @@ static void Smoke_Clear(void) {
     Com_Memset(smoke.emitters, 0, sizeof(smoke.emitters));
     Com_Memset(smoke.movers, 0, sizeof(smoke.movers));
     Com_Memset(smoke.impulses, 0, sizeof(smoke.impulses));
+    Com_Memset(smoke.paths, 0, sizeof(smoke.paths));
+    smoke.pathHead = 0;
     smoke.numParticles = 0;
     smoke.particleHead = 0;
     smoke.simValid = qfalse;
@@ -1829,6 +1847,7 @@ static void Smoke_SpawnParticle(const smokeEvent_t* ev) {
     p->spawnTime = ev->time;
     p->life = ev->life;
     p->type = ev->type;
+    p->emitter = ev->emitter;
 
     smoke.particleHead = (smoke.particleHead + 1) % SMOKE_MAX_PARTICLES;
     if (smoke.numParticles < SMOKE_MAX_PARTICLES)
@@ -1858,6 +1877,27 @@ static void Smoke_AddImpulse(const smokeEvent_t* ev) {
     VectorCopy(ev->type == SMOKE_TYPE_RAIL ? ev->velocity : ev->origin, im->b);
 }
 
+static void Smoke_ExtendPath(smokeEmitter_t* e, const smokeEvent_t* prev, const smokeEvent_t* ev) {
+    smokePath_t* pa = e->path ? &smoke.paths[e->path - 1] : NULL;
+
+    // carry on the segment this trail is drawing: a rocket flies straight
+    if (pa && pa->emitter == ev->emitter && pa->tb == prev->time &&
+        (ev->type == SMOKE_TYPE_ROCKET || ev->time - pa->ta < 100)) {
+        VectorCopy(ev->origin, pa->b);
+        pa->tb = ev->time;
+        return;
+    }
+    pa = &smoke.paths[smoke.pathHead];
+    e->path = smoke.pathHead + 1;
+    smoke.pathHead = (smoke.pathHead + 1) % SMOKE_MAX_PATHS;
+    pa->emitter = ev->emitter;
+    pa->type = ev->type;
+    VectorCopy(prev->origin, pa->a);
+    VectorCopy(ev->origin, pa->b);
+    pa->ta = prev->time;
+    pa->tb = ev->time;
+}
+
 static void Smoke_AcceptEvent(const smokeEvent_t* ev, int mode) {
     smokeEmitter_t* e;
 
@@ -1882,8 +1922,10 @@ static void Smoke_AcceptEvent(const smokeEvent_t* ev, int mode) {
         if (ev->time <= last->time)
             return;
         // the entity number was reused for a new missile
-        if (ev->time - last->time > SMOKE_TRAIL_GAP || ev->type != last->type)
+        if (ev->time - last->time > SMOKE_TRAIL_GAP || ev->type != last->type) {
             e->count = 0;
+            e->path = 0;
+        }
         // a player or missile seen at a high frame rate: keep the history
         // long enough to cover the lag of the volume
         else if (ev->type >= SMOKE_TYPE_PLAYER && ev->time - last->time < 6)
@@ -1895,8 +1937,11 @@ static void Smoke_AcceptEvent(const smokeEvent_t* ev, int mode) {
     }
     e->hist[e->count++] = *ev;
 
-    if (mode == 1 && (ev->type == SMOKE_TYPE_ROCKET || ev->type == SMOKE_TYPE_GRENADE))
+    if (mode == 1 && (ev->type == SMOKE_TYPE_ROCKET || ev->type == SMOKE_TYPE_GRENADE)) {
         Smoke_SpawnParticle(ev);
+        if (e->count >= 2)
+            Smoke_ExtendPath(e, &e->hist[e->count - 2], ev);
+    }
 }
 
 /*
@@ -1962,12 +2007,6 @@ static void Smoke_TestTrails(const trRefdef_t* refdef, int mode) {
     smoke.testLastTime = refdef->time;
 }
 
-static int Smoke_SortDepth(const void* a, const void* b) {
-    float da = ((const float*)a)[0];
-    float db = ((const float*)b)[0];
-    return (da < db) - (da > db);
-}
-
 /*
 Where a particle is at a given age.  Closed form, so any frame rate and any
 seek give the same answer.  The curl noise swirl is added on the GPU.
@@ -2005,8 +2044,65 @@ static void Smoke_ParticleState(const smokeParticle_t* p, float age, vec3_t pos,
     *swirl = 26.0f * (1.0f - exp(-age / 0.8f));
 }
 
+/*
+Missiles that went through a puff after it was made push it aside, in closed
+form: the push only depends on how far the puff is from the missile's path
+and how long ago the missile passed, so any frame and any seek agree.
+*/
+static void Smoke_ParticlePush(const smokeParticle_t* p, int emitter, int now, const int* paths, int numPaths, vec3_t pos) {
+    vec3_t push = {0, 0, 0};
+    int i;
+
+    for (i = 0; i < numPaths; i++) {
+        const smokePath_t* pa = &smoke.paths[paths[i]];
+        vec3_t ab, ap, q, off;
+        float len2, u, tc, d, w, R = pa->type == SMOKE_TYPE_GRENADE ? 36.0f : 44.0f;
+
+        // its own trail, or a path flown before the puff was there
+        if (pa->emitter == emitter || pa->tb < p->spawnTime + 40)
+            continue;
+        VectorSubtract(pa->b, pa->a, ab);
+        VectorSubtract(pos, pa->a, ap);
+        len2 = DotProduct(ab, ab);
+        u = len2 > 0.001f ? Com_Clamp(0.0f, 1.0f, DotProduct(ap, ab) / len2) : 0.0f;
+        tc = pa->ta + u * (pa->tb - pa->ta);
+        if (tc < p->spawnTime + 40 || tc > now)
+            continue;
+        VectorMA(pa->a, u, ab, q);
+        VectorSubtract(pos, q, off);
+        d = VectorLength(off);
+        if (d > R * 2.5f)
+            continue;
+        // out of the tunnel, quickly once the missile is by, and dragged a
+        // little after it
+        w = exp(-(d * d) / (R * R)) * (1.0f - exp(-(now - tc) / 120.0f));
+        if (d > 0.01f)
+            VectorMA(push, w * R * 0.6f / d, off, push);
+        if (len2 > 0.001f)
+            VectorMA(push, w * 14.0f / sqrt(len2), ab, push);
+    }
+    // two missiles through the same spot do not throw it twice as far
+    if (VectorLength(push) > 32.0f)
+        VectorScale(push, 32.0f / VectorLength(push), push);
+    VectorAdd(pos, push, pos);
+}
+
+typedef struct {
+    float depth;
+    int idx;
+    vec3_t pos;
+    float radius, alpha, rotation, heat, swirl;
+} smokeDrawn_t;
+
+static int Smoke_SortDrawn(const void* a, const void* b) {
+    float da = ((const smokeDrawn_t*)a)->depth;
+    float db = ((const smokeDrawn_t*)b)->depth;
+    return (da < db) - (da > db);
+}
+
 static void Smoke_BuildParticles(const trRefdef_t* refdef) {
-    static float order[SMOKE_MAX_PARTICLES][2];
+    static smokeDrawn_t drawn[SMOKE_MAX_PARTICLES];
+    int paths[SMOKE_MAX_PATHS], numPaths = 0;
     int i, n = 0, first;
     float* out;
 
@@ -2020,52 +2116,75 @@ static void Smoke_BuildParticles(const trRefdef_t* refdef) {
         smoke.numParticles--;
     }
 
+    // the missile paths that can still push a living puff
+    if (r_smokeInteraction->value > 0.0f) {
+        for (i = 0; i < SMOKE_MAX_PATHS; i++) {
+            const smokePath_t* pa = &smoke.paths[i];
+            if (pa->tb > 0 && pa->ta <= refdef->time && refdef->time - pa->tb < SMOKE_PATH_LIFE)
+                paths[numPaths++] = i;
+        }
+    }
+
     for (i = 0; i < smoke.numParticles; i++) {
         int idx = (first + i) % SMOKE_MAX_PARTICLES;
         const smokeParticle_t* p = &smoke.particles[idx];
         float age = (refdef->time - p->spawnTime) * 0.001f;
-        vec3_t pos, delta;
-        float radius, alpha, rotation, heat, swirl;
+        smokeDrawn_t* dr = &drawn[n];
+        vec3_t delta;
+        float x;
 
         if (age < 0.0f || age * 1000.0f >= p->life)
             continue;
-        Smoke_ParticleState(p, age, pos, &radius, &alpha, &rotation, &heat, &swirl);
+        Smoke_ParticleState(p, age, dr->pos, &dr->radius, &dr->alpha, &dr->rotation, &dr->heat, &dr->swirl);
+
+        // Old puffs are big and overlap four or five deep along the trail,
+        // which is most of the fill: as they age every other one fades out
+        // and its neighbour takes on the opacity of both.
+        x = age * 1000.0f / p->life;
+        if (x > 0.3f) {
+            float f = Com_Clamp(0.0f, 1.0f, (x - 0.3f) / 0.15f);
+            f = f * f * (3.0f - 2.0f * f);
+            if ((p->spawnTime / 25) & 1)
+                dr->alpha *= 1.0f - f;
+            else
+                dr->alpha += f * dr->alpha * (1.0f - dr->alpha);
+        }
+
         // at the end of its life a puff is at its largest and nearly
         // invisible: the most fill for the least smoke
-        if (alpha < 0.015f)
+        if (dr->alpha < 0.015f)
             continue;
-        VectorSubtract(pos, refdef->vieworg, delta);
-        order[n][0] = DotProduct(delta, refdef->viewaxis[0]);
-        if (order[n][0] < -radius * 2.0f)
+        if (numPaths)
+            Smoke_ParticlePush(p, p->emitter, refdef->time, paths, numPaths, dr->pos);
+        VectorSubtract(dr->pos, refdef->vieworg, delta);
+        dr->depth = DotProduct(delta, refdef->viewaxis[0]);
+        if (dr->depth < -dr->radius * 2.0f)
             continue;   // behind the camera
-        order[n][1] = (float)idx;
+        dr->idx = idx;
         n++;
     }
 
     // back to front
-    qsort(order, n, sizeof(order[0]), Smoke_SortDepth);
+    qsort(drawn, n, sizeof(drawn[0]), Smoke_SortDrawn);
 
     out = smoke.particleData;
     for (i = 0; i < n; i++) {
-        const smokeParticle_t* p = &smoke.particles[(int)order[i][1]];
+        const smokeDrawn_t* dr = &drawn[i];
+        const smokeParticle_t* p = &smoke.particles[dr->idx];
         float age = (refdef->time - p->spawnTime) * 0.001f;
-        vec3_t pos;
-        float radius, alpha, rotation, heat, swirl;
 
-        Smoke_ParticleState(p, age, pos, &radius, &alpha, &rotation, &heat, &swirl);
-
-        out[0] = pos[0];
-        out[1] = pos[1];
-        out[2] = pos[2];
-        out[3] = radius;
+        out[0] = dr->pos[0];
+        out[1] = dr->pos[1];
+        out[2] = dr->pos[2];
+        out[3] = dr->radius;
         out[4] = p->origin[0] / 140.0f + p->seed * 17.0f;
         out[5] = p->origin[1] / 140.0f + p->seed * 5.0f;
         out[6] = p->origin[2] / 140.0f;
-        out[7] = swirl;
+        out[7] = dr->swirl;
         out[8] = age / (p->life * 0.001f);
-        out[9] = alpha;
-        out[10] = rotation;
-        out[11] = heat;
+        out[9] = dr->alpha;
+        out[10] = dr->rotation;
+        out[11] = dr->heat;
         out[12] = age;
         out[13] = out[14] = out[15] = 0.0f;
         out += SMOKE_PARTICLE_TEXELS * 4;
@@ -2548,8 +2667,15 @@ static void Smoke_SmallBox(ivec4_t box, int divisor, ivec4_t small) {
     small[3] = MAX(1, box[3] / divisor);
 }
 
+#define SMOKE_SPAN_ROW 32
+#define SMOKE_MAX_SPANS 160
+typedef struct smokeSpans_s {
+    int numRows;
+    int x0[SMOKE_MAX_SPANS], x1[SMOKE_MAX_SPANS];   // pixels, x1 > x0 when the row has smoke
+} smokeSpans_t;
+
 // premultiplied smoke from the reduced resolution target over the scene
-static void Smoke_Composite(FBO_t* fbo, ivec4_t box, ivec4_t small) {
+static void Smoke_Composite(FBO_t* fbo, ivec4_t box, ivec4_t small, const smokeSpans_t* spans) {
     const smokeProgram_t* p = &smoke.compositeProgram;
 
     Smoke_Use(p);
@@ -2559,13 +2685,38 @@ static void Smoke_Composite(FBO_t* fbo, ivec4_t box, ivec4_t small) {
 
     FBO_Bind(fbo);
     qglViewport(box[0], box[1], box[2], box[3]);
-    qglScissor(box[0], box[1], box[2], box[3]);
     GL_State(GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA);
     GL_Cull(CT_TWO_SIDED);
 
     R_BindNullVao();
     qglBindVertexArray(smoke.vao);
-    qglDrawArrays(GL_TRIANGLES, 0, 3);
+    {
+        int r = 0;
+
+        // one draw per run of rows with about the same span
+        while (r < spans->numRows) {
+            int r1 = r + 1, x0 = spans->x0[r], x1 = spans->x1[r];
+
+            if (x1 <= x0) {
+                r++;
+                continue;
+            }
+            while (r1 < spans->numRows && spans->x1[r1] > spans->x0[r1] &&
+                   abs(spans->x0[r1] - x0) < 64 && abs(spans->x1[r1] - x1) < 64) {
+                x0 = MIN(x0, spans->x0[r1]);
+                x1 = MAX(x1, spans->x1[r1]);
+                r1++;
+            }
+            x0 = MAX(0, x0);
+            x1 = MIN(box[2], x1);
+            if (x1 > x0) {
+                int y0 = r * SMOKE_SPAN_ROW, y1 = MIN(box[3], r1 * SMOKE_SPAN_ROW);
+                qglScissor(box[0] + x0, box[1] + y0, x1 - x0, y1 - y0);
+                qglDrawArrays(GL_TRIANGLES, 0, 3);
+            }
+            r = r1;
+        }
+    }
     qglBindVertexArray(0);
     Smoke_Mark(ST_UPSAMPLE);
 }
@@ -2588,6 +2739,75 @@ static void Smoke_SetDlights(const smokeProgram_t* p) {
 }
 
 /*
+The pixels of the viewport a set of spheres can cover, from their clip space
+centres: lo/hi in normalised device coordinates.  Returns qfalse when one
+reaches the camera, and then all of the viewport may be covered.
+*/
+static void Smoke_RectClear(vec2_t lo, vec2_t hi) {
+    lo[0] = lo[1] = 1.0f;
+    hi[0] = hi[1] = -1.0f;
+}
+
+static qboolean Smoke_RectAddSphere(const mat4_t mvp, const vec3_t c, float r, vec2_t lo, vec2_t hi) {
+    float x = mvp[0] * c[0] + mvp[4] * c[1] + mvp[8] * c[2] + mvp[12];
+    float y = mvp[1] * c[0] + mvp[5] * c[1] + mvp[9] * c[2] + mvp[13];
+    float w = mvp[3] * c[0] + mvp[7] * c[1] + mvp[11] * c[2] + mvp[15];
+    float ex, ey;
+
+    if (w < r + 8.0f)
+        return w > -r ? qfalse : qtrue;   // behind the camera it covers nothing
+    ex = r * fabs(backEnd.viewParms.projectionMatrix[0]) / (w - r);
+    ey = r * fabs(backEnd.viewParms.projectionMatrix[5]) / (w - r);
+    lo[0] = MIN(lo[0], x / w - ex);
+    lo[1] = MIN(lo[1], y / w - ey);
+    hi[0] = MAX(hi[0], x / w + ex);
+    hi[1] = MAX(hi[1], y / w + ey);
+    return qtrue;
+}
+
+// the part of box (pixels) inside the rectangle lo..hi, grown by a margin
+// for filtering; qfalse when nothing is left
+static qboolean Smoke_RectToBox(const vec2_t lo, const vec2_t hi, const ivec4_t box, ivec4_t out) {
+    float x0 = Com_Clamp(-1.0f, 1.0f, lo[0]), x1 = Com_Clamp(-1.0f, 1.0f, hi[0]);
+    float y0 = Com_Clamp(-1.0f, 1.0f, lo[1]), y1 = Com_Clamp(-1.0f, 1.0f, hi[1]);
+
+    if (x1 <= x0 || y1 <= y0)
+        return qfalse;
+    out[0] = box[0] + MAX(0, (int)floor((x0 * 0.5f + 0.5f) * box[2]) - 4);
+    out[1] = box[1] + MAX(0, (int)floor((y0 * 0.5f + 0.5f) * box[3]) - 4);
+    out[2] = MIN(box[0] + box[2], box[0] + (int)ceil((x1 * 0.5f + 0.5f) * box[2]) + 4) - out[0];
+    out[3] = MIN(box[1] + box[3], box[1] + (int)ceil((y1 * 0.5f + 0.5f) * box[3]) + 4) - out[1];
+    return out[2] > 0 && out[3] > 0;
+}
+
+/*
+What the composite of cg_smoke 1 covers: a span of pixels per row of
+SMOKE_SPAN_ROW pixels, the union of the puffs' screen rectangles.  A trail
+across the screen is a thin diagonal band; one rectangle around it would be
+most of the screen.
+*/
+
+static void Smoke_SpansAdd(smokeSpans_t* sp, const ivec4_t box, const vec2_t lo, const vec2_t hi) {
+    int x0 = (int)floor((Com_Clamp(-1.0f, 1.0f, lo[0]) * 0.5f + 0.5f) * box[2]) - 2;
+    int x1 = (int)ceil((Com_Clamp(-1.0f, 1.0f, hi[0]) * 0.5f + 0.5f) * box[2]) + 2;
+    int y0 = (int)floor((Com_Clamp(-1.0f, 1.0f, lo[1]) * 0.5f + 0.5f) * box[3]) - 2;
+    int y1 = (int)ceil((Com_Clamp(-1.0f, 1.0f, hi[1]) * 0.5f + 0.5f) * box[3]) + 2;
+    int r;
+
+    if (x1 <= x0 || y1 <= y0)
+        return;
+    for (r = MAX(0, y0 / SMOKE_SPAN_ROW); r <= y1 / SMOKE_SPAN_ROW && r < sp->numRows; r++) {
+        if (sp->x1[r] <= sp->x0[r]) {
+            sp->x0[r] = x0;
+            sp->x1[r] = x1;
+        } else {
+            sp->x0[r] = MIN(sp->x0[r], x0);
+            sp->x1[r] = MAX(sp->x1[r], x1);
+        }
+    }
+}
+
+/*
 Particles go to a half resolution target first: smoke is soft, and the
 overlapping puffs of a busy fight would otherwise cost a lot of fill rate.
 */
@@ -2596,7 +2816,8 @@ static void Smoke_DrawParticles(FBO_t* fbo, ivec4_t box) {
     smokeLight_t light;
     mat4_t mvp;
     vec3_t right;
-    ivec4_t small;
+    ivec4_t small, rect;
+    static smokeSpans_t spans;
     const int divisor = 2;
 
     if (!smoke.frameNumParticles || !Smoke_EnsureColorTarget(divisor))
@@ -2611,6 +2832,45 @@ static void Smoke_DrawParticles(FBO_t* fbo, ivec4_t box) {
 
     Mat4Multiply(backEnd.viewParms.projectionMatrix, backEnd.viewParms.world.modelMatrix, mvp);
     Smoke_SetMat4(p, SU_MVP, mvp);
+
+    // Only the part of the screen the puffs can reach is drawn and put
+    // over the scene: on a multisampled HDR target even a full screen pass
+    // that leaves most pixels alone costs a tenth of a millisecond.
+    {
+        vec2_t lo, hi;
+        qboolean partial = qtrue;
+        int i;
+
+        Smoke_RectClear(lo, hi);
+        Com_Memset(&spans, 0, sizeof(spans));
+        spans.numRows = MIN(SMOKE_MAX_SPANS, (box[3] + SMOKE_SPAN_ROW - 1) / SMOKE_SPAN_ROW);
+        for (i = 0; i < smoke.frameNumParticles && partial; i++) {
+            const float* d = smoke.particleData + i * SMOKE_PARTICLE_TEXELS * 4;
+            vec2_t plo, phi;
+
+            // the corner of the quad (0.96 radius, turned), plus how far
+            // the curl noise can swirl it
+            Smoke_RectClear(plo, phi);
+            partial = Smoke_RectAddSphere(mvp, d, d[3] * 1.36f + d[7] * 1.8f, plo, phi);
+            if (!partial || phi[0] <= plo[0])
+                continue;
+            Smoke_SpansAdd(&spans, box, plo, phi);
+            lo[0] = MIN(lo[0], plo[0]);
+            lo[1] = MIN(lo[1], plo[1]);
+            hi[0] = MAX(hi[0], phi[0]);
+            hi[1] = MAX(hi[1], phi[1]);
+        }
+        if (partial && !Smoke_RectToBox(lo, hi, box, rect))
+            return;
+        if (!partial) {
+            // a puff around the camera: all of it
+            Com_Memcpy(rect, box, sizeof(ivec4_t));
+            for (i = 0; i < spans.numRows; i++) {
+                spans.x0[i] = 0;
+                spans.x1[i] = box[2];
+            }
+        }
+    }
     Smoke_ViewInfo(p);
     VectorScale(backEnd.viewParms.or.axis[1], -1.0f, right);
     Smoke_SetVec3(p, SU_VIEWRIGHT, right);
@@ -2629,7 +2889,10 @@ static void Smoke_DrawParticles(FBO_t* fbo, ivec4_t box) {
 
     FBO_Bind(&smoke.colorFbo);
     qglViewport(small[0], small[1], small[2], small[3]);
-    qglScissor(small[0], small[1], small[2], small[3]);
+    // the rectangle at this resolution, one texel more around it for the
+    // bilinear read back
+    qglScissor(MAX(small[0], rect[0] / divisor - 1), MAX(small[1], rect[1] / divisor - 1),
+               MIN(small[2], rect[2] / divisor + 3), MIN(small[3], rect[3] / divisor + 3));
     qglClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     qglClear(GL_COLOR_BUFFER_BIT);
     qglClearColor(0.0f, 0.0f, 0.0f, 1.0f);
@@ -2642,7 +2905,7 @@ static void Smoke_DrawParticles(FBO_t* fbo, ivec4_t box) {
     qglBindVertexArray(0);
     Smoke_Mark(ST_PARTICLES);
 
-    Smoke_Composite(fbo, box, small);
+    Smoke_Composite(fbo, box, small, &spans);
 }
 
 // what every compute pass needs to know about the grid

@@ -32,8 +32,9 @@ out vec4 out_Color;
 void main()
 {
 	out_Color = texture(u_TextureMap, u_EffectRect.xy + var_TexCoords * u_EffectRect.zw);
-	// most of the screen has no smoke: leave it without blending
-	if (out_Color.a < 1.0 / 1024.0)
+	// most of the screen has no smoke: leave it without blending (below 1/256
+	// the smoke changes the scene by less than a step of an 8 bit colour)
+	if (out_Color.a < 1.0 / 256.0)
 		discard;
 }
 
@@ -110,8 +111,9 @@ void main()
 	vec2 uv = u_EffectRect.xy + var_TexCoords * u_EffectRect.zw;
 	vec4 filtered = texture(u_TextureMap, uv);
 
-	// no smoke in any of the four texels: leave the pixel without blending
-	if (filtered.a < 1.0 / 1024.0)
+	// no visible smoke in any of the four texels: leave the pixel without
+	// blending, which is what costs on a multisampled HDR target
+	if (filtered.a < 1.0 / 256.0)
 		discard;
 
 	if (u_Blend.z <= 0.0)
