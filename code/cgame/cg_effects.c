@@ -1285,7 +1285,13 @@ static float CG_GoreLevelScale(void) {
     return cg_gore.integer >= 2 ? 1.0f : 0.45f;
 }
 
-/* Sprites are not lit: darken the blood in dark places once, at spawn. */
+/*
+Sprites are not lit: darken the blood in dark places once, at spawn.
+FX-25: the sprites and marks of cg_goreQuality 0 (or a renderer without
+liquid gore) take the light of the place as it is, down to near black in
+the dark, like the liquid stains; the liquid gore (which lights itself and
+only tints its mist with this) keeps a floor.
+*/
 static float CG_GoreLight(const vec3_t origin) {
     vec3_t ambient, directed, dir;
     float light;
@@ -1294,6 +1300,9 @@ static float CG_GoreLight(const vec3_t origin) {
         return 1.0f;
     }
     light = (ambient[0] + ambient[1] + ambient[2] + 0.5f * (directed[0] + directed[1] + directed[2])) / (3.0f * 160.0f);
+    if (!CG_GoreFluidOn()) {
+        return light < 0.03f ? 0.03f : light > 1.0f ? 1.0f : light;
+    }
     if (light < 0.65f) {
         light = 0.65f;
     } else if (light > 1.0f) {

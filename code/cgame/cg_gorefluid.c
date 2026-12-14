@@ -109,6 +109,7 @@ typedef struct {
     int seed;
     int markKind;       // GORE_STAIN_*, or -1: no stain
     qboolean dripped;
+    qboolean soaked;    // stuck: it has left its blood as a stain (CG_GoreSoak)
     int fadeStart;      // budget: taken back, it shrinks away from here (0: no)
     float trail;        // stuck on a wall: how far it has run since its last trail mark
     float probe;        // stuck: how far it has moved since it last looked for an edge
@@ -670,6 +671,18 @@ static void CG_GoreFluidStuck(gfDrop_t* d, float dt) {
         CG_GoreFluidKill(d);
         return;
     }
+    // FX-25: from 30% of its life it soaks into the surface (it shrinks,
+    // CG_GoreFluidDraw): on a floor or a ceiling its blood stays there as a
+    // stain as thick and as big as the blob, which spreads while the blob
+    // goes (on a wall it runs on, leaving its blood in its trail)
+    if (!d->soaked && (d->normal[2] > 0.7f || d->normal[2] < -0.7f) && cg.time - d->stateTime >= d->life * 3 / 10 &&
+        !d->fadeStart) {
+        d->soaked = qtrue;
+        if (d->radius >= 0.9f) {
+            VectorMA(d->pos, -0.3f * d->radius, d->normal, a);
+            CG_GoreSoak(a, d->normal, d->radius * (d->kind == FLUID_LUMP ? 1.25f : 1.45f), d->light, d->life * 7 / 10);
+        }
+    }
 
     // how flat it ends up: a puddle on a floor, a bead on a wall, hanging
     // from a ceiling; a spring gets it there, so it wobbles
@@ -761,7 +774,7 @@ static void CG_GoreFluidStuck(gfDrop_t* d, float dt) {
                 if (d->trail > (1.0f + d->radius) * apart) {
                     d->trail = 0.0f;
                     // the light it had when it was thrown: no new sample a mark
-                    CG_GoreFluidMarkLit(d->pos, d->normal, d->radius * (0.9f + 0.3f * random()), GORE_STAIN_DROP, d->light);
+                    CG_GoreFluidMarkLit(d->pos, d->normal, d->radius * (0.9f + 0.3f * random()), GORE_STAIN_TRAIL, d->light);
                     d->radius *= apart > 1.0f ? (float)pow(0.985f, apart) : 0.985f;
                 }
             }
@@ -1017,37 +1030,51 @@ void CG_GoreFluidMist(const vec3_t origin, float radius, float density, float li
 }
 
 /*
-A stain for the renderer's stain layer: the surface at `origin` with
-`normal`, half extents `u`, `v` along it, the stain's texture coordinates
+A stain for the renderer's stain layer, kept there in `slot` (0..2047) from
+frame to frame until it changes: the surface at `origin` with `normal`,
+half extents `u`, `v` along it, the stain's texture coordinates
 uv = offset + scale * (-1..1) over them, its shape `shader`, wetness (gloss)
 0..1, thickness 0..2 and dryness (colour) 0..1; drain: for a run down a
-wall how far it has drained from the top (0..1), -1 for anything else.
+wall 1 + how far it has drained from the top (0..1), for a wall splat that
+drains into its runs -(1 + the same), else 0. Thickness 0 frees the slot.
 */
-void CG_GoreFluidWet(qhandle_t shader, const vec3_t origin, const vec3_t normal, const vec3_t u, const vec3_t v,
-                     const float* uvOffset, const float* uvScale, float wetness, float thickness, float dryness,
-                     float drain) {
+void CG_GoreFluidWet(int slot, qhandle_t shader, const vec3_t origin, const vec3_t normal, const vec3_t u, const vec3_t v,
+                     const float* uvOffset, const float* uvScale, const byte* bytes, float drain) {
     refEntity_t re;
 
-    if (thickness <= 0.01f || !shader) {
-        return;
-    }
     memset(&re, 0, sizeof(re));
     re.reType = RT_FLUID;
     re.frame = FLUID_WET;
-    re.customShader = shader;
-    VectorCopy(origin, re.origin);
-    VectorCopy(normal, re.axis[0]);
-    VectorCopy(u, re.axis[1]);
-    VectorCopy(v, re.axis[2]);
-    re.oldorigin[0] = uvOffset[0];
-    re.oldorigin[1] = uvOffset[1];
-    re.shaderTexCoord[0] = uvScale[0];
-    re.shaderTexCoord[1] = uvScale[1];
-    re.shaderRGBA[3] = (byte)(255.0f * (wetness > 1.0f ? 1.0f : wetness < 0.0f ? 0.0f : wetness));
-    re.shaderRGBA[0] = (byte)(127.5f * (thickness > 2.0f ? 2.0f : thickness));
-    re.shaderRGBA[1] = (byte)(255.0f * (dryness > 1.0f ? 1.0f : dryness < 0.0f ? 0.0f : dryness));
-    re.radius = (float)sqrt(VectorLengthSquared(u) + VectorLengthSquared(v));
-    re.width = drain >= 0.0f ? 1.0f + drain : 0.0f;
+    re.skinNum = slot;
+    re.radius = 1.0f;
+    if (bytes && bytes[0] && shader) {
+        re.customShader = shader;
+        VectorCopy(origin, re.origin);
+        VectorCopy(normal, re.axis[0]);
+        VectorCopy(u, re.axis[1]);
+        VectorCopy(v, re.axis[2]);
+        re.oldorigin[0] = uvOffset[0];
+        re.oldorigin[1] = uvOffset[1];
+        re.shaderTexCoord[0] = uvScale[0];
+        re.shaderTexCoord[1] = uvScale[1];
+        re.shaderRGBA[0] = bytes[0];  // thickness * 127.5
+        re.shaderRGBA[1] = bytes[1];  // dryness
+        re.shaderRGBA[3] = bytes[2];  // wetness
+        re.radius = (float)sqrt(VectorLengthSquared(u) + VectorLengthSquared(v));
+        re.width = drain;
+    }
+    trap_R_AddRefEntityToScene(&re);
+}
+
+/* The renderer draws the stain layer it keeps in this scene; clear: forget it all first. */
+void CG_GoreFluidWetScene(qboolean clear) {
+    refEntity_t re;
+
+    memset(&re, 0, sizeof(re));
+    re.reType = RT_FLUID;
+    re.frame = FLUID_WET_SCENE;
+    re.radius = 1.0f;
+    re.oldframe = clear ? 1 : 0;
     trap_R_AddRefEntityToScene(&re);
 }
 

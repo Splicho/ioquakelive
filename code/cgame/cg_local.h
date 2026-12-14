@@ -2285,6 +2285,7 @@ void CG_GoreDrop(const vec3_t origin, const vec3_t velocity, float radius, float
 #define GORE_STAIN_DROP 0
 #define GORE_STAIN_CHUNK 1
 #define GORE_STAIN_POOL 2
+#define GORE_STAIN_TRAIL 3  // what a blob of liquid blood leaves running down a wall: as thick as the blob
 void CG_GoreStainRegister(void);
 void CG_GoreStainClear(void);
 int CG_GoreMarkFlags(void);
@@ -2313,9 +2314,10 @@ void CG_GoreFluidSpawn(const vec3_t origin, const vec3_t velocity, float radius,
                        int startTime);
 void CG_AddGoreFluid(void);
 void CG_GoreFluidMist(const vec3_t origin, float radius, float density, float light, float age, int seed, qboolean water);
-void CG_GoreFluidWet(qhandle_t shader, const vec3_t origin, const vec3_t normal, const vec3_t u, const vec3_t v,
-                     const float* uvOffset, const float* uvScale, float wetness, float thickness, float dryness,
-                     float drain);
+void CG_GoreFluidWet(int slot, qhandle_t shader, const vec3_t origin, const vec3_t normal, const vec3_t u, const vec3_t v,
+                     const float* uvOffset, const float* uvScale, const byte* bytes, float drain);
+void CG_GoreFluidWetScene(qboolean clear);
+void CG_GoreSoak(const vec3_t origin, const vec3_t normal, float radius, float light, int growTime);
 
 // cg_shockwave.c
 void CG_ShockwaveImpact(int weapon, const vec3_t origin, const vec3_t dir);

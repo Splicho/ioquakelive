@@ -91,15 +91,15 @@ gore/drop
 	}
 }
 
+// FX-25: the stains multiply the surface (see the FX-16 note below)
 gore/mark1
 {
 	nopicmip
 	polygonOffset
 	{
 		clampmap gfx/gore/mark1.png
-		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		blendFunc GL_ZERO GL_ONE_MINUS_SRC_COLOR
 		rgbGen vertex
-		alphaGen vertex
 	}
 }
 
@@ -109,15 +109,17 @@ gore/mark2
 	polygonOffset
 	{
 		clampmap gfx/gore/mark2.png
-		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		blendFunc GL_ZERO GL_ONE_MINUS_SRC_COLOR
 		rgbGen vertex
-		alphaGen vertex
 	}
 }
 
 // FX-16: stains, runs down walls, pools, blood in water (cg_goreMarkTime,
 // cg_goreRun, cg_goreWater). Splats keep the decal sort so they always lie
 // over the runs, beads and pools under them (lower sorts draw first).
+// FX-25: the stains multiply the surface under them (their textures hold
+// what one layer takes away, the vertex colour scales it and fades it), so
+// they are lit by it: dark in the dark, lightmap and dynamic lights and all.
 
 gore/splat1
 {
@@ -125,9 +127,8 @@ gore/splat1
 	polygonOffset
 	{
 		clampmap gfx/gore/splat1.png
-		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		blendFunc GL_ZERO GL_ONE_MINUS_SRC_COLOR
 		rgbGen vertex
-		alphaGen vertex
 	}
 }
 
@@ -137,9 +138,8 @@ gore/splat2
 	polygonOffset
 	{
 		clampmap gfx/gore/splat2.png
-		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		blendFunc GL_ZERO GL_ONE_MINUS_SRC_COLOR
 		rgbGen vertex
-		alphaGen vertex
 	}
 }
 
@@ -149,9 +149,8 @@ gore/splat3
 	polygonOffset
 	{
 		clampmap gfx/gore/splat3.png
-		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		blendFunc GL_ZERO GL_ONE_MINUS_SRC_COLOR
 		rgbGen vertex
-		alphaGen vertex
 	}
 }
 
@@ -161,9 +160,8 @@ gore/splat4
 	polygonOffset
 	{
 		clampmap gfx/gore/splat4.png
-		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		blendFunc GL_ZERO GL_ONE_MINUS_SRC_COLOR
 		rgbGen vertex
-		alphaGen vertex
 	}
 }
 
@@ -174,9 +172,8 @@ gore/streak1
 	sort 3.5
 	{
 		clampmap gfx/gore/streak1.png
-		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		blendFunc GL_ZERO GL_ONE_MINUS_SRC_COLOR
 		rgbGen vertex
-		alphaGen vertex
 	}
 }
 
@@ -187,9 +184,8 @@ gore/streak2
 	sort 3.5
 	{
 		clampmap gfx/gore/streak2.png
-		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		blendFunc GL_ZERO GL_ONE_MINUS_SRC_COLOR
 		rgbGen vertex
-		alphaGen vertex
 	}
 }
 
@@ -200,9 +196,8 @@ gore/streak3
 	sort 3.5
 	{
 		clampmap gfx/gore/streak3.png
-		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		blendFunc GL_ZERO GL_ONE_MINUS_SRC_COLOR
 		rgbGen vertex
-		alphaGen vertex
 	}
 }
 
@@ -213,9 +208,8 @@ gore/bead
 	sort 3.6
 	{
 		clampmap gfx/gore/bead.png
-		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		blendFunc GL_ZERO GL_ONE_MINUS_SRC_COLOR
 		rgbGen vertex
-		alphaGen vertex
 	}
 }
 
@@ -226,9 +220,8 @@ gore/puddle1
 	sort 3.4
 	{
 		clampmap gfx/gore/puddle1.png
-		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		blendFunc GL_ZERO GL_ONE_MINUS_SRC_COLOR
 		rgbGen vertex
-		alphaGen vertex
 	}
 }
 
@@ -239,9 +232,8 @@ gore/puddle2
 	sort 3.4
 	{
 		clampmap gfx/gore/puddle2.png
-		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		blendFunc GL_ZERO GL_ONE_MINUS_SRC_COLOR
 		rgbGen vertex
-		alphaGen vertex
 	}
 }
 

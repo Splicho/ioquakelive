@@ -130,7 +130,12 @@ typedef enum {
     // the stain whose first stage alpha is its shape, shaderTexCoord: uv
     // scale and oldorigin xy: uv offset (uv = offset + scale * [-1..1]),
     // shaderRGBA[3]: wetness, [0]: thickness (0..2), [1]: dryness, width:
-    // runs down a wall 1 + how far they have drained from the top (0..1).
+    // runs down a wall 1 + how far they have drained from the top (0..1),
+    // wall splats -(1 + the same), else 0.  The renderer keeps the wet films
+    // from frame to frame (r_fluidCaps & 2): skinNum is the film's slot
+    // (0..2047) and only what changed is sent, thickness 0 frees the slot.
+    // FLUID_WET_SCENE (radius 1): draw the kept films in this scene;
+    // oldframe 1: forget them all first.
     RT_FLUID,
 
     RT_MAX_REF_ENTITY_TYPE
@@ -141,6 +146,7 @@ typedef enum {
 #define FLUID_LUMP 1
 #define FLUID_MIST 2
 #define FLUID_WET 3
+#define FLUID_WET_SCENE 4
 
 typedef struct {
     refEntityType_t reType;

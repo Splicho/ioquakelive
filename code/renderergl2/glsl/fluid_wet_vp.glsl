@@ -2,8 +2,9 @@
 // stain's plane, a little larger and lifted off it; the fragment shader
 // finds the real surface under each pixel from the depth.
 
-uniform sampler2D u_Data;   // 5 texels per film, see R_FluidAddEntity
-uniform int u_First;
+uniform sampler2D u_Data;   // 5 texels per film (a row a slot), see R_FluidAddEntity
+uniform sampler2D u_Order;  // the slots of the live films, grouped by shape
+uniform int u_First;        // where this shape's films start in u_Order
 
 // the film's data, read here once instead of in every fragment
 flat out vec4 var_Center;   // centre, dryness
@@ -15,7 +16,7 @@ flat out vec2 var_Len2;     // squared lengths of u and v
 
 void main()
 {
-	int id = u_First + gl_VertexID / 6;
+	int id = int(texelFetch(u_Order, ivec2(u_First + gl_VertexID / 6, 0), 0).r);
 	int corner = gl_VertexID - (gl_VertexID / 6) * 6;
 
 	vec4 d0 = texelFetch(u_Data, ivec2(0, id), 0);

@@ -18,6 +18,11 @@ into content/pak01 so it ends up in pak01.pk3:
   models/gore/corpse.png       dark grey corpse shell (left) and raw torn meat (right)
   models/gore/corpse_n.png     its normal map (plate seams, scratches, meat fibres)
   models/gore/corpse_s.png     its specular map: dull shell, wet glossy meat
+  (the blood's colour: dark, not very saturated red; FX-25. The stain
+  shapes (mark, splat, streak, bead, puddle) store in rgb how much of the
+  surface one layer takes away, premultiplied by their alpha: the shaders
+  multiply the surface, so cg_goreQuality 0 stains are lit by it; the liquid
+  gore reads only their alpha)
   gfx/gore/mist.png            soft blood mist puff
   gfx/gore/drop.png            blood droplet
   gfx/gore/mark1.png           blood splats for floors and walls
@@ -518,7 +523,7 @@ def make_mist(path):
     n = noise2d(rng, size, size, 4, wrap_x=False)
     a = np.clip(1 - rr, 0, 1) ** 1.5 * (0.55 + 0.9 * n)
     a = np.clip(a, 0, 1) * 255
-    col = np.stack([np.full_like(a, 150), np.full_like(a, 10), np.full_like(a, 12), a], axis=-1)
+    col = np.stack([np.full_like(a, 110), np.full_like(a, 30), np.full_like(a, 28), a], axis=-1)
     save_rgba(path, col)
 
 
@@ -529,9 +534,9 @@ def make_drop(path):
     rr = np.sqrt(xx * xx + yy * yy)
     a = np.clip((0.85 - rr) * 6, 0, 1) * 255
     hl = np.clip(1 - np.sqrt((xx + 0.3) ** 2 + (yy + 0.3) ** 2) * 4, 0, 1)
-    r = 125 + 110 * hl
-    g = 5 + 90 * hl
-    b = 8 + 90 * hl
+    r = 96 + 110 * hl
+    g = 24 + 90 * hl
+    b = 22 + 90 * hl
     save_rgba(path, np.stack([r, g, b, a], axis=-1))
 
 
@@ -561,11 +566,11 @@ def make_mark(path, seed):
     # edge fade so the clamped decal never shows a square border
     edge = np.clip((1 - np.maximum(np.abs(xx), np.abs(yy))) * 12, 0, 1)
     a = a * edge
-    r = 80 + 40 * n
-    g = 3 + 8 * n
-    b = 5 + 8 * n
+    r = 64 + 30 * n
+    g = 20 + 8 * n
+    b = 19 + 8 * n
     alpha = a * (200 + 55 * n)
-    save_rgba(path, np.stack([r, g, b, alpha], axis=-1))
+    save_rgba(path, _absorb(np.stack([r, g, b, alpha], axis=-1)))
 
 
 def _grid(w, h):
@@ -605,10 +610,21 @@ def _blood(rng, f, px, alpha_in=0.93):
     rim = np.exp(-np.maximum(sd, 0) / (1.6 * px))  # 1 at the outline, 0 inside
     n = noise2d(rng, w, h, 4, wrap_x=False)
     a = edge * (alpha_in + (1 - alpha_in) * rim) * (0.94 + 0.06 * n)
-    r = (100 + 34 * n) * (1 - 0.14 * rim)
-    g = (4 + 7 * n) * (1 - 0.1 * rim) + 2 * rim
-    b = (6 + 7 * n) * (1 - 0.1 * rim) + 1 * rim
+    r = (70 + 20 * n) * (1 - 0.12 * rim)
+    g = (22 + 8 * n) * (1 - 0.1 * rim) + 2 * rim
+    b = (20 + 8 * n) * (1 - 0.1 * rim) + 1 * rim
     return np.stack([r, g, b, a * 255], axis=-1)
+
+
+def _absorb(col):
+    """FX-25: a stain texture keeps its shape in the alpha (the liquid gore
+    reads only that) and in rgb how much of the surface it takes away,
+    premultiplied: the blood's colour is what one layer lets through, so the
+    stain is lit by the surface under it (gore.shader multiplies it)."""
+    a = col[..., 3:4] / 255.0
+    out = col.copy()
+    out[..., :3] = (255.0 - col[..., :3]) * a
+    return out
 
 
 def _border(xx, yy, margin=0.06):
@@ -651,7 +667,7 @@ def make_splat(path, seed):
                                      (cx - math.cos(ang) * r * 2.6, cy - math.sin(ang) * r * 2.6, r * 0.35)])
     col = _blood(rng, f, 2.0)
     col[..., 3] *= _border(xx, yy)
-    save_rgba(path, col)
+    save_rgba(path, _absorb(col))
 
 
 def make_streak(path, seed):
@@ -675,7 +691,7 @@ def make_streak(path, seed):
     f = np.exp((width - d) * 3.0)  # 1 at the edge, the same as a metaball
     col = _blood(rng, f, 1.2, alpha_in=0.95)
     col[..., 3] *= np.clip((0.985 - t) * 80, 0, 1) * np.clip((1 - np.abs(xx)) * 8, 0, 1)
-    save_rgba(path, col)
+    save_rgba(path, _absorb(col))
 
 
 def make_bead(path):
@@ -687,7 +703,7 @@ def make_bead(path):
     f = _metaballs(wx, wy, [(0, 0.12, 0.42), (0, -0.22, 0.28), (0, -0.45, 0.16)])
     col = _blood(rng, f, 1.5, alpha_in=0.95)
     col[..., 3] *= _border(xx, yy, 0.1)
-    save_rgba(path, col)
+    save_rgba(path, _absorb(col))
 
 
 def make_puddle(path, seed):
@@ -703,7 +719,7 @@ def make_puddle(path, seed):
     f = _metaballs(wx, wy, balls)
     col = _blood(rng, f, 3.0, alpha_in=0.93)
     col[..., 3] *= _border(xx, yy)
-    save_rgba(path, col)
+    save_rgba(path, _absorb(col))
 
 
 def make_dye(path):
