@@ -2298,6 +2298,8 @@ qboolean CG_GoreWaterEntry(const vec3_t from, const vec3_t to, vec3_t surface);
 qboolean CG_GoreUnderWater(const vec3_t p);
 void CG_AddGoreStains(void);
 void CG_GoreFluidMark(const vec3_t origin, const vec3_t normal, float radius, int kind);
+void CG_GoreFluidMarkLit(const vec3_t origin, const vec3_t normal, float radius, int kind, float light);
+int CG_GoreNextBit(const unsigned int* bits, int words, int i);
 
 // cg_gorefluid.c
 qboolean CG_GoreFluidOn(void);

@@ -1373,6 +1373,13 @@ void CG_GoreFluidMark(const vec3_t origin, const vec3_t normal, float radius, in
     CG_GoreMark(origin, normal, radius, kind);
 }
 
+/* The same with a light already known (a drop's trail: no sample a mark). */
+void CG_GoreFluidMarkLit(const vec3_t origin, const vec3_t normal, float radius, int kind, float light) {
+    if (goreMedia.marks[0]) {
+        CG_GoreStainMark(goreMedia.marks[rand() & 1], origin, normal, radius, light, kind);
+    }
+}
+
 /* kind: GORE_STAIN_DROP, _CHUNK or _POOL; how it stains, runs and drips is in cg_gorestain.c */
 static void CG_GoreMark(const vec3_t origin, const vec3_t normal, float radius, int kind) {
     vec3_t point;
