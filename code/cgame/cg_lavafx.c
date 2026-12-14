@@ -23,17 +23,25 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 /*
 Bubbling lava and slime (r_lava 2 and 3 of the OpenGL 2 renderer).
 
-The renderer draws domes that grow on a fixed grid of the pools and burst
-(renderergl2/glsl/lava_common.glsl, Bubbles()).  This file replays the same
-schedule, from the same integer hash and the same grid, so that at the
-moment a dome bursts near the view:
+The renderer draws domes that swell on two grids of the pools (small quick
+ones, big slow ones, grouped in clusters) and burst (renderergl2/glsl/
+lava_common.glsl, LavaBubbleCell()).  This file replays the same schedule,
+from the same integer hash and the same grids, so that at the moment a dome
+bursts near the view:
 
-  cg_lavaBubbles   it throws glowing droplets out of it and flashes a small
-                   light (1, default)
+  cg_lavaBubbles   it throws droplets on short arcs out of it (lava: glowing,
+                   cooling to dark; slime: of its colour), lava also sparks
+                   and a puff of smoke from the big ones, and a short flash
+                   of light (1, default; 2 prints the cost every 2 s, 3 also
+                   each burst near the view)
   cg_lavaLights    the lava lights what is round it: a few warm, slowly
                    flickering lights over the lava nearest to the view (1)
 
-Both only act while r_lava is 2 or more.  The lava is found in the BSP by
+Both only act while r_lava is 2 or more.  Level of detail: a burst gets its
+droplets in proportion to its size on screen (none under 3 pixels, all of
+them over 10), sparks, smoke and light only close; bursts behind the view,
+outside it or out of the PVS get nothing, and a frame spends at most
+LFX_BUDGET particles, on the nearest bursts first.  The lava is found in the BSP by
 the contents of its shaders, like cg_ambient.c does; only pools (surfaces
 facing up) bubble.  Keep LFX_BUBBLE_*, LavaFx_Hash and the schedule in step
 with lava_common.glsl.
@@ -43,11 +51,15 @@ with lava_common.glsl.
 #include "cg_mem.h"
 #include "../qcommon/qfiles.h"
 #include "cg_fx_scripts.h"
+#include <time.h>
 
-#define LFX_BUBBLE_CELL 40.0f
-#define LFX_SLIME_CELL (LFX_BUBBLE_CELL * 0.6f)
-#define LFX_BUBBLE_SHARE 0.45f
-#define LFX_BUBBLE_BURST 0.82f
+#define LFX_BUBBLE_SMALL 18.0f
+#define LFX_BUBBLE_BIG 48.0f
+#define LFX_BUBBLE_CLUSTER 160.0f
+#define LFX_BUBBLE_BURST 0.86f
+#define LFX_SLIME_SCALE 0.75f
+#define LFX_BUDGET 90
+#define LFX_MAX_BURSTS 64
 
 #define LFX_MAX_CELLS 16384
 #define LFX_MAX_ANCHORS 2048
@@ -64,7 +76,13 @@ typedef struct {
     float rmax;
     byte slime;
     byte tint;          // index into lfxTints
+    byte big;
 } lfxCell_t;
+
+typedef struct {
+    const lfxCell_t* cell;
+    float dist, pixels;
+} lfxBurst_t;
 
 typedef struct {
     vec3_t org;
@@ -126,20 +144,33 @@ static float LavaFx_Unit16(unsigned int h) {
     return (float)(h & 0xffffu) * (1.0f / 65535.0f);
 }
 
-// Fills in the dome of a cell, or returns qfalse when the cell does not bubble.
-static qboolean LavaFx_Dome(int cx, int cy, float cellSize, lfxCell_t* c) {
-    unsigned int h = LavaFx_CellHash(cx, cy), h2, h3;
+// Fills in the bubble of a cell (LavaBubbleCell in lava_common.glsl), or
+// returns qfalse when the cell does not bubble.
+static qboolean LavaFx_Bubble(int cx, int cy, int layer, float cell, lfxCell_t* c) {
+    unsigned int h = LavaFx_Hash(LavaFx_CellHash(cx, cy) ^ (0x68e31da4u * (unsigned int)(layer + 1)));
+    unsigned int h2 = LavaFx_Hash(h);
+    unsigned int h3 = LavaFx_Hash(h2);
+    float cs, share;
+    int clx, cly;
 
-    if (LavaFx_Unit16(h) >= LFX_BUBBLE_SHARE) {
+    clx = (int)floor((cx + 0.5f) * cell / LFX_BUBBLE_CLUSTER);
+    cly = (int)floor((cy + 0.5f) * cell / LFX_BUBBLE_CLUSTER);
+    cs = LavaFx_Unit16(LavaFx_CellHash(clx + 7919, cly + 104729));
+    share = layer == 0 ? 0.03f + 0.32f * cs * cs : 0.02f + 0.14f * cs;
+    if (LavaFx_Unit16(h) >= share) {
         return qfalse;
     }
-    h2 = LavaFx_Hash(h);
-    h3 = LavaFx_Hash(h2);
-    c->period = 3.0f + 5.0f * LavaFx_Unit16(h2);
+    if (layer == 0) {
+        c->period = 1.3f + 1.7f * LavaFx_Unit16(h2);
+        c->rmax = cell * (0.16f + 0.2f * LavaFx_Unit16(h >> 16));
+    } else {
+        c->period = 3.5f + 5.5f * LavaFx_Unit16(h2);
+        c->rmax = cell * (0.2f + 0.18f * LavaFx_Unit16(h >> 16));
+    }
     c->phase = LavaFx_Unit16(h2 >> 16);
-    c->x = (cx + 0.5f + (LavaFx_Unit16(h3) - 0.5f) * 0.3f) * cellSize;
-    c->y = (cy + 0.5f + (LavaFx_Unit16(h3 >> 16) - 0.5f) * 0.3f) * cellSize;
-    c->rmax = cellSize * (0.12f + 0.26f * LavaFx_Unit16(h >> 16));
+    c->x = (cx + 0.5f + (LavaFx_Unit16(h3) - 0.5f) * 0.2f) * cell;
+    c->y = (cy + 0.5f + (LavaFx_Unit16(h3 >> 16) - 0.5f) * 0.2f) * cell;
+    c->big = (byte)layer;
     return qtrue;
 }
 
@@ -220,34 +251,37 @@ static void LavaFx_AddAnchor(const vec3_t org, qboolean slime, int tint) {
 
 // The bubbling cells and light anchors of one triangle facing up.
 static void LavaFx_AddTri(const float* a, const float* b, const float* c, qboolean slime, int tint) {
-    float cell = slime ? LFX_SLIME_CELL : LFX_BUBBLE_CELL;
     float mins[2], maxs[2], z;
-    int x0, x1, y0, y1, x, y, i;
+    int x0, x1, y0, y1, x, y, i, layer;
 
     for (i = 0; i < 2; i++) {
         mins[i] = MIN(a[i], MIN(b[i], c[i]));
         maxs[i] = MAX(a[i], MAX(b[i], c[i]));
     }
 
-    x0 = (int)floor(mins[0] / cell) - 1;
-    x1 = (int)floor(maxs[0] / cell) + 1;
-    y0 = (int)floor(mins[1] / cell) - 1;
-    y1 = (int)floor(maxs[1] / cell) + 1;
-    for (y = y0; y <= y1 && cells; y++) {
-        for (x = x0; x <= x1; x++) {
-            lfxCell_t d;
-            if (numCells >= LFX_MAX_CELLS || !LavaFx_Dome(x, y, cell, &d)) {
-                continue;
+    for (layer = 0; layer < 2 && cells; layer++) {
+        float cell = (layer ? LFX_BUBBLE_BIG : LFX_BUBBLE_SMALL) * (slime ? LFX_SLIME_SCALE : 1.0f);
+
+        x0 = (int)floor(mins[0] / cell) - 1;
+        x1 = (int)floor(maxs[0] / cell) + 1;
+        y0 = (int)floor(mins[1] / cell) - 1;
+        y1 = (int)floor(maxs[1] / cell) + 1;
+        for (y = y0; y <= y1; y++) {
+            for (x = x0; x <= x1; x++) {
+                lfxCell_t d;
+                if (numCells >= LFX_MAX_CELLS || !LavaFx_Bubble(x, y, layer, cell, &d)) {
+                    continue;
+                }
+                // the bubble's centre on this triangle: a cell shared by two
+                // triangles is taken by the one that holds the centre
+                if (!LavaFx_InTri(d.x, d.y, a, b, c, &z)) {
+                    continue;
+                }
+                d.z = z;
+                d.slime = (byte)slime;
+                d.tint = (byte)tint;
+                cells[numCells++] = d;
             }
-            // the dome's centre on this triangle: a cell shared by two
-            // triangles is taken by the one that holds the centre
-            if (!LavaFx_InTri(d.x, d.y, a, b, c, &z)) {
-                continue;
-            }
-            d.z = z;
-            d.slime = (byte)slime;
-            d.tint = (byte)tint;
-            cells[numCells++] = d;
         }
     }
 
@@ -404,16 +438,20 @@ static float LavaFx_Rand(void) {
     return (rand() & 0x7fff) / (float)0x7fff;
 }
 
-static void LavaFx_Splash(const lfxCell_t* c) {
+static int statBursts, statParticles, statCulled;
+
+// n droplets on short arcs out of a burst: glowing lava cooling to dark, or
+// slime of its colour
+static void LavaFx_Droplets(const lfxCell_t* c, int n) {
     fxParticleDef_t def;
     const float* tint = lfxTints[c->tint];
-    int n = 3 + (int)(c->rmax * (c->slime ? 0.3f : 0.45f)), i;
-    float strength = sqrt(c->rmax / 12.0f);
+    float strength = sqrt(c->rmax / 8.0f);
+    int i;
 
     for (i = 0; i < n; i++) {
         float ang = LavaFx_Rand() * 2.0f * M_PI;
-        float rad = c->rmax * 0.5f * sqrt(LavaFx_Rand());
-        float out = (25.0f + 55.0f * LavaFx_Rand()) * strength;
+        float rad = c->rmax * 0.6f * sqrt(LavaFx_Rand());
+        float out = (15.0f + 45.0f * LavaFx_Rand()) * strength;
 
         memset(&def, 0, sizeof(def));
         def.origin[0] = c->x + cos(ang) * rad;
@@ -421,33 +459,94 @@ static void LavaFx_Splash(const lfxCell_t* c) {
         def.origin[2] = c->z + 3.0f;
         def.velocity[0] = cos(ang) * out;
         def.velocity[1] = sin(ang) * out;
-        def.velocity[2] = (90.0f + 130.0f * LavaFx_Rand()) * strength * (c->slime ? 0.7f : 1.0f);
+        def.velocity[2] = (70.0f + 110.0f * LavaFx_Rand()) * strength * (c->slime ? 0.75f : 1.0f);
         if (c->slime) {
-            VectorScale(tint, 0.9f, def.color);
-            VectorScale(tint, 0.3f, def.endColor);
-            def.glow = 0.7f;
-            def.endGlow = 0.3f;
+            VectorScale(tint, 0.8f, def.color);
+            VectorScale(tint, 0.35f, def.endColor);
+            def.glow = 0.5f;
+            def.endGlow = 0.2f;
         } else {
-            VectorSet(def.color, 1.0f, 0.62f + 0.2f * LavaFx_Rand(), 0.2f);
-            VectorSet(def.endColor, 0.35f, 0.03f, 0.0f);
+            VectorSet(def.color, 1.0f, 0.55f + 0.25f * LavaFx_Rand(), 0.15f);
+            VectorSet(def.endColor, 0.12f, 0.03f, 0.02f);
             def.glow = 1.0f;
-            def.endGlow = 0.35f;
+            def.endGlow = 0.0f;
         }
-        def.color[3] = 1.4f;
+        def.color[3] = 1.3f;
         def.endColor[3] = 1.0f;
-        def.size = 0.6f + 0.9f * LavaFx_Rand();
-        def.endSize = def.size * 0.6f;
-        def.life = 0.45f + 0.6f * LavaFx_Rand();
-        def.fadeOut = 0.15f;
+        def.size = (0.5f + 0.9f * LavaFx_Rand()) * (c->big ? 1.4f : 1.0f);
+        def.endSize = def.size * 0.7f;
+        def.life = 0.4f + 0.5f * LavaFx_Rand();
+        def.fadeOut = 0.1f;
         def.alphaCurve = 1.0f;
-        def.gravity = 520.0f;
-        def.drag = 0.4f;
-        def.stretch = 0.025f;
-        def.minPixels = 1.5f;
+        def.gravity = 560.0f;
+        def.drag = 0.3f;
+        def.stretch = 0.02f;
+        def.minPixels = 1.2f;
         def.minPixelsDim = 0.6f;
         def.collide = 1.0f;
         CG_AmbientParticle(&def);
     }
+    statParticles += n;
+}
+
+// lava: fine sparks that shoot higher, and a puff of dark smoke from the big ones
+static void LavaFx_SparksSmoke(const lfxCell_t* c, int sparks, qboolean smoke) {
+    fxParticleDef_t def;
+    int i;
+
+    for (i = 0; i < sparks; i++) {
+        float ang = LavaFx_Rand() * 2.0f * M_PI;
+        memset(&def, 0, sizeof(def));
+        VectorSet(def.origin, c->x, c->y, c->z + 4.0f);
+        def.velocity[0] = cos(ang) * (20.0f + 60.0f * LavaFx_Rand());
+        def.velocity[1] = sin(ang) * (20.0f + 60.0f * LavaFx_Rand());
+        def.velocity[2] = 140.0f + 160.0f * LavaFx_Rand();
+        VectorSet(def.color, 1.0f, 0.8f, 0.4f);
+        VectorSet(def.endColor, 1.0f, 0.25f, 0.02f);
+        def.color[3] = 1.6f;
+        def.endColor[3] = 0.0f;
+        def.size = 0.35f + 0.3f * LavaFx_Rand();
+        def.endSize = def.size * 0.5f;
+        def.glow = def.endGlow = 1.0f;
+        def.life = 0.5f + 0.6f * LavaFx_Rand();
+        def.alphaCurve = 1.0f;
+        def.gravity = 260.0f;
+        def.drag = 0.8f;
+        def.stretch = 0.035f;
+        def.flicker = 0.4f;
+        def.flickerFreq = 23.0f;
+        def.minPixels = 1.0f;
+        def.minPixelsDim = 0.5f;
+        CG_AmbientParticle(&def);
+    }
+    statParticles += sparks;
+
+    if (smoke) {
+        memset(&def, 0, sizeof(def));
+        VectorSet(def.origin, c->x, c->y, c->z + 6.0f);
+        VectorSet(def.velocity, 0.0f, 0.0f, 18.0f + 10.0f * LavaFx_Rand());
+        VectorSet(def.color, 0.16f, 0.13f, 0.12f);
+        VectorSet(def.endColor, 0.1f, 0.09f, 0.09f);
+        def.color[3] = 0.45f;
+        def.endColor[3] = 0.0f;
+        def.size = c->rmax * 0.8f;
+        def.endSize = c->rmax * 2.6f;
+        def.life = 1.6f + 0.8f * LavaFx_Rand();
+        def.fadeIn = 0.15f;
+        def.alphaCurve = 1.5f;
+        def.gravity = -12.0f;
+        def.drag = 0.6f;
+        def.turbulence = 10.0f;
+        def.turbulenceFreq = 0.7f;
+        def.lit = 0.6f;
+        CG_AmbientParticle(&def);
+        statParticles++;
+    }
+}
+
+static int QDECL LavaFx_CompareBursts(const void* a, const void* b) {
+    float d = ((const lfxBurst_t*)a)->dist - ((const lfxBurst_t*)b)->dist;
+    return d < 0 ? -1 : d > 0 ? 1 : 0;
 }
 
 static void LavaFx_AddPulse(const lfxCell_t* c) {
@@ -460,34 +559,79 @@ static void LavaFx_AddPulse(const lfxCell_t* c) {
     }
     VectorSet(pulses[oldest].org, c->x, c->y, c->z + 12.0f);
     pulses[oldest].start = cg.time * 0.001f;
-    pulses[oldest].radius = 50.0f + c->rmax * 6.0f;
+    pulses[oldest].radius = 40.0f + c->rmax * 5.0f;
     pulses[oldest].tint = c->tint;
     pulses[oldest].slime = c->slime;
 }
 
 static void LavaFx_Bursts(double t) {
-    int i;
+    lfxBurst_t bursts[LFX_MAX_BURSTS];
+    int numBursts = 0, budget = LFX_BUDGET, i;
+    float tanX = tan(DEG2RAD(cg.refdef.fov_x * 0.5f));
+    float cosView = cos(DEG2RAD(MIN(cg.refdef.fov_x * 0.5f + 12.0f, 89.0f)));
+    float pxPerUnit = cg.refdef.width * 0.5f / MAX(tanX, 0.01f);
 
     if (t <= lastTime || t - lastTime > 0.5) {
         return;
     }
     for (i = 0; i < numCells; i++) {
         const lfxCell_t* c = &cells[i];
-        vec3_t d;
+        vec3_t d, org;
+        float dist, pixels;
         double k0, k1;
 
         if (c->slime && !r_lavaSlimeVm.integer) {
             continue;
         }
-        VectorSet(d, c->x - cg.refdef.vieworg[0], c->y - cg.refdef.vieworg[1], c->z - cg.refdef.vieworg[2]);
-        if (DotProduct(d, d) > LFX_SPLASH_RANGE * LFX_SPLASH_RANGE) {
-            continue;
-        }
         k0 = floor(lastTime / c->period + c->phase - LFX_BUBBLE_BURST);
         k1 = floor(t / c->period + c->phase - LFX_BUBBLE_BURST);
-        if (k1 > k0) {
-            LavaFx_Splash(c);
+        if (k1 <= k0) {
+            continue;
+        }
+        statBursts++;
+
+        // level of detail from its size on screen; nothing behind, outside
+        // the view or out of sight
+        VectorSet(org, c->x, c->y, c->z + 4.0f);
+        VectorSubtract(org, cg.refdef.vieworg, d);
+        dist = VectorLength(d);
+        pixels = dist > 1.0f ? c->rmax * pxPerUnit / dist : 1e6f;
+        if (dist > LFX_SPLASH_RANGE || pixels < 3.0f || DotProduct(d, cg.refdef.viewaxis[0]) < dist * cosView ||
+            !trap_R_inPVS(cg.refdef.vieworg, org)) {
+            statCulled++;
+            continue;
+        }
+        if (numBursts < LFX_MAX_BURSTS) {
+            bursts[numBursts].cell = c;
+            bursts[numBursts].dist = dist;
+            bursts[numBursts].pixels = pixels;
+            numBursts++;
+        }
+    }
+
+    // the nearest first, while the budget lasts; fewer droplets the smaller
+    // the burst is on screen, so nothing pops between the levels
+    qsort(bursts, numBursts, sizeof(bursts[0]), LavaFx_CompareBursts);
+    for (i = 0; i < numBursts && budget > 0; i++) {
+        const lfxCell_t* c = bursts[i].cell;
+        float near = Com_Clamp(0.0f, 1.0f, (bursts[i].pixels - 3.0f) / 7.0f);
+        int n = (int)((3.0f + c->rmax * (c->slime ? 0.35f : 0.5f)) * near + 0.5f);
+
+        n = MIN(MAX(n, 1), budget);
+        LavaFx_Droplets(c, n);
+        budget -= n;
+        if (!c->slime && near >= 1.0f && budget > 0) {
+            int sparks = MIN(c->big ? 5 : 2, budget);
+            qboolean smoke = c->big && budget > sparks;
+            LavaFx_SparksSmoke(c, sparks, smoke);
+            budget -= sparks + (smoke ? 1 : 0);
+        }
+        if (near >= 1.0f) {
             LavaFx_AddPulse(c);
+        }
+        if (cg_lavaBubbles.integer >= 3) {
+            CG_Printf("lava burst %s at %.0f %.0f %.0f, t %.3f, r %.1f, %.0f u, %.1f px\n", c->big ? "big" : "small", c->x, c->y, c->z, t,
+                      c->rmax, bursts[i].dist, bursts[i].pixels);
         }
     }
 }
@@ -535,7 +679,7 @@ static void LavaFx_Lights(double t) {
         float flicker = 0.82f + 0.1f * sin(t * 1.7 + ph) + 0.06f * sin(t * 4.3 + ph * 2.1) + 0.03f * sin(t * 11.0 + ph * 3.7);
         // fade with distance so lights coming and going are not seen
         float fade = 1.0f - Com_Clamp(0.0f, 1.0f, (bestD[i] - LFX_LIGHT_RANGE * 0.7f) / (LFX_LIGHT_RANGE * 0.3f));
-        float k = flicker * fade * (a->slime ? 0.6f : 1.0f);
+        float k = flicker * fade * (a->slime ? 0.3f : 1.0f);
         vec3_t org;
 
         VectorCopy(a->org, org);
@@ -559,8 +703,38 @@ static void LavaFx_Lights(double t) {
     }
 }
 
+static double LavaFx_Microseconds(void) {
+#ifndef Q3_VM
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1e6 + ts.tv_nsec * 1e-3;
+#else
+    return trap_Milliseconds() * 1000.0;
+#endif
+}
+
+// cg_lavaBubbles 2: what this file costs, every two seconds
+static void LavaFx_Stats(double us) {
+    static double sumUs;
+    static int frames, lastPrint;
+
+    sumUs += us;
+    frames++;
+    if (cg.time - lastPrint < 2000 && cg.time >= lastPrint) {
+        return;
+    }
+    if (frames > 0 && lastPrint) {
+        CG_Printf("lava fx: %.1f us/frame CPU, %i cells, %i bursts (%i culled), %i particles in %i frames\n", sumUs / frames, numCells,
+                  statBursts, statCulled, statParticles, frames);
+    }
+    sumUs = 0;
+    frames = 0;
+    statBursts = statCulled = statParticles = 0;
+    lastPrint = cg.time;
+}
+
 void CG_AddLavaFx(void) {
-    double t = cg.time * 0.001;
+    double t = cg.time * 0.001, t0;
 
     trap_Cvar_Update(&r_lavaVm);
     trap_Cvar_Update(&r_lavaSlimeVm);
@@ -579,6 +753,7 @@ void CG_AddLavaFx(void) {
         return;
     }
 
+    t0 = LavaFx_Microseconds();
     if (cg_lavaBubbles.integer) {
         LavaFx_Bursts(t);
     }
@@ -586,6 +761,9 @@ void CG_AddLavaFx(void) {
         LavaFx_Lights(t);
     }
     lastTime = t;
+    if (cg_lavaBubbles.integer >= 2) {
+        LavaFx_Stats(LavaFx_Microseconds() - t0);
+    }
 }
 
 void CG_LavaFxInit(void) {

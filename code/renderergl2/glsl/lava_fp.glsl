@@ -119,7 +119,7 @@ Floe LavaFloe(vec2 p, float px, float threshold)
 	// rough, clinkery relief
 	float lod = 1.0 - smoothstep(0.25, 0.7, px);
 	float rough = Fbm(p / 3.0 + id * 3.0, px / 3.0, 4) + 0.3 * lod * Noise(p / 1.3);
-	f.height = f.crust * (1.0 + 3.0 * rough + 1.0 * smoothstep(0.0, 0.3, edge)) * (1.0 - 0.7 * f.pores);
+	f.height = f.crust * smoothstep(gap, gap + 0.35, edge) * (1.0 + 3.0 * rough) * (1.0 - 0.7 * f.pores);
 	return f;
 }
 
@@ -135,6 +135,26 @@ Floe MixFloe(Floe a, Floe b, float w)
 }
 
 // ---------------------------------------------------------------------------
+
+// The two flow phases are only both needed while they cross-fade (w is 0 or
+// 1 for most of the cycle, and the same over the whole screen).
+float TexHeat2(vec2 a, vec2 b, float w)
+{
+	if (w <= 0.0)
+		return TexHeat(a);
+	if (w >= 1.0)
+		return TexHeat(b);
+	return mix(TexHeat(a), TexHeat(b), w);
+}
+
+Floe LavaFloe2(vec2 a, vec2 b, float px, float threshold, float w)
+{
+	if (w <= 0.0)
+		return LavaFloe(a, px, threshold);
+	if (w >= 1.0)
+		return LavaFloe(b, px, threshold);
+	return MixFloe(LavaFloe(a, px, threshold), LavaFloe(b, px, threshold), w);
+}
 
 // How close the bank or the bottom is under this pixel: 1 at the waterline,
 // 0 from some units of depth on (or without the prepass depth).
@@ -260,27 +280,23 @@ void main()
 	vec2 p0 = (toFlow * uv0) * stretch;
 	vec2 p1 = (toFlow * uv1) * stretch + vec2(37.0, 91.0);
 
-	Dome dm;
-	dm.height = 0.0;
-	dm.grad = vec2(0.0);
-	dm.skin = 0.0;
-	dm.open = 0.0;
-	dm.ring = 0.0;
+	Dome dm = NoDome();
+	float px = footprint * plate;  // world units per pixel
 
-	float shore = Shore(u_Params.y < 0.5 ? 14.0 : 9.0);
+	float shore = Shore(u_Params.y < 0.5 ? 14.0 : 4.0);
 
 	if (u_Params.y < 0.5)
 	{
 		// ------------------------------------------------------------- lava
 		// the original texture at its size and at three times it, turned, both
 		// carried by the flow; slow churn on top
-		float hA = mix(TexHeat(p0 * texScale), TexHeat(p1 * texScale), w);
-		float hB = mix(TexHeat(rot * p0 * texScale * 0.33 + 0.13), TexHeat(rot * p1 * texScale * 0.33 + 0.71), w);
+		float hA = TexHeat2(p0 * texScale, p1 * texScale, w);
+		float hB = TexHeat2(rot * p0 * texScale * 0.33 + 0.13, rot * p1 * texScale * 0.33 + 0.71, w);
 		float churn = Fbm(uv / 300.0 + vec2(t * 0.015, -t * 0.011) * speed, footprint * 6.0, 3);
 		float heat = clamp((hA * 0.62 + hB * 0.38) * (0.7 + 0.6 * churn), 0.0, 1.0);
 
 		if (mode >= 2 && steep < 0.5)
-			dm = Bubbles(uv, t, BUBBLE_CELL, BUBBLE_SHARE * (1.0 - fast));
+			dm = Bubbles(uv, t, 1.0, 1.0 - fast, px);
 
 		float Kmelt = mix(1110.0, 1520.0, pow(heat, 1.25)) + 90.0 * dm.open + 60.0 * dm.ring;
 
@@ -297,7 +313,7 @@ void main()
 			if (simOn > 0.5)
 				threshold = mix(0.6, 0.42, sim.r);
 			threshold -= 0.12 * shore;
-			fl = MixFloe(LavaFloe(p0, footprint * plate, threshold), LavaFloe(p1, footprint * plate, threshold), w);
+			fl = LavaFloe2(p0, p1, px, threshold, w);
 			fl.crust *= 1.0 - dm.open;
 		}
 		// the melt cools against the banks
@@ -308,14 +324,23 @@ void main()
 		float Kcrust = 680.0 + 250.0 * (1.0 - fl.inner) + 380.0 * fl.rim * fl.rim + 420.0 * fl.pores + 100.0 * heat;
 		Kmelt -= 90.0 * fl.inner * (1.0 - fl.crust);
 		float K = mix(Kmelt, Kcrust, fl.crust);
-		// a dome lifts a skin that glows through as it thins
-		K = mix(K, max(K, 1000.0 + 320.0 * dm.skin), step(0.001, dm.skin));
+		// a dome is wrapped in a skin of crust that stretches, mottles and
+		// glows through as it thins; the fold round its foot stays dark
+		float mottle = Noise(uv / 1.6 + 3.0) * 0.6 + Noise(uv / 0.7) * 0.4;
+		float Kskin = mix(1060.0, 1430.0, dm.skin) - 150.0 * mottle * (1.0 - dm.skin);
+		K = mix(K, Kskin, dm.cover);
+		float fold = smoothstep(0.8, 2.5, length(dm.grad)) * dm.cover;
+		K -= 120.0 * fold;
+		// the crown of a burst is a lip of fresh melt
+		K = max(K, mix(K, Kmelt + 40.0, dm.ring));
 		vec3 emit = Blackbody(K) * glow;
 
 		// ashy crust: rough, dark grey-brown, lit from above by the sky and
 		// from below by the melt round it
-		float heightU = fl.height + dm.height + heat * 0.6;
+		float heightU = fl.height + heat * 0.6;
 		vec3 Nb = BumpNormal(N * sign(dot(N, V) + 1e-4), pos, heightU);
+		// the domes: an exact slope rather than screen derivatives
+		Nb = normalize(Nb - vec3(dm.grad, 0.0) * (1.0 - steep));
 		float ash = Noise(uv / 6.0) * 0.6 + Noise(uv / 1.7) * 0.4;
 		vec3 albedo = mix(vec3(0.045, 0.04, 0.036), vec3(0.15, 0.135, 0.12), ash);
 		vec3 warm = Blackbody(1350.0) * glow;
@@ -323,8 +348,8 @@ void main()
 		float up = clamp(Nb.z * 0.6 + 0.4, 0.0, 1.0);
 		vec3 diffuse = albedo * (sky * up + warm * (0.04 + 0.12 * (1.0 - fl.inner)));
 
-		// the melt is glossy
-		float rough = mix(0.2, 0.85, fl.crust);
+		// the melt is glossy, the stretched skin of a dome even more
+		float rough = mix(mix(0.2, 0.85, fl.crust), 0.14, dm.cover);
 		vec3 Hh = normalize(V + normalize(vec3(0.3, 0.2, 1.0)));
 		float nh = max(dot(Nb, Hh), 0.0);
 		float a2 = rough * rough * rough * rough;
@@ -333,18 +358,18 @@ void main()
 		float fres = 0.04 + 0.96 * pow(1.0 - clamp(dot(Nb, V), 0.0, 1.0), 5.0);
 		vec3 spec = (sky * (ggx * 0.2 + 0.5) + warm * 0.03) * fres;
 
-		color = emit + diffuse * fl.crust * (1.0 - 0.8 * fl.rim) + spec * (1.0 - 0.7 * fl.rim * fl.crust);
+		color = emit + diffuse * max(fl.crust, dm.cover * (1.0 - dm.skin)) * (1.0 - 0.8 * fl.rim) + spec * (1.0 - 0.7 * fl.rim * fl.crust) * (1.0 + 2.0 * dm.cover);
 	}
 	else
 	{
 		// ------------------------------------------------------------ slime
-		float hA = mix(TexHeat(p0 * texScale), TexHeat(p1 * texScale), w);
-		float hB = mix(TexHeat(rot * p0 * texScale * 0.4 + 0.3), TexHeat(rot * p1 * texScale * 0.4 + 0.9), w);
+		float hA = TexHeat2(p0 * texScale, p1 * texScale, w);
+		float hB = TexHeat2(rot * p0 * texScale * 0.4 + 0.3, rot * p1 * texScale * 0.4 + 0.9, w);
 		float churn = Fbm(uv / 220.0 + vec2(t * 0.02, -t * 0.013) * speed, footprint * 4.0, 3);
 		float activity = clamp((hA * 0.55 + hB * 0.45) * (0.5 + churn), 0.0, 1.0);
 
 		if (mode >= 2 && steep < 0.5)
-			dm = Bubbles(uv, t, BUBBLE_CELL * 0.6, BUBBLE_SHARE * (1.0 - fast));
+			dm = Bubbles(uv, t, 0.75, 1.0 - fast, px);
 
 		// scum: dark film drifting in ragged patches that break up
 		Floe fl;
@@ -355,7 +380,7 @@ void main()
 		fl.height = 0.0;
 		if (look >= 2)
 		{
-			fl = MixFloe(LavaFloe(p0 * 0.8, footprint * plate, look >= 3 ? 0.5 : 0.58), LavaFloe(p1 * 0.8, footprint * plate, look >= 3 ? 0.5 : 0.58), w);
+			fl = LavaFloe2(p0 * 0.8, p1 * 0.8, px, look >= 3 ? 0.5 : 0.58, w);
 			fl.crust *= 1.0 - dm.open;
 		}
 
@@ -364,20 +389,22 @@ void main()
 		vec2 fid;
 		vec2 FF = Voronoi(uv / 2.2 + vec2(t * 0.05, 0.0) * speed, fid);
 		float cellsF = smoothstep(0.02, 0.25, FF.y - FF.x) * (1.0 - smoothstep(0.6, 1.2, footprint * plate / 2.2));
-		float foam = clamp(shore * 1.3 - 0.3 + (Noise(uv / 7.0 + t * 0.1) - 0.5) * 0.6, 0.0, 1.0);
-		foam = max(foam, dm.ring * 0.8);
+		float foam = clamp(shore * 1.2 - 0.45 + (Noise(uv / 7.0 + t * 0.1) - 0.5) * 0.5, 0.0, 1.0) * 0.85;
+		foam = max(foam, dm.ring * 0.45);
 		foam *= 0.55 + 0.45 * cellsF;
 		foam *= 1.0 - fl.crust * 0.5;
 
-		float heightU = fl.height * 0.4 + dm.height + activity * 0.8 + foam * 0.8 + (Noise(uv / 9.0 + t * 0.4) - 0.5) * 0.6;
+		float heightU = fl.height * 0.4 + activity * 0.8 + foam * 0.8 + (Noise(uv / 9.0 + t * 0.4) - 0.5) * 0.6;
 		vec3 Nb = BumpNormal(N * sign(dot(N, V) + 1e-4), pos, heightU);
+		Nb = normalize(Nb - vec3(dm.grad, 0.0) * (1.0 - steep));
 
 		vec3 tint = u_Tint.rgb;
 		// a sickly glow from inside a murky liquid, not heat
 		vec3 emit = tint * glow * (0.06 + 0.7 * activity * activity) * (1.0 - 0.9 * fl.crust) * (1.0 - 0.7 * foam);
-		emit += tint * glow * (dm.ring * 0.8 + dm.skin * 0.4);
+		// a dome is a film: the glow of the liquid shows through it
+		emit += tint * glow * (dm.ring * 0.12 + dm.cover * (0.15 + 0.35 * dm.skin));
 		// the scum glows faintly at its edges and pores
-		emit += tint * glow * 0.25 * fl.crust * (fl.pores + (1.0 - fl.inner) * 0.5);
+		emit += tint * glow * 0.06 * fl.crust * fl.pores;
 
 		vec3 murk = mix(vec3(0.05, 0.06, 0.03), tint * 0.22, 0.6);
 		vec3 albedo = mix(murk, vec3(0.08, 0.075, 0.04) * (0.6 + 0.8 * Noise(uv / 5.0)), fl.crust);
@@ -385,7 +412,7 @@ void main()
 		vec3 sky = vec3(0.12, 0.12, 0.13);
 		vec3 diffuse = albedo * (sky + tint * glow * 0.1);
 
-		float rough = mix(mix(0.1, 0.7, fl.crust), 0.5, foam);
+		float rough = mix(mix(mix(0.1, 0.7, fl.crust), 0.5, foam), 0.08, dm.cover);
 		vec3 Hh = normalize(V + vec3(0.0, 0.0, 1.0));
 		float nh = max(dot(Nb, Hh), 0.0);
 		float a2 = rough * rough * rough * rough;
@@ -394,8 +421,8 @@ void main()
 		float fres = 0.02 + 0.98 * pow(1.0 - clamp(dot(Nb, V), 0.0, 1.0), 5.0);
 		vec3 spec = (sky * 2.0 + tint * glow * 0.15) * (ggx * 0.2 + 0.5) * fres;
 
-		color = emit + diffuse + spec;
-		alpha = mix(u_Tint.a, 1.0, max(fl.crust, foam));
+		color = emit + diffuse + spec * (1.0 + 2.5 * dm.cover);
+		alpha = mix(u_Tint.a, 1.0, max(max(fl.crust, foam), dm.cover));
 	}
 
 	out_Color = vec4(SoftClip(color), alpha);
