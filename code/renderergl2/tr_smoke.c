@@ -417,13 +417,14 @@ typedef struct {
     int jacobi;       // pressure iterations per step on the half resolution grid
     int fineJacobi;   // then at full resolution, to put back the small eddies; 0
                       // projects straight from the coarse pressure
+    int lightDivisor; // resolution divisor of the light volume
     float history;    // weight of the history in temporal accumulation
 } smokeQuality_t;
 
 static const smokeQuality_t smokeQualities[3] = {
-    {{96, 96, 48}, 16.0f, 40, 24, 2, 6, 0, 0.85f},
-    {{128, 128, 64}, 12.0f, 56, 32, 2, 8, 0, 0.85f},
-    {{160, 160, 80}, 10.0f, 80, 48, 1, 12, 3, 0.8f},
+    {{96, 96, 48}, 16.0f, 40, 24, 2, 6, 0, 2, 0.85f},
+    {{128, 128, 64}, 12.0f, 56, 32, 2, 8, 0, 2, 0.85f},
+    {{160, 160, 80}, 10.0f, 80, 48, 1, 12, 3, 1, 0.8f},
 };
 
 // the compute passes, see smoke_sim_cp.glsl
@@ -600,7 +601,7 @@ void R_SmokeInit(void) {
     ri.Cvar_SetDescription(r_smokeCaps, "What missile smoke this renderer can draw: 0 classic only, 1 lit particles, 2 lit particles and volumetric.\nRead only; cg_smoke is clamped to it.");
 
     r_smokeVolumeQuality = ri.Cvar_Get("r_smokeVolumeQuality", "2", CVAR_ARCHIVE);
-    ri.Cvar_SetDescription(r_smokeVolumeQuality, "Quality preset of volumetric smoke (cg_smoke 2), 1 to 3.\n1: 96x96x48 grid of 16 units, 6 pressure iterations, 24 march steps (40 without r_smokeTemporal), half resolution.\n2: 128x128x64 grid of 12 units, 8 pressure iterations, 32 steps (56), half resolution.\n3: 160x160x80 grid of 10 units, 12 pressure iterations, 48 steps (80), full resolution.");
+    ri.Cvar_SetDescription(r_smokeVolumeQuality, "Quality preset of volumetric smoke (cg_smoke 2), 1 to 3.\n1: 96x96x48 grid of 16 units, 6 pressure iterations, 24 march steps (40 without r_smokeTemporal), half resolution.\n2: 128x128x64 grid of 12 units, 8 pressure iterations, 32 steps (56), half resolution.\n3: 160x160x80 grid of 10 units, 12 pressure iterations, 48 steps (80), full resolution.\nThe pressure is solved and the smoke lit on grids of half the resolution (in 3 the light is full resolution and the pressure is refined at it).");
     ri.Cvar_CheckRange(r_smokeVolumeQuality, 1, 3, qtrue);
 
     r_smokeOpacity = ri.Cvar_Get("r_smokeOpacity", "1", CVAR_ARCHIVE);
@@ -1123,8 +1124,10 @@ static qboolean Smoke_InitVolume(void) {
         smoke.coarseSize[i] = sq->size[i] / 2;
     smoke.curlTex = Smoke_NewTexture(GL_TEXTURE_3D, GL_NEAREST, GL_CLAMP_TO_EDGE);
     Smoke_Upload3D(smoke.curlTex, GL_RGBA16F, sq->size[0], sq->size[1], sq->size[2], GL_RGBA, GL_HALF_FLOAT, NULL);
+    // light changes slowly across the cloud: it can be coarser than the grid
     smoke.lightTex = Smoke_NewTexture(GL_TEXTURE_3D, GL_LINEAR, GL_CLAMP_TO_EDGE);
-    Smoke_Upload3D(smoke.lightTex, GL_RGBA16F, sq->size[0], sq->size[1], sq->size[2], GL_RGBA, GL_HALF_FLOAT, NULL);
+    Smoke_Upload3D(smoke.lightTex, GL_RGBA16F, sq->size[0] / sq->lightDivisor, sq->size[1] / sq->lightDivisor, sq->size[2] / sq->lightDivisor,
+                   GL_RGBA, GL_HALF_FLOAT, NULL);
 
     // the solid world, filled in brick by brick as the grid moves
     n = sq->size[0] * sq->size[1] * sq->size[2];
@@ -2805,9 +2808,17 @@ ray march reads it instead of working it out at every sample.
 static void Smoke_LightVolume(const smokeLight_t* light) {
     const smokeQuality_t* sq = &smokeQualities[smoke.quality];
     const smokeProgram_t* p = &smoke.simPrograms[SP_LIGHT];
+    int lmin[3], lmax[3], i, d = sq->lightDivisor;
 
     if (smoke.frameBoxMax[0] <= smoke.frameBoxMin[0])
         return;
+
+    // the cells of the light volume over the box, with one more around it
+    // for the trilinear reads at its edge
+    for (i = 0; i < 3; i++) {
+        lmin[i] = MAX(0, smoke.frameBoxMin[i] / d - 1);
+        lmax[i] = MIN(smoke.gridSize[i] / d, (smoke.frameBoxMax[i] + d - 1) / d + 1);
+    }
 
     Smoke_SimCommon(p);
     Smoke_ApplyLight(p, light);
@@ -2819,7 +2830,7 @@ static void Smoke_LightVolume(const smokeLight_t* light) {
     Smoke_BindTexture(STMU_SCALAR, GL_TEXTURE_3D, smoke.scalarTex[smoke.current]);
     Smoke_BindTexture(STMU_OBSTACLE, GL_TEXTURE_3D, smoke.obstacleTex);
     sBindImageTexture(4, smoke.lightTex, 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA16F);
-    Smoke_Dispatch(p, smoke.frameBoxMin, smoke.frameBoxMax, 4);
+    Smoke_Dispatch(p, lmin, lmax, 4);
     Smoke_Barrier();
     Smoke_Mark(ST_LIGHT);
 }

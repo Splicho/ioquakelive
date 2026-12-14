@@ -28,7 +28,8 @@
 //   PASS_LIGHT    once a frame: the light that reaches each voxel (light
 //                 grid, sun shadow and self-shadowing towards the dominant
 //                 light, dynamic lights, the missiles' motors), so the ray
-//                 march only has to read it back.
+//                 march only has to read it back.  The light volume can be
+//                 coarser than the grid (half the resolution by default).
 //
 // The grid follows the camera in steps of 8 voxels; u_Shift is how far it
 // moved since the previous step, so old contents are read from their new
@@ -617,8 +618,10 @@ void main()
 	if (any(greaterThanEqual(id, u_BoxMax)))
 		return;
 
+	// the light volume may be coarser than the grid: its cells are bigger
+	float cellSize = u_VoxelSize * float(u_GridSize.x) / float(imageSize(u_OutLight).x);
 	invSize = 1.0 / (vec3(u_GridSize) * u_VoxelSize);
-	vec3 pos = u_GridMin + (vec3(id) + 0.5) * u_VoxelSize;
+	vec3 pos = u_GridMin + (vec3(id) + 0.5) * cellSize;
 	vec3 viewDir = normalize(pos - u_ViewOrigin);
 
 	vec3 ambient, direct = vec3(0.0);
