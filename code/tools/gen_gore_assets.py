@@ -433,22 +433,22 @@ def make_corpse_textures(base_path):
     seam = ((np.abs(((xx + 6 * n2 * 8) % 32) - 16) > 15.0) | (np.abs(((yy + 5 * n * 8) % 40) - 20) > 19.0)).astype(float)
     seam = ndimage.gaussian_filter(seam, 0.7)
     scratch = np.clip((noise2d(rng, w, h, 6) - 0.72) * 6, 0, 1) * np.clip(np.sin(xx * 0.9 + yy * 0.4 + n * 9) * 2 - 1.2, 0, 1)
-    grey = 52 + 26 * n - 30 * seam + 22 * scratch
+    grey = 30 + 16 * n - 16 * seam + 14 * scratch
     shell = np.stack([grey, grey * 0.97, grey * 0.95], axis=-1)
     # a few smears of blood on the shell
     smear = np.clip((noise2d(rng, w, h, 4) - 0.66) * 4, 0, 1)[..., None]
-    shell = shell * (1 - smear * 0.7) + np.array([70, 6, 8]) * smear * 0.7
+    shell = shell * (1 - smear * 0.7) + np.array([38, 4, 5]) * smear * 0.7
 
     # meat: dark red fibres with fat and darker clots
     fib = 0.5 + 0.5 * np.sin(yy * 0.55 + n * 14)
     fat = np.clip((n2 - 0.7) * 5, 0, 1)
-    r = 95 + 55 * fib * n + 20 * n
-    g = 8 + 14 * fib
-    b = 10 + 10 * fib
+    r = 48 + 26 * fib * n + 10 * n
+    g = 4 + 6 * fib
+    b = 5 + 4 * fib
     raw = np.stack([r, g, b], axis=-1)
-    raw = raw * (1 - fat[..., None] * 0.6) + np.array([170, 120, 95]) * fat[..., None] * 0.6
+    raw = raw * (1 - fat[..., None] * 0.6) + np.array([85, 58, 46]) * fat[..., None] * 0.6
     clot = np.clip((0.35 - n) * 4, 0, 1)[..., None]
-    raw = raw * (1 - clot * 0.6) + np.array([35, 2, 4]) * clot * 0.6
+    raw = raw * (1 - clot * 0.6) + np.array([16, 1, 2]) * clot * 0.6
 
     m = meat[..., None]
     col = shell * (1 - m) + raw * m

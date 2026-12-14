@@ -105,7 +105,7 @@ void main()
 
 	// the floor through the blood
 	// thin: a dark brownish red over the floor; thick: deep maroon to black
-	vec3 sigma = mix(vec3(1.5, 4.2, 4.6), vec3(2.1, 3.3, 3.6), dry);
+	vec3 sigma = mix(vec3(2.8, 6.0, 6.4), vec3(3.2, 4.8, 5.2), dry);
 	vec3 T = exp(-sigma * t);
 	vec3 base = texture(u_SceneColor, FullTex(uv)).rgb;
 	// the light that reaches this spot: what the surface around it shows,

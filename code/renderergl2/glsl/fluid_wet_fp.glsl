@@ -47,7 +47,7 @@ void main()
 	if (m < 0.01)
 		discard;
 	float dome = texture(u_Mask, st, 3.0).a;
-	float thick = m * (0.25 + 0.75 * dome * dome) * d4.z;
+	float thick = m * (0.4 + 0.6 * dome * dome) * d4.z;
 	// a run drains from the top down: the film left above the front thins
 	// to a faint residue, the lower part (and the bead) stays thick longest
 	if (d4.w >= 1.0)

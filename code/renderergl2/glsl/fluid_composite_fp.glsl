@@ -92,11 +92,11 @@ void main()
 
 	// the scene behind, bent by the surface and absorbed on the way
 	// blood is nearly opaque: only thin edges let a deep red through
-	vec3 sigma = mix(vec3(0.32, 3.2, 3.6), vec3(0.8, 5.0, 5.5), dark);
+	vec3 sigma = mix(vec3(0.7, 4.0, 4.4), vec3(1.2, 5.5, 6.0), dark);
 	vec3 T = exp(-sigma * thick);
 	vec2 bend = vec2(dot(N, u_ViewRight), dot(N, u_ViewUp)) * 0.018 * clamp(thick * 0.3, 0.0, 1.0) * clamp(200.0 / z, 0.3, 2.0);
 	vec3 behind = texture(u_SceneColor, FullTex(clamp(uv - bend, vec2(0.0), vec2(1.0)))).rgb;
-	vec3 albedo = vec3(0.16, 0.016, 0.013) * (1.0 - 0.5 * dark);
+	vec3 albedo = vec3(0.10, 0.012, 0.010) * (1.0 - 0.5 * dark);
 	vec3 body = albedo * diffuse;
 	vec3 through = behind * T + body * (1.0 - T);
 
