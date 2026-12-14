@@ -1327,9 +1327,7 @@ const void* RB_PostProcess(const void* data) {
     RB_Dof(srcFbo, srcBox);
 
     // The film look grades the finished, display-referred image, so it goes last.
-    RB_Film(srcFbo, srcBox);
-
-    if (srcFbo != dstFbo)
+    if (!RB_Film(srcFbo, srcBox, dstFbo, dstBox) && srcFbo != dstFbo)
         FBO_FastBlit(srcFbo, srcBox, dstFbo, dstBox, GL_COLOR_BUFFER_BIT, GL_NEAREST);
 
 #if 0

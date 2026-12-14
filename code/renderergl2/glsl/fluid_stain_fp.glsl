@@ -34,9 +34,9 @@ vec3 SceneAt(vec2 uv)
 	return texture(u_SceneColor, FullTex(uv)).rgb;
 }
 
-float Lum(vec2 uv)
+float Lum(vec3 c)
 {
-	return dot(texture(u_SceneColor, FullTex(uv)).rgb, vec3(0.3, 0.55, 0.15));
+	return dot(c, vec3(0.3, 0.55, 0.15));
 }
 
 float Height(float t)
@@ -77,9 +77,13 @@ void main()
 
 	// the floor's own relief, from its light: joints and pits are darker
 	vec2 fx = vec2(1.0 / u_Rect.z, 0.0), fy = vec2(0.0, 1.0 / u_Rect.w);
-	float l0 = Lum(uv);
-	float lx = Lum(uv + fx) - Lum(uv - fx), ly = Lum(uv + fy) - Lum(uv - fy);
-	float lAvg = 0.25 * (Lum(uv + fx * 6.0) + Lum(uv - fx * 6.0) + Lum(uv + fy * 6.0) + Lum(uv - fy * 6.0)) + 0.002;
+	// the scene here and six pixels around: also the floor seen through the
+	// blood and the light around it (read once)
+	vec3 base = SceneAt(uv);
+	vec3 a0 = SceneAt(uv + fx * 6.0), a1 = SceneAt(uv - fx * 6.0), a2 = SceneAt(uv + fy * 6.0), a3 = SceneAt(uv - fy * 6.0);
+	float l0 = Lum(base);
+	float lx = Lum(SceneAt(uv + fx)) - Lum(SceneAt(uv - fx)), ly = Lum(SceneAt(uv + fy)) - Lum(SceneAt(uv - fy));
+	float lAvg = 0.25 * (Lum(a0) + Lum(a1) + Lum(a2) + Lum(a3)) + 0.002;
 	float cavity = clamp((l0 - lAvg) / lAvg, -1.0, 1.0);
 	// thin blood runs off the high spots into the low ones
 	float settle = 1.0 - smoothstep(0.25, 1.1, t);
@@ -107,30 +111,32 @@ void main()
 	// thin: a dark brownish red over the floor; thick: deep maroon to black
 	vec3 sigma = mix(vec3(2.8, 6.0, 6.4), vec3(3.2, 4.8, 5.2), dry);
 	vec3 T = exp(-sigma * t);
-	vec3 base = texture(u_SceneColor, FullTex(uv)).rgb;
 	// the light that reaches this spot: what the surface around it shows,
 	// lightmap shadows and dynamic lights included, over a typical albedo
 	// (the light grid alone misses the shadows of the lightmap)
-	vec3 around = 0.25 * (SceneAt(uv + fx * 6.0) + SceneAt(uv - fx * 6.0) + SceneAt(uv + fy * 6.0) + SceneAt(uv - fy * 6.0));
+	vec3 around = 0.25 * (a0 + a1 + a2 + a3);
 	vec3 irradiance = around / 0.3;
 	vec3 albedo = mix(vec3(0.11, 0.016, 0.012), vec3(0.05, 0.022, 0.016), dry);
 	vec3 color = base * T + albedo * irradiance * (1.0 - T);
 
 	// wet sheen: grazing reflections and soft highlights, not on the rim
-	float NdotV = max(dot(N, V), 0.0);
-	float fres = 0.02 + 0.98 * pow(1.0 - NdotV, 5.0);
-	vec3 R = reflect(-V, N);
-	vec3 env = Environment(R, rough, ambient, directed);
-	vec4 ssr = ScreenReflect(P + N0 * 0.5, R);
-	env = mix(env, ssr.rgb, ssr.a);
 	// steep slopes (edges, steps) get none either: they would only glint
 	float slope = length(N - N0 * dot(N, N0));
-	// highlights only as bright as the spot is lit (no sheen in shadow)
-	float litRatio = clamp(dot(around, vec3(0.33)) / max(dot(ambient + directed, vec3(0.33)) * 0.3, 0.002), 0.0, 1.0);
-	spec *= litRatio;
-	env *= mix(0.25, 1.0, litRatio);
 	float sheen = wet * smoothstep(0.12, 0.5, t) * smoothstep(0.08, 0.35, inner) * (1.0 - smoothstep(0.08, 0.3, slope));
-	color += (env * fres + spec * 0.3) * sheen;
+	if (sheen > 0.0)
+	{
+		float NdotV = max(dot(N, V), 0.0);
+		float fres = 0.02 + 0.98 * pow(1.0 - NdotV, 5.0);
+		vec3 R = reflect(-V, N);
+		vec3 env = Environment(R, rough, ambient, directed);
+		vec4 ssr = ScreenReflect(P + N0 * 0.5, R);
+		env = mix(env, ssr.rgb, ssr.a);
+		// highlights only as bright as the spot is lit (no sheen in shadow)
+		float litRatio = clamp(dot(around, vec3(0.33)) / max(dot(ambient + directed, vec3(0.33)) * 0.3, 0.002), 0.0, 1.0);
+		spec *= litRatio;
+		env *= mix(0.25, 1.0, litRatio);
+		color += (env * fres + spec * 0.3) * sheen;
+	}
 
 	float alpha = smoothstep(0.004, 0.05, t);
 	out_Color = vec4(color * alpha, alpha);

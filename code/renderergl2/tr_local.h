@@ -2298,7 +2298,7 @@ void RB_DepthHaze(FBO_t* dstFbo, ivec4_t dstBox);
 
 /* film look */
 void R_FilmInit(void);
-void RB_Film(FBO_t* fbo, ivec4_t box);
+qboolean RB_Film(FBO_t* fbo, ivec4_t box, FBO_t* dst, ivec4_t dstBox);
 void R_FilmLutReset(void);
 void R_FilmUpdateLut(void);
 

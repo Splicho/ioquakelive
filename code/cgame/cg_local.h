@@ -2329,6 +2329,8 @@ qboolean CG_LightFxMissile(const vec3_t origin, float radius, const float* color
 void CG_LightFxRailBeam(const vec3_t start, const vec3_t end, const float* railColor);
 void CG_LightFxTest_f(void);
 void CG_LightFxStats_f(void);
+qboolean CG_SphereInView(const vec3_t origin, float radius);
+qboolean CG_LightFxAmbient(const vec3_t origin, float radius, float r, float g, float b);
 
 // cg_eventfx.c
 qboolean CG_EventFxTeleport(int clientNum, const vec3_t origin, qboolean out);

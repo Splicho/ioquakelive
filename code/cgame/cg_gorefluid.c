@@ -83,7 +83,9 @@ Cost control (all archived; 0 for a budget means "by cg_goreQuality"):
 #define GF_FLY 0
 #define GF_STUCK 1
 #define GF_WATER 2
-#define GF_STEP 16          // ms, longest integration step
+#define GF_STEP 16          // ms, integration step
+#define GF_STEP_TAIL 4      // ms, a remainder shorter than this joins the step before it
+#define GF_STAIN_ONLY 24    // stain-only drops traced a frame; the rest leave no stain
 #define GF_GRAVITY 800.0f
 #define GF_CELL 10.0f       // merge grid
 #define GF_HASH 1024
@@ -112,6 +114,7 @@ static struct {
     int farList[GF_MAX], farCount, farPos, farTime, active;
     int mistFrame, mistLast, mistTime;
     int statFrames, statLast, statActive;
+    int stainOnlyTime, stainOnlyCount;
     gfDrop_t d[GF_MAX];
     int next;
     int lastTime;
@@ -200,6 +203,16 @@ static void CG_GoreFluidStainOnly(const vec3_t origin, const vec3_t velocity, fl
     if (markKind < 0) {
         return;
     }
+    // far, unseen or over the budget: a few a frame are enough (a burst far
+    // away sends hundreds, each a run of traces)
+    if (gf.stainOnlyTime != cg.time) {
+        gf.stainOnlyTime = cg.time;
+        gf.stainOnlyCount = 0;
+    }
+    if (gf.stainOnlyCount >= GF_STAIN_ONLY) {
+        return;
+    }
+    gf.stainOnlyCount++;
     VectorCopy(origin, a);
     VectorCopy(velocity, v);
     for (i = 0; i < 6; i++) {
@@ -219,17 +232,15 @@ static void CG_GoreFluidStainOnly(const vec3_t origin, const vec3_t velocity, fl
     }
 }
 
-static float gfSortDist[GF_MAX];
+#define GF_FAR_TAKE 32      // drops taken back a frame for nearer ones, at most
 
-static int QDECL CG_GoreFluidFarCmp(const void* a, const void* b) {
-    float da = gfSortDist[*(const int*)a], db = gfSortDist[*(const int*)b];
-
-    return da < db ? 1 : da > db ? -1 : 0;
-}
-
-/* Once a frame, when over the budget: the live drops, farthest first. */
+/*
+Once a frame, when over the budget: the GF_FAR_TAKE farthest live drops,
+farthest first (only those are ever used).
+*/
 static void CG_GoreFluidSortFar(void) {
-    int i;
+    float dist[GF_FAR_TAKE], d2;
+    int i, j;
 
     gf.farTime = cg.time;
     gf.farCount = gf.farPos = gf.active = 0;
@@ -242,12 +253,22 @@ static void CG_GoreFluidSortFar(void) {
         return;  // room enough: no list
     }
     for (i = 0; i < GF_MAX; i++) {
-        if (gf.d[i].active && !gf.d[i].fadeStart) {
-            gfSortDist[i] = DistanceSquared(gf.d[i].pos, cg.refdef.vieworg);
-            gf.farList[gf.farCount++] = i;
+        if (!gf.d[i].active || gf.d[i].fadeStart) {
+            continue;
         }
+        d2 = DistanceSquared(gf.d[i].pos, cg.refdef.vieworg);
+        if (gf.farCount == GF_FAR_TAKE && d2 <= dist[GF_FAR_TAKE - 1]) {
+            continue;
+        }
+        // insertion into the short list, kept farthest first
+        j = gf.farCount < GF_FAR_TAKE ? gf.farCount++ : GF_FAR_TAKE - 1;
+        for (; j > 0 && dist[j - 1] < d2; j--) {
+            dist[j] = dist[j - 1];
+            gf.farList[j] = gf.farList[j - 1];
+        }
+        dist[j] = d2;
+        gf.farList[j] = i;
     }
-    qsort(gf.farList, gf.farCount, sizeof(gf.farList[0]), CG_GoreFluidFarCmp);
 }
 
 /*
@@ -347,7 +368,7 @@ void CG_GoreFluidSpawn(const vec3_t origin, const vec3_t velocity, float radius,
         }
         // a few a frame are taken back for nearer ones; past that a new drop
         // only stains (a burst does not double what is simulated)
-        if (far < 0 || gf.farPos >= 32 || Distance(gf.d[far].pos, cg.refdef.vieworg) <= dist + 64.0f) {
+        if (far < 0 || gf.farPos >= GF_FAR_TAKE || Distance(gf.d[far].pos, cg.refdef.vieworg) <= dist + 64.0f) {
             CG_GoreFluidStainOnly(origin, velocity, radius, kind, markKind);
             return;
         }
@@ -810,7 +831,8 @@ void CG_AddGoreFluid(void) {
         for (t = d->simTime; t < cg.time && d->active; t += step) {
             step = cg.time - t;
             if (step > GF_STEP) {
-                step = GF_STEP;
+                // 17 ms at 60 fps is one step, not 16 + 1
+                step = step - GF_STEP < GF_STEP_TAIL ? step : GF_STEP;
             }
             dt = step * 0.001f;
             if (d->state == GF_FLY && d->kind == FLUID_LUMP) {

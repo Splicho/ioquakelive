@@ -628,12 +628,17 @@ static void FilmDisplayTransform(vec4_t out) {
     VectorSet4(out, gamma, scale, MAX(contrast, 0.01f), 0.0f);
 }
 
-void RB_Film(FBO_t* fbo, ivec4_t box) {
+/*
+The film look over fbo's box.  With a destination other than fbo (dst, its
+dstBox) the result is drawn straight there, saving the copy back and the
+copy to it; returns qtrue then, else the caller still copies fbo to dst.
+*/
+qboolean RB_Film(FBO_t* fbo, ivec4_t box, FBO_t* dst, ivec4_t dstBox) {
     static qboolean warned = qfalse;
     vec4_t grade, lens, viewInfo, lutInfo, display;
 
     if (!R_EffectActive(r_film)) {
-        return;
+        return qfalse;
     }
 
     // The shader and the scratch target only exist when the film look was
@@ -643,11 +648,11 @@ void RB_Film(FBO_t* fbo, ivec4_t box) {
             ri.Printf(PRINT_WARNING, "r_film needs a vid_restart to take effect\n");
             warned = qtrue;
         }
-        return;
+        return qfalse;
     }
 
     if (box[2] <= 0 || box[3] <= 0) {
-        return;
+        return qfalse;
     }
 
     VectorSet4(grade,
@@ -665,7 +670,7 @@ void RB_Film(FBO_t* fbo, ivec4_t box) {
 
     if (grade[0] == 1.0f && grade[1] == 0.0f && grade[2] == 0.0f && grade[3] == 0.0f &&
         lens[0] == 0.0f && lens[1] == 0.0f && lens[2] == 0.0f && lutInfo[2] == 0.0f) {
-        return;
+        return qfalse;
     }
 
     if (lutInfo[2] > 0.0f) {
@@ -684,8 +689,15 @@ void RB_Film(FBO_t* fbo, ivec4_t box) {
     GLSL_SetUniformVec4(&tr.filmShader, UNIFORM_FILMLUT, lutInfo);
     GLSL_SetUniformFloat(&tr.filmShader, UNIFORM_TIME, (float)fmod(backEnd.refdef.floatTime, 16.0));
 
+    if (dst && dst != fbo && dstBox && dstBox[2] > 0 && dstBox[3] > 0) {
+        // the image goes on to another target anyway: draw it there
+        FBO_Blit(fbo, box, NULL, dst, dstBox, &tr.filmShader, NULL, 0);
+        return qtrue;
+    }
+
     // A texture cannot be read and written in one pass, so go through the
     // scratch target and copy the result back, as the tone mapper does.
     FBO_Blit(fbo, box, NULL, tr.screenScratchFbo, box, &tr.filmShader, NULL, 0);
     FBO_FastBlit(tr.screenScratchFbo, box, fbo, box, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    return qfalse;
 }

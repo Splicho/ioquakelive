@@ -234,6 +234,61 @@ static qboolean CG_LightFxOn(void) {
 }
 
 /*
+Whether a sphere can touch what this frame's view shows: the four side
+planes of the view frustum (cg.refdef).  A map with portal or mirror
+surfaces also draws other views, so there everything counts as seen.
+Used by the lights (CG_LightFxEmit, the lava lights): a light that reaches
+nothing on screen lights nothing and takes no place in the budget.
+*/
+qboolean CG_SphereInView(const vec3_t origin, float radius) {
+    static int frame = -1, numPlanes;
+    static vec3_t normal[4], org, axis0;
+    static float dist[4], fovX, fovY;
+    int i;
+
+    if (frame != cg.clientFrame || !VectorCompare(org, cg.refdef.vieworg) ||
+        !VectorCompare(axis0, cg.refdef.viewaxis[0]) || fovX != cg.refdef.fov_x || fovY != cg.refdef.fov_y) {
+        float xs, xc, ys, yc;
+
+        frame = cg.clientFrame;
+        VectorCopy(cg.refdef.vieworg, org);
+        VectorCopy(cg.refdef.viewaxis[0], axis0);
+        fovX = cg.refdef.fov_x;
+        fovY = cg.refdef.fov_y;
+        numPlanes = 4;
+        if (cg.snap) {
+            for (i = 0; i < cg.snap->numEntities; i++) {
+                if (cg.snap->entities[i].eType == ET_PORTAL) {
+                    numPlanes = 0;
+                    break;
+                }
+            }
+        }
+        if (fovX <= 0.0f || fovX >= 179.0f || fovY <= 0.0f || fovY >= 179.0f) {
+            numPlanes = 0;
+        }
+        xs = (float)sin(DEG2RAD(fovX * 0.5f));
+        xc = (float)cos(DEG2RAD(fovX * 0.5f));
+        ys = (float)sin(DEG2RAD(fovY * 0.5f));
+        yc = (float)cos(DEG2RAD(fovY * 0.5f));
+        for (i = 0; i < 4; i++) {
+            const float* side = cg.refdef.viewaxis[i < 2 ? 1 : 2];
+            float s = i < 2 ? xs : ys, c = i < 2 ? xc : yc;
+
+            VectorScale(cg.refdef.viewaxis[0], s, normal[i]);
+            VectorMA(normal[i], (i & 1) ? -c : c, side, normal[i]);
+            dist[i] = DotProduct(org, normal[i]);
+        }
+    }
+    for (i = 0; i < numPlanes; i++) {
+        if (DotProduct(origin, normal[i]) - dist[i] < -(radius + 8.0f)) {
+            return qfalse;
+        }
+    }
+    return qtrue;
+}
+
+/*
 Queues one light for this frame.  rank weighs it against the others: the
 renderer takes MAX_DLIGHTS in all (stock lights included), so the lights that
 matter most to this view go first and the rest are left out.
@@ -257,6 +312,9 @@ static void CG_LightFxEmit(const vec3_t origin, float radius, vec3_t color, floa
     }
     if (lfx_numOut >= LFX_MAX_OUT) {
         return;
+    }
+    if (!CG_SphereInView(origin, radius)) {
+        return;  // lights nothing on screen: no budget place, no pass
     }
     if (!lfx_hdr && m > 1.0f) {
         VectorScale(color, 1.0f / m, color);
@@ -415,6 +473,22 @@ qboolean CG_LightFxMissile(const vec3_t origin, float radius, const float* color
     CG_LightFxSoften(color, c);
     VectorScale(c, 0.7f * cg_lightFxMissile.value * cg_lightFxIntensity.value, c);
     CG_LightFxEmit(origin, radius, c, 1.5f);
+    return qtrue;
+}
+
+/*
+A steady light of the map (lava, cg_lavafx.c) through the budget, ranked
+below everything else.  Returns qfalse when lightFx is off (the caller adds
+it itself).
+*/
+qboolean CG_LightFxAmbient(const vec3_t origin, float radius, float r, float g, float b) {
+    vec3_t c;
+
+    if (!CG_LightFxOn()) {
+        return qfalse;
+    }
+    VectorSet(c, r, g, b);
+    CG_LightFxEmit(origin, radius, c, 0.5f);
     return qtrue;
 }
 
