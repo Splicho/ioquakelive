@@ -1192,7 +1192,7 @@ static void Smoke_ParticleState(const smokeParticle_t* p, float age, vec3_t pos,
 
     // the trail widens as it ages, from a tight wake to a broad cloud
     *radius = 6.0f + p->radius * (grenade ? 1.0f : 1.5f) * pow(x, 0.5f);
-    *alpha = Com_Clamp(0.0f, 1.0f, age / 0.05f) * pow(1.0f - x, 1.5f) * (grenade ? 0.45f : 0.5f);
+    *alpha = Com_Clamp(0.0f, 1.0f, age / 0.12f) * pow(1.0f - x, 1.5f) * (grenade ? 0.45f : 0.5f);
     *rotation = s1 * 6.2831853f + (s2 - 0.5f) * 1.4f * age;
     *heat = grenade ? 0.0f : exp(-age / 0.05f);
     *swirl = 26.0f * (1.0f - exp(-age / 0.8f));
@@ -1563,16 +1563,52 @@ static void Smoke_ViewInfo(const smokeProgram_t* p) {
     Smoke_SetVec3(p, SU_VIEWFORWARD, backEnd.viewParms.or.axis[0]);
 }
 
+// the part of the reduced resolution target that matches the viewport
+static void Smoke_SmallBox(ivec4_t box, int divisor, ivec4_t small) {
+    small[0] = box[0] / divisor;
+    small[1] = box[1] / divisor;
+    small[2] = MAX(1, box[2] / divisor);
+    small[3] = MAX(1, box[3] / divisor);
+}
+
+// premultiplied smoke from the reduced resolution target over the scene
+static void Smoke_Composite(FBO_t* fbo, ivec4_t box, ivec4_t small) {
+    const smokeProgram_t* p = &smoke.compositeProgram;
+
+    Smoke_Use(p);
+    Smoke_SetVec4(p, SU_EFFECTRECT, small[0] / (float)smoke.colorWidth, small[1] / (float)smoke.colorHeight,
+                  small[2] / (float)smoke.colorWidth, small[3] / (float)smoke.colorHeight);
+    Smoke_BindTexture(STMU_COLOR, GL_TEXTURE_2D, smoke.colorTex);
+
+    FBO_Bind(fbo);
+    qglViewport(box[0], box[1], box[2], box[3]);
+    qglScissor(box[0], box[1], box[2], box[3]);
+    GL_State(GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA);
+    GL_Cull(CT_TWO_SIDED);
+
+    R_BindNullVao();
+    qglBindVertexArray(smoke.vao);
+    qglDrawArrays(GL_TRIANGLES, 0, 3);
+    qglBindVertexArray(0);
+}
+
+/*
+Particles go to a half resolution target first: smoke is soft, and the
+overlapping puffs of a busy fight would otherwise cost a lot of fill rate.
+*/
 static void Smoke_DrawParticles(FBO_t* fbo, ivec4_t box) {
     const smokeProgram_t* p = &smoke.particleProgram;
     smokeLight_t light;
     mat4_t mvp;
     vec3_t right;
     vec4_t dl[SMOKE_MAX_DLIGHTS], dc[SMOKE_MAX_DLIGHTS];
+    ivec4_t small;
     int i, numDl = 0;
+    const int divisor = 2;
 
-    if (!smoke.frameNumParticles)
+    if (!smoke.frameNumParticles || !Smoke_EnsureColorTarget(divisor))
         return;
+    Smoke_SmallBox(box, divisor, small);
 
     qglTextureSubImage2DEXT(smoke.dataTex, GL_TEXTURE_2D, 0, 0, 0, SMOKE_PARTICLE_TEXELS, smoke.frameNumParticles, GL_RGBA, GL_FLOAT, smoke.particleData);
 
@@ -1586,7 +1622,7 @@ static void Smoke_DrawParticles(FBO_t* fbo, ivec4_t box) {
     VectorScale(backEnd.viewParms.or.axis[1], -1.0f, right);
     Smoke_SetVec3(p, SU_VIEWRIGHT, right);
     Smoke_SetVec3(p, SU_VIEWUP, backEnd.viewParms.or.axis[2]);
-    Smoke_SetVec4(p, SU_DEPTHRECT, 1.0f / glConfig.vidWidth, 1.0f / glConfig.vidHeight, 0.0f, 0.0f);
+    Smoke_SetVec4(p, SU_DEPTHRECT, (float)divisor / glConfig.vidWidth, (float)divisor / glConfig.vidHeight, 0.0f, 0.0f);
     Smoke_SetVec4(p, SU_SMOKECOLOR, 0.78f, 0.77f, 0.75f, Com_Clamp(0.0f, 4.0f, r_smokeOpacity->value));
 
     for (i = 0; i < backEnd.refdef.num_dlights && numDl < SMOKE_MAX_DLIGHTS; i++) {
@@ -1608,9 +1644,12 @@ static void Smoke_DrawParticles(FBO_t* fbo, ivec4_t box) {
     Smoke_BindTexture(STMU_MAP_B, GL_TEXTURE_2D, smoke.mapB->texnum);
     Smoke_BindTexture(STMU_DEPTH, GL_TEXTURE_2D, tr.renderDepthImage->texnum);
 
-    FBO_Bind(fbo);
-    qglViewport(box[0], box[1], box[2], box[3]);
-    qglScissor(box[0], box[1], box[2], box[3]);
+    FBO_Bind(&smoke.colorFbo);
+    qglViewport(small[0], small[1], small[2], small[3]);
+    qglScissor(small[0], small[1], small[2], small[3]);
+    qglClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    qglClear(GL_COLOR_BUFFER_BIT);
+    qglClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     GL_State(GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA);
     GL_Cull(CT_TWO_SIDED);
 
@@ -1618,6 +1657,8 @@ static void Smoke_DrawParticles(FBO_t* fbo, ivec4_t box) {
     qglBindVertexArray(smoke.vao);
     qglDrawArrays(GL_TRIANGLES, 0, smoke.frameNumParticles * 6);
     qglBindVertexArray(0);
+
+    Smoke_Composite(fbo, box, small);
 }
 
 static void Smoke_RunSteps(void) {
@@ -1697,10 +1738,7 @@ static void Smoke_DrawVolume(FBO_t* fbo, ivec4_t box) {
     if (smoke.frameVolEmpty || !Smoke_EnsureColorTarget(sq->divisor))
         return;
 
-    small[0] = box[0] / sq->divisor;
-    small[1] = box[1] / sq->divisor;
-    small[2] = MAX(1, box[2] / sq->divisor);
-    small[3] = MAX(1, box[3] / sq->divisor);
+    Smoke_SmallBox(box, sq->divisor, small);
 
     // march
     p = &smoke.marchProgram;
@@ -1749,20 +1787,9 @@ static void Smoke_DrawVolume(FBO_t* fbo, ivec4_t box) {
     R_BindNullVao();
     qglBindVertexArray(smoke.vao);
     qglDrawArrays(GL_TRIANGLES, 0, 3);
-
-    // composite
-    p = &smoke.compositeProgram;
-    Smoke_Use(p);
-    Smoke_SetVec4(p, SU_EFFECTRECT, small[0] / (float)smoke.colorWidth, small[1] / (float)smoke.colorHeight,
-                  small[2] / (float)smoke.colorWidth, small[3] / (float)smoke.colorHeight);
-    Smoke_BindTexture(STMU_COLOR, GL_TEXTURE_2D, smoke.colorTex);
-
-    FBO_Bind(fbo);
-    qglViewport(box[0], box[1], box[2], box[3]);
-    qglScissor(box[0], box[1], box[2], box[3]);
-    GL_State(GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA);
-    qglDrawArrays(GL_TRIANGLES, 0, 3);
     qglBindVertexArray(0);
+
+    Smoke_Composite(fbo, box, small);
 }
 
 static void Smoke_ReadQueries(void) {

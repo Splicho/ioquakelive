@@ -163,7 +163,7 @@ void main()
 	var_Alpha = d2.y;
 	var_ViewDepth = dot(world - u_ViewOrigin, u_ViewForward);
 	var_Radius = radius;
-	var_Heat = vec3(1.0, 0.42, 0.10) * d2.w * 6.0;
+	var_Heat = vec3(1.0, 0.42, 0.10) * d2.w * 3.0;
 
 	// light
 	var_LRight = var_LLeft = var_LTop = var_LBottom = var_LFront = var_LBack = vec3(0.0);
@@ -203,7 +203,7 @@ void main()
 		float r = u_Dlights[i].w;
 		// the falloff models get from dynamic lights, softened (a puff is
 		// not a surface facing the light) and faded out at the radius
-		float atten = 4.0 * r * r / max(dist * dist, 64.0 * 64.0) / 255.0;
+		float atten = 2.0 * r * r / max(dist * dist, 64.0 * 64.0) / 255.0;
 		atten *= 1.0 - smoothstep(r * 0.5, r * 1.1, dist);
 		if (atten > 0.0)
 			addLight(delta / max(dist, 0.001), u_DlightColors[i].rgb * atten);
