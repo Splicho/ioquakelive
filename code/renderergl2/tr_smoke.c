@@ -145,6 +145,7 @@ cvar_t* r_smokeOpacity;
 cvar_t* r_smokeStats;
 cvar_t* r_smokeTestTrails;
 cvar_t* r_smokeInteraction;
+cvar_t* r_smokeSelfShadow;
 static cvar_t* cg_smoke;
 
 extern cvar_t* r_ambientScale;
@@ -550,6 +551,9 @@ void R_SmokeInit(void) {
 
     r_smokeInteraction = ri.Cvar_Get("r_smokeInteraction", "1", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_smokeInteraction, "How hard players, missiles, explosions and rail shots push volumetric smoke (cg_smoke 2), 0 to 2. 0: they pass through it.");
+
+    r_smokeSelfShadow = ri.Cvar_Get("r_smokeSelfShadow", "1", CVAR_ARCHIVE);
+    ri.Cvar_SetDescription(r_smokeSelfShadow, "How much volumetric smoke (cg_smoke 2) shades itself from its light, 0 to 4. 0: lit through.");
 
     cg_smoke = ri.Cvar_Get("cg_smoke", "0", CVAR_ARCHIVE);
 
@@ -2232,6 +2236,8 @@ static void Smoke_SetupLight(smokeLight_t* l) {
 
     l->shadows = R_SUNLIGHT_MODE() && (backEnd.viewParms.flags & VPF_USESUNLIGHT) && tr.sunShadowDepthImage[0] && tr.sunShadowDepthImage[3];
     l->sunParams[0] = l->shadows ? 1.0f : 0.0f;
+    // how much the volume shades itself towards its light
+    l->sunParams[2] = Com_Clamp(0.0f, 4.0f, r_smokeSelfShadow->value);
 
     // A map sun is already in the light grid.  A forced sun is not.
     if (r_forceSun->integer && VectorLength(backEnd.refdef.sunCol) > 0.0f) {
@@ -2245,7 +2251,7 @@ static void Smoke_ApplyLight(const smokeProgram_t* p, const smokeLight_t* l) {
     Smoke_SetVec4(p, SU_LIGHTPARAMS, l->lightParams[0], l->lightParams[1], l->lightParams[2], l->lightParams[3]);
     Smoke_SetVec3(p, SU_GRIDSCALE, smoke.gridScale);
     Smoke_SetVec3(p, SU_GRIDOFFSET, smoke.gridOffset);
-    Smoke_SetVec4(p, SU_SUNPARAMS, l->sunParams[0], l->sunParams[1], 0.0f, 0.0f);
+    Smoke_SetVec4(p, SU_SUNPARAMS, l->sunParams[0], l->sunParams[1], l->sunParams[2], 0.0f);
     Smoke_SetVec3(p, SU_SUNDIR, l->sunDir);
     Smoke_SetVec3(p, SU_SUNCOLOR, l->sunColor);
 
@@ -2525,6 +2531,31 @@ static void Smoke_RunSteps(void) {
     }
 }
 
+/*
+Once a frame: the light that reaches every voxel that can hold smoke, so the
+ray march reads it instead of working it out at every sample.
+*/
+static void Smoke_LightVolume(const smokeLight_t* light) {
+    const smokeQuality_t* sq = &smokeQualities[smoke.quality];
+    const smokeProgram_t* p = &smoke.simPrograms[SP_LIGHT];
+
+    if (smoke.frameBoxMax[0] <= smoke.frameBoxMin[0])
+        return;
+
+    Smoke_SimCommon(p);
+    Smoke_ApplyLight(p, light);
+    Smoke_SetVec3(p, SU_VIEWORIGIN, backEnd.viewParms.or.origin);
+    Smoke_SetVec4(p, SU_MARCHPARAMS, (float)sq->steps, 0.032f * Com_Clamp(0.0f, 4.0f, r_smokeOpacity->value), 0.0f, 0.0f);
+    Smoke_SetDlights(p);
+    Smoke_SetInt(p, SU_NUMHEADS, smoke.frameNumHeads);
+    Smoke_SetVec4Array(p, SU_HEADS, smoke.frameHeads, smoke.frameNumHeads);
+    Smoke_BindTexture(STMU_SCALAR, GL_TEXTURE_3D, smoke.scalarTex[smoke.current]);
+    Smoke_BindTexture(STMU_OBSTACLE, GL_TEXTURE_3D, smoke.obstacleTex);
+    sBindImageTexture(4, smoke.lightTex, 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA16F);
+    Smoke_Dispatch(p, smoke.frameBoxMin, smoke.frameBoxMax, 4);
+    Smoke_Barrier();
+}
+
 static void Smoke_DrawVolume(FBO_t* fbo, ivec4_t box) {
     const smokeQuality_t* sq = &smokeQualities[smoke.quality];
     const smokeProgram_t* p;
@@ -2538,11 +2569,12 @@ static void Smoke_DrawVolume(FBO_t* fbo, ivec4_t box) {
 
     Smoke_SmallBox(box, sq->divisor, small);
 
-    // march
+    // the light of every voxel, then the march
+    Smoke_SetupLight(&light);
+    Smoke_LightVolume(&light);
+
     p = &smoke.marchProgram;
     Smoke_Use(p);
-    Smoke_SetupLight(&light);
-    Smoke_ApplyLight(p, &light);
     Smoke_ViewInfo(p);
     VectorScale(backEnd.viewParms.or.axis[1], tan(backEnd.viewParms.fovX * M_PI / 360.0f), left);
     VectorScale(backEnd.viewParms.or.axis[2], tan(backEnd.viewParms.fovY * M_PI / 360.0f), up);
@@ -2573,6 +2605,7 @@ static void Smoke_DrawVolume(FBO_t* fbo, ivec4_t box) {
     Smoke_SetVec4Array(p, SU_HEADS, smoke.frameHeads, smoke.frameNumHeads);
 
     Smoke_BindTexture(STMU_SCALAR, GL_TEXTURE_3D, smoke.scalarTex[smoke.current]);
+    Smoke_BindTexture(STMU_LIGHTVOL, GL_TEXTURE_3D, smoke.lightTex);
     Smoke_BindTexture(STMU_NOISE, GL_TEXTURE_3D, smoke.noiseTex);
     Smoke_BindTexture(STMU_DEPTH, GL_TEXTURE_2D, tr.renderDepthImage->texnum);
 

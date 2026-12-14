@@ -551,7 +551,7 @@ void main()
 		direct += u_SunColor * (sh * towards(pos, u_SunDir, 600.0) * phase2(dot(viewDir, -u_SunDir)) * 0.6);
 	}
 
-	vec3 light = min(ambient * ambientKeep * u_LightParams.y + direct * u_LightParams.y, vec3(1.5));
+	vec3 light = min((ambient * ambientKeep + direct) * u_LightParams.y, vec3(1.0));
 
 	// dynamic lights: explosions, plasma, the rocket's own flame
 	for (int i = 0; i < u_NumDlights; i++)
