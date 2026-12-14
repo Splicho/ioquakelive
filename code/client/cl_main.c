@@ -3151,6 +3151,12 @@ void CL_Frame(int msec) {
         }
     }
 
+    // While `video` records, every frame advances 1000 / (cl_videoFrameRate *
+    // timescale) ms of game time (as in ioq3): timescale 2 records at half
+    // speed and 0.5 at double speed, the opposite of playback.  Slow motion
+    // by a factor s: cl_videoFrameRate 60 / s^2 with timescale s (960 for
+    // 0.25), then retime the file to 60 fps.  The missile smoke follows game
+    // time and is the same at any of these.
     if (CL_VideoRecording() && cl_videoFrameRate->integer && msec) {
         if (clc.state == CA_ACTIVE || cl_forceavidemo->integer) {
             float fps = MIN(cl_videoFrameRate->value * com_timescale->value, 1000.0f);
@@ -3816,6 +3822,7 @@ void CL_Init(void) {
     cl_autoRecordDemo = Cvar_Get("cl_autoRecordDemo", "0", CVAR_ARCHIVE);
     cl_matchAlerts = Cvar_Get("cl_matchAlerts", "7", CVAR_ARCHIVE);
     cl_videoFrameRate = Cvar_Get("cl_videoFrameRate", "60", CVAR_ARCHIVE);
+    Cvar_SetDescription(cl_videoFrameRate, "Frame rate of `video` captures. Each frame advances 1000 / (cl_videoFrameRate * timescale) ms of game time, so with `video` timescale 2 gives half speed and 0.5 double speed.\nSlow motion by s: cl_videoFrameRate 60/s^2 and timescale s (960 and 0.25 for quarter speed), then retime the file to 60 fps.");
     cl_videoCrf = Cvar_Get("cl_videoCrf", "16", CVAR_ARCHIVE);
     Cvar_Get("cl_videoRecording", "0", CVAR_ROM);
     cl_aviMotionJpeg = Cvar_Get("cl_aviMotionJpeg", "1", CVAR_ARCHIVE);
