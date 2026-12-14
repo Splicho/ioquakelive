@@ -5911,7 +5911,7 @@ qboolean CG_RunQ3mmeScript (const char *script, const char *emitterEnd)
 			if (parsingEmitterScriptLevel == 0) {
 			if (cg.time - ScriptVars.lastIntervalTime >= (f * 1000.0)) {
 				if (DebugInterval) {
-					Com_Printf("^3interval %f  client %d  cgtime %f\n", cg.time - ScriptVars.lastIntervalTime, ScriptVars.clientNum, cg.time);
+					Com_Printf("^3interval %f  client %d  cgtime %d\n", cg.time - ScriptVars.lastIntervalTime, ScriptVars.clientNum, cg.time);
 				}
                 runBlock = qtrue;
             }
@@ -5950,7 +5950,7 @@ qboolean CG_RunQ3mmeScript (const char *script, const char *emitterEnd)
 						//break;
 					}
 					if (DebugInterval) {
-						Com_Printf("  count: %d  %f < %f  f:%f  new iv start: %f  wait for: %f\n", count, ftimeStart, cgftimeOrig, f, cg.time, cg.time + (f * 1000.0));
+						Com_Printf("  count: %d  %f < %f  f:%f  new iv start: %d  wait for: %f\n", count, ftimeStart, cgftimeOrig, f, cg.time, cg.time + (f * 1000.0));
 					}
 				}
 
