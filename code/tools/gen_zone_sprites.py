@@ -14,6 +14,9 @@ content/pak01/gfx/misc so it ends up in pak01.pk3:
                    four frames of its swim cycle stacked top to bottom
                    (FX-06); light grey so the vertex colour tints it
   ioql_ripple.png  a ring spreading on the water where a drop falls in
+  ioql_flyglint.png  the fly with its wings catching the light: bright
+                   streaks along their front edges and a glint on each,
+                   for flies over dark pits (FX-11)
 
 The images are premultiplied (rgb already times alpha), for the shaders in
 content/pak01/scripts/ioql_zones.shader, which blend with
@@ -107,6 +110,30 @@ def fly(out):
     eyes = ellipse(np.abs(x), y, 0.08, 0.45, 0.06, 0.06, 0.5)
     rgb = wings * (1 - body) * 0.55 + eyes * 0.35 + body * 0.06
     save(os.path.join(out, "ioql_fly.png"), rgb, a)
+
+
+def fly_glint(out):
+    x, y = grid()
+    head = ellipse(x, y, 0, 0.42, 0.15, 0.13, 0.35)
+    thorax = ellipse(x, y, 0, 0.17, 0.2, 0.2, 0.3)
+    abdomen = ellipse(x, y, 0, -0.25, 0.19, 0.33, 0.3)
+    body = np.maximum(np.maximum(head, thorax), abdomen)
+    wings = np.zeros_like(x)
+    streak = np.zeros_like(x)
+    glint = np.zeros_like(x)
+    for s in (-1, 1):
+        ang = np.radians(-30 * s)
+        wx = (x - 0.3 * s) * np.cos(ang) - (y + 0.02) * np.sin(ang)
+        wy = (x - 0.3 * s) * np.sin(ang) + (y + 0.02) * np.cos(ang)
+        w = ellipse(wx, wy, 0, 0, 0.32, 0.5, 0.4)
+        wings = np.maximum(wings, w)
+        # The front edge of the wing (towards the head) catches the light.
+        streak = np.maximum(streak, w * smooth(0.0, 0.4, wy))
+        glint = np.maximum(glint, np.exp(-((wx / 0.12) ** 2 + ((wy - 0.18) / 0.12) ** 2)))
+    glint *= 1 - body
+    a = np.maximum(body * 0.98, wings * 0.3 + streak * 0.25 + glint * 0.5)
+    rgb = np.maximum(wings * (1 - body) * (0.45 + 0.55 * streak), glint) + body * 0.04
+    save(os.path.join(out, "ioql_flyglint.png"), rgb, a)
 
 
 def leaf(out):
@@ -235,7 +262,7 @@ def main():
     args = ap.parse_args()
     out = os.path.join(args.out, "gfx", "misc")
     os.makedirs(out, exist_ok=True)
-    for f in (fly, leaf, bubble, spark, drop, wisp, fish, ripple):
+    for f in (fly, leaf, bubble, spark, drop, wisp, fish, ripple, fly_glint):
         f(out)
 
 

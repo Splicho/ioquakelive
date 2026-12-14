@@ -1113,7 +1113,10 @@ static void CG_AutoAction(void) {
 }
 
 void CG_DrawActiveFrame(int serverTime, stereoFrame_t stereoView, qboolean demoPlayback) {
-    cg.seeking = demoPlayback && (serverTime < cg.time || serverTime - cg.time > 1000);
+    // a seek that prewarms the missile smoke walks the last seconds before
+    // its target in short steps: as quiet as any other seek
+    cg.seeking = demoPlayback && (serverTime < cg.time || serverTime - cg.time > 1000 ||
+                                  (cg_smoke.integer > 0 && trap_Cvar_VariableValue("cl_demoPrewarming") > 0.0f));
     cg.time = serverTime;
     cg.demoPlayback = demoPlayback;
 

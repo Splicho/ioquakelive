@@ -134,6 +134,45 @@ the default looks of zones found in the map at load:
   `ambient/underwater/bubble/splash` (ring). New particle setting `flat 1`
   lays the quad on the water (`ioqlZoneRipple`).
 
+### Zone tweaks (FX-11)
+
+- Hurt zones: a small trigger_hurt (up to 128x128) with a flame inside is a
+  burning torch, not a pit (ra3map1's six hurt zones are its torches): it is
+  left out. The load line counts them ("N on torches left out").
+- Flies (`ambient/hurt`) use `ioqlZoneFlyGlint` (dark body, wings with bright
+  front edges and a glint) with `twinkle`, so they flash as they turn, and
+  three times the rate. A hurt zone whose top is dark (light grid mean under
+  64, `AMB_DARK_LIGHT`) runs `ambient/hurt/dark` instead (glinting flies that
+  depend less on the light). Real pits with flies: eviscerated's grinders;
+  most other pits are fog pits.
+- Fog pits: particles of a fogged hurt zone are born up to the top of the fog
+  (at most 384 above the trigger) and three in four within 200 units of the
+  camera (and 120 of its height when it is in that range), since fog hides
+  everything farther; `ambient/hurt/fog` embers are bigger and brighter.
+- Fish: missiles (ET_MISSILE) in the water scare them from twice `flee`;
+  missile hits and misses (EV_MISSILE_*) and bullet hits (EV_BULLET_HIT_WALL)
+  in the water or right on it (24 units) make every fish within 320 units
+  (rocket, grenade; 400 BFG, 120 plasma, 80 bullets and the lightning gun,
+  whose hits come as missile events with weapon 0) dash away and their
+  school make off; each event is taken once (per entity, by event and spot).
+  Rockets, grenades and the BFG also run `ambient/underwater/blast` there (a
+  burst of bubbles, which ring at the surface through its /splash). `cg_ambientParticleDebug 3`
+  prints each such event.
+- Fish probe the water (ahead, above, where they are) every other frame:
+  about half the point-contents calls. The debug line prints water probes a
+  frame, splashes and blasts.
+- `particlesList fish` viewpoints are in mid water, up off the floor (at
+  least 48 over it and 20 under the surface, a little above the school) and
+  print the pitch to look at the school with; `particlesList zones` labels
+  hurt zones "hurt fog" or "hurt L<light>", and lists water again (a
+  `VectorCopy(..., seen[n++])` macro bug skipped it).
+- Splashes: `ambient/water/ripple` (an unseen drop born just over the water
+  that falls in; its /splash is a ring), drips twice as often.
+- Slime by colour: slime whose shader name has blue, red, yellow, purple or
+  orange runs `ambient/slime/<colour>` when that block exists
+  (troubledwaters' blue and red channels, `surfaceparm slime`, look like
+  glowing water); shipped: blue and red.
+
 ## Event effects (FX-03)
 
 code/cgame/cg_eventfx.c runs .fx hooks on game events, each behind its own

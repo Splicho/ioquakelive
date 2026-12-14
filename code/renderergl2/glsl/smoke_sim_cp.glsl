@@ -12,13 +12,24 @@
 //   PASS_DIVERGENCE  divergence and curl of the new velocity.  Explosions
 //                 add a divergence source here, so the pressure solve makes
 //                 them blow the smoke outwards.
-//   PASS_JACOBI   one Jacobi iteration of the pressure Poisson equation.
+//   PASS_RESTRICT the divergence on a grid of half the resolution: each
+//                 coarse cell averages its eight free children.
+//   PASS_JACOBI_COARSE  one Jacobi iteration on the coarse grid.  Most of
+//                 the pressure solve happens here, on an eighth of the
+//                 voxels; walls are the cells that are mostly solid.
+//   PASS_PROLONG  the coarse pressure, read back trilinearly, as the start
+//                 of the full resolution iterations.
+//   PASS_JACOBI   one Jacobi iteration of the pressure Poisson equation at
+//                 full resolution, for the detail the coarse grid misses.
 //   PASS_PROJECT  subtract the pressure gradient: the flow goes around
-//                 players and walls instead of piling up in them.
+//                 players and walls instead of piling up in them.  When
+//                 the preset runs no full resolution iterations it reads
+//                 the coarse pressure directly.
 //   PASS_LIGHT    once a frame: the light that reaches each voxel (light
 //                 grid, sun shadow and self-shadowing towards the dominant
 //                 light, dynamic lights, the missiles' motors), so the ray
-//                 march only has to read it back.
+//                 march only has to read it back.  The light volume can be
+//                 coarser than the grid (half the resolution by default).
 //
 // The grid follows the camera in steps of 8 voxels; u_Shift is how far it
 // moved since the previous step, so old contents are read from their new
@@ -26,7 +37,7 @@
 // texture in world voxel coordinates (u_Obstacle, 0 free, 1 solid).
 // The pressure passes only run over the box that can hold smoke.
 
-#if PASS == PASS_CLEAR || PASS == PASS_STEP || PASS == PASS_JACOBI || PASS == PASS_DIVERGENCE || PASS == PASS_PROJECT
+#if PASS == PASS_CLEAR || PASS == PASS_STEP || PASS == PASS_JACOBI || PASS == PASS_DIVERGENCE || PASS == PASS_PROJECT || PASS == PASS_PROLONG
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in;
 #else
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
@@ -88,9 +99,11 @@ uniform sampler3D u_Curl;           // xyz: curl of the last step, w: divergence
 uniform ivec3 u_Shift;
 uniform ivec3 u_ActiveMin;          // smoke can only be in here
 uniform ivec3 u_ActiveMax;
+uniform ivec3 u_KeepMin;            // and outside this it is about to be cut away
+uniform ivec3 u_KeepMax;
 uniform vec4  u_Step;               // x: dt, y: time, z: density keep per step, w: heat keep per step
 uniform vec4  u_Forces;             // x: buoyancy, y: weight, z: turbulence, w: velocity keep per step
-uniform vec4  u_Interact;           // x: vorticity confinement, y: interaction strength
+uniform vec4  u_Interact;           // x: vorticity confinement, y: interaction strength, z: keep per step of fading smoke
 
 #define MAX_SMOKE_SOURCES 32
 uniform int  u_NumSources;
@@ -152,6 +165,12 @@ void main()
 
 	s.r *= u_Step.z;
 	s.g *= u_Step.w;
+
+	// fade out what will soon be outside the active box, more the farther
+	// out it is, so there is no seam where the fading starts
+	vec3 outKeep = max(vec3(u_KeepMin) - cell, cell - vec3(u_KeepMax));
+	float fadeOut = clamp(max(max(outKeep.x, outKeep.y), outKeep.z) / 3.0, 0.0, 1.0);
+	s.r *= mix(1.0, u_Interact.z, fadeOut);
 
 	// hot smoke rises, and the heat bleeds into the air around it
 	vel.z += (u_Forces.x * s.g - u_Forces.y * s.r) * dt;
@@ -396,11 +415,98 @@ void main()
 }
 
 // ---------------------------------------------------------------------------
+#elif PASS == PASS_RESTRICT
+
+layout(rg16f, binding = 5) writeonly uniform image3D u_OutCoarse;
+
+uniform sampler3D u_Curl;           // w: divergence, valid in the active box
+uniform ivec3 u_ActiveMin;          // the box the divergence pass covered
+uniform ivec3 u_ActiveMax;
+
+void main()
+{
+	ivec3 id = cellId();
+	if (any(greaterThanEqual(id, u_BoxMax)))
+		return;
+
+	float div = 0.0, free = 0.0;
+	for (int i = 0; i < 8; i++)
+	{
+		ivec3 c = id * 2 + ivec3(i & 1, (i >> 1) & 1, i >> 2);
+		if (outside(c) || solidAt(c) > 0.5)
+			continue;
+		free += 1.0;
+		// past the box the air is still
+		if (all(greaterThanEqual(c, u_ActiveMin)) && all(lessThan(c, u_ActiveMax)))
+			div += texelFetch(u_Curl, c, 0).w;
+	}
+
+	imageStore(u_OutCoarse, id, vec4(free > 0.0 ? div / free : 0.0, free / 8.0, 0.0, 0.0));
+}
+
+// ---------------------------------------------------------------------------
+#elif PASS == PASS_JACOBI_COARSE
+
+layout(r16f, binding = 3) writeonly uniform image3D u_OutPressure;
+
+uniform sampler3D u_Pressure;       // coarse, last iteration
+uniform sampler3D u_Coarse;         // r: divergence, g: free part of the cell
+
+float pAt(ivec3 c, float self)
+{
+	if (any(lessThan(c, u_BoxMin)) || any(greaterThanEqual(c, u_BoxMax)))
+		return 0.0;
+	if (texelFetch(u_Coarse, c, 0).g < 0.5)
+		return self;
+	return texelFetch(u_Pressure, c, 0).r;
+}
+
+void main()
+{
+	ivec3 id = cellId();
+	if (any(greaterThanEqual(id, u_BoxMax)))
+		return;
+
+	float self = texelFetch(u_Pressure, id, 0).r;
+	float sum = pAt(id + ivec3(1, 0, 0), self) + pAt(id - ivec3(1, 0, 0), self)
+	          + pAt(id + ivec3(0, 1, 0), self) + pAt(id - ivec3(0, 1, 0), self)
+	          + pAt(id + ivec3(0, 0, 1), self) + pAt(id - ivec3(0, 0, 1), self);
+	float h = 2.0 * u_VoxelSize;
+
+	imageStore(u_OutPressure, id, vec4((sum - texelFetch(u_Coarse, id, 0).r * h * h) / 6.0));
+}
+
+// ---------------------------------------------------------------------------
+#elif PASS == PASS_PROLONG
+
+layout(r16f, binding = 3) writeonly uniform image3D u_OutPressure;
+
+uniform sampler3D u_Pressure;       // coarse, filtered
+
+void main()
+{
+	ivec3 id = cellId();
+	if (any(greaterThanEqual(id, u_BoxMax)))
+		return;
+
+	// a fine cell centre in the coarse texture is at the same normalised spot
+	imageStore(u_OutPressure, id, vec4(texture(u_Pressure, (vec3(id) + 0.5) / vec3(u_GridSize)).r));
+}
+
+// ---------------------------------------------------------------------------
 #elif PASS == PASS_PROJECT
 
 layout(rgba16f, binding = 0) uniform image3D u_InOutVelocity;
 
 uniform sampler3D u_Pressure;
+uniform int u_PressureMode;         // 0: full resolution, 1: the coarse grid, filtered
+
+float pressure(ivec3 c)
+{
+	if (u_PressureMode != 0)
+		return texture(u_Pressure, (vec3(c) + 0.5) / vec3(u_GridSize)).r;
+	return texelFetch(u_Pressure, c, 0).r;
+}
 
 float pAt(ivec3 c, float self)
 {
@@ -408,7 +514,7 @@ float pAt(ivec3 c, float self)
 		return 0.0;
 	if (solidAt(c) > 0.5)
 		return self;
-	return texelFetch(u_Pressure, c, 0).r;
+	return pressure(c);
 }
 
 void main()
@@ -419,7 +525,7 @@ void main()
 	if (any(equal(id, ivec3(0))) || any(equal(id, u_GridSize - 1)))
 		return;
 
-	float self = texelFetch(u_Pressure, id, 0).r;
+	float self = pressure(id);
 	vec3 grad = vec3(pAt(id + ivec3(1, 0, 0), self) - pAt(id - ivec3(1, 0, 0), self),
 	                 pAt(id + ivec3(0, 1, 0), self) - pAt(id - ivec3(0, 1, 0), self),
 	                 pAt(id + ivec3(0, 0, 1), self) - pAt(id - ivec3(0, 0, 1), self)) * (0.5 / u_VoxelSize);
@@ -520,8 +626,10 @@ void main()
 	if (any(greaterThanEqual(id, u_BoxMax)))
 		return;
 
+	// the light volume may be coarser than the grid: its cells are bigger
+	float cellSize = u_VoxelSize * float(u_GridSize.x) / float(imageSize(u_OutLight).x);
 	invSize = 1.0 / (vec3(u_GridSize) * u_VoxelSize);
-	vec3 pos = u_GridMin + (vec3(id) + 0.5) * u_VoxelSize;
+	vec3 pos = u_GridMin + (vec3(id) + 0.5) * cellSize;
 	vec3 viewDir = normalize(pos - u_ViewOrigin);
 
 	vec3 ambient, direct = vec3(0.0);

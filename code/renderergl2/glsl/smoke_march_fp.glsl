@@ -36,7 +36,7 @@ uniform vec4 u_Heads[MAX_SMOKE_HEADS];   // missiles in flight: xyz, radius
 
 in vec2 var_TexCoords;
 layout(location = 0) out vec4 out_Color;
-layout(location = 1) out vec4 out_Info;   // x: scene depth, y: where the smoke is (forward distances)
+layout(location = 1) out vec4 out_Info;   // x: scene depth, y: where the smoke is, z: where it gets half opaque (forward distances)
 
 float ViewDistance(float depth)
 {
@@ -88,7 +88,7 @@ void main()
 	float tFar = min(min(tmax.x, tmax.y), min(tmax.z, sceneT));
 
 	float far = min(sceneT, 8192.0);
-	out_Info = vec4(far, far, 0.0, 0.0);
+	out_Info = vec4(far, far, far, 0.0);
 
 	if (tFar <= tNear)
 	{
@@ -105,6 +105,7 @@ void main()
 	float transmittance = 1.0;
 	vec3 light = vec3(0.0);
 	float depthSum = 0.0;
+	float halfT = -1.0;
 
 	for (float i = 0.0; i < steps; i += 1.0)
 	{
@@ -135,6 +136,8 @@ void main()
 		vec3 src = lit * u_SmokeColor.rgb + blackbody(s.g) * u_MarchParams.w;
 		light += transmittance * src * (1.0 - stepT);
 		depthSum += t * transmittance * (1.0 - stepT);
+		if (halfT < 0.0 && transmittance * stepT < 0.5)
+			halfT = t;
 		transmittance *= stepT;
 
 		if (transmittance < 0.01)
@@ -144,4 +147,5 @@ void main()
 	out_Color = vec4(light, 1.0 - transmittance);
 	if (transmittance < 0.999)
 		out_Info.y = depthSum / (1.0 - transmittance);
+	out_Info.z = halfT > 0.0 ? halfT : out_Info.y;
 }

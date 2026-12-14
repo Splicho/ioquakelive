@@ -44,8 +44,10 @@ Zones (FX-02) come from the map too, each family with its own cvar:
 
   water and slime surfaces    ambient/water/steam, ambient/water/drip (born
                               on the ceiling above the water, falls into it),
-                              ambient/water/insect, ambient/slime
-                              (cg_ambientWater)
+                              ambient/water/insect, ambient/water/ripple,
+                              ambient/slime; ambient/slime/<colour> instead
+                              for blue, red, yellow, purple or orange slime
+                              (by the shader's name) (cg_ambientWater)
   inside water                ambient/underwater/bubble and .../speck, born
                               anywhere in the water around the camera
                               (cg_ambientUnderwater)
@@ -70,7 +72,11 @@ Zones (FX-02) come from the map too, each family with its own cvar:
                               players and the camera (cg_ambientFish)
 
 A trigger_hurt whose top is in a fog volume runs ambient/hurt/fog instead
-of ambient/hurt, if it exists: dark flies cannot be seen in thick fog.
+of ambient/hurt, if it exists: dark flies cannot be seen in thick fog; its
+particles are born up to the top of the fog, most of them around the
+camera. One whose top is dark (light grid) runs ambient/hurt/dark instead.
+Fish also flee from missiles in the water and from explosions and bullet
+hits in or on it, where ambient/underwater/blast runs too (bubbles).
 A particle of hook X that dies crossing a water surface (a drip falling in,
 a bubble coming out) runs X/splash there, with dir straight up.
 
@@ -163,6 +169,7 @@ static const ambHookSpec_t hookSpecs[] = {
     {AMB_HOT_WATER, AMB_PLACE_SURFACE, "ambient/water/steam"},
     {AMB_HOT_WATER, AMB_PLACE_CEILING, "ambient/water/drip"},
     {AMB_HOT_WATER, AMB_PLACE_SURFACE, "ambient/water/insect"},
+    {AMB_HOT_WATER, AMB_PLACE_SURFACE, "ambient/water/ripple"},
     {AMB_HOT_SLIME, AMB_PLACE_SURFACE, "ambient/slime"},
     {AMB_HOT_PUSH, AMB_PLACE_BOTTOM, "ambient/jumppad"},
     {AMB_HOT_TELE, AMB_PLACE_BOX, "ambient/teleporter"},
@@ -293,6 +300,9 @@ typedef struct {
     int school;
     byte shader;
     signed char side;       // which way it faces on screen when it swims at the camera
+    // The water is probed every other frame (tick): what the last probes
+    // found stands in between.
+    byte tick, dryAhead, dryAbove, out;
 } ambFish_t;
 
 typedef struct {
@@ -307,7 +317,10 @@ typedef struct {
 static ambFish_t fish[AMB_MAX_FISH];
 static int numFish;
 static ambSchool_t schools[AMB_MAX_SCHOOLS];
-static int statFish;
+static int statFish, statFishProbes, statBlasts, statSplashes;
+static int blastHook = -1;                // ambient/underwater/blast, bubbles where something explodes in water
+static int blastKey[MAX_GENTITIES];       // the last event of each entity a blast was taken from
+static int blastSnapTime;
 
 // A surface triangle (v0, e1, e2) or a trigger box (mins, maxs).
 typedef struct {
@@ -317,6 +330,9 @@ typedef struct {
     int hook;               // its shader's own hook, or -1 for those of its type
     vec3_t mins, maxs;
     vec3_t end, vel;        // jump pads: landing spot and launch velocity
+    qboolean fogged;        // hurt zones: the top is in a fog volume...
+    float fogTop;           // ...that reaches up to here
+    float light;            // hurt zones: how lit the top is (see Amb_ZoneLight)
 } ambHot_t;
 
 // A source near the camera and one of its hooks.
@@ -556,6 +572,7 @@ static void Amb_ResolveHooks(void) {
         Com_sprintf(name, sizeof(name), "%s/splash", hooks[i].name);
         hooks[i].splash = Amb_FindHook(name);
     }
+    blastHook = Amb_FindHook("ambient/underwater/blast");
 }
 
 static int Amb_ShaderIndex(const char* name) {
@@ -808,6 +825,22 @@ static int Amb_ClassifyShader(const dshader_t* s, int* hook) {
         if (hooks[custom].empty) {
             return 0;
         }
+    } else if (type == AMB_HOT_SLIME) {
+        // Slime of another colour (troubledwaters' blue and red channels
+        // look like glowing water) gets fumes of its colour, not green ones.
+        static const char* const tints[] = {"blue", "red", "yellow", "purple", "orange"};
+        int k;
+        for (k = 0; k < (int)ARRAY_LEN(tints); k++) {
+            if (strstr(base, tints[k])) {
+                Com_sprintf(hookName, sizeof(hookName), "ambient/slime/%s", tints[k]);
+                custom = Amb_FindHook(hookName);
+                if (custom >= 0) {
+                    *hook = custom;
+                    return hooks[custom].empty ? 0 : type;
+                }
+                break;
+            }
+        }
     }
     // Otherwise the hooks of its type, chosen while playing.
     return type;
@@ -945,7 +978,33 @@ static qboolean Amb_PushVelocity(const vec3_t from, const vec3_t to, vec3_t vel)
 }
 
 #define AMB_MAX_FOGS 64
-static int numFoggedHurt;
+#define AMB_DARK_LIGHT 64.0f // a hurt zone whose top is darker than this is a dark pit
+static int numFoggedHurt, numDarkHurt, numTorchHurt;
+
+// How lit the top of a hurt zone is, where its flies buzz: the mean of a
+// few light grid samples (the brightest channel of the ambient light plus
+// 0.6 of the directed light; a lit room is a few hundred).
+static float Amb_ZoneLight(const vec3_t mins, const vec3_t maxs) {
+    static const float spots[5][2] = {{0.5f, 0.5f}, {0.25f, 0.25f}, {0.75f, 0.25f}, {0.25f, 0.75f}, {0.75f, 0.75f}};
+    float sum = 0;
+    int k, n = 0;
+
+    for (k = 0; k < 5; k++) {
+        vec3_t p, amb, dirLight, dir;
+        p[0] = mins[0] + spots[k][0] * (maxs[0] - mins[0]);
+        p[1] = mins[1] + spots[k][1] * (maxs[1] - mins[1]);
+        p[2] = maxs[2] + 16.0f;
+        if (trap_CM_PointContents(p, 0) & CONTENTS_SOLID) {
+            continue;
+        }
+        if (!trap_R_LightForPoint(p, amb, dirLight, dir)) {
+            return 255.0f; // no light grid: assume it is lit
+        }
+        sum += MAX(amb[0] + 0.6f * dirLight[0], MAX(amb[1] + 0.6f * dirLight[1], amb[2] + 0.6f * dirLight[2]));
+        n++;
+    }
+    return n ? sum / n : 255.0f;
+}
 
 // The bounds of the map's fog volumes: the axial sides of each fog brush.
 static int Amb_LoadFogBounds(fileHandle_t f, int fileLen, const dheader_t* header, vec3_t mins[], vec3_t maxs[]) {
@@ -1007,8 +1066,9 @@ static void Amb_LoadBoxes(fileHandle_t f, int fileLen, const dheader_t* header) 
     const char* p;
     vec3_t fogMins[AMB_MAX_FOGS], fogMaxs[AMB_MAX_FOGS];
     int hurtFogHook = Amb_FindHook("ambient/hurt/fog");
+    int hurtDarkHook = Amb_FindHook("ambient/hurt/dark");
 
-    numFoggedHurt = 0;
+    numFoggedHurt = numDarkHurt = numTorchHurt = 0;
     numFogs = Amb_LoadFogBounds(f, fileLen, header, fogMins, fogMaxs);
 
     models = Amb_ReadLump(f, fileLen, &header->lumps[LUMP_MODELS], sizeof(dmodel_t), &numModels);
@@ -1144,19 +1204,29 @@ static void Amb_LoadBoxes(fileHandle_t f, int fileLen, const dheader_t* header) 
             }
             b = Amb_AddBox(AMB_HOT_HURT, mins, maxs);
             // In thick fog dark flies are lost: is the top of the zone, where
-            // they fly, inside a fog volume?
+            // they fly, inside a fog volume? And in a dark pit they are just
+            // as lost: there they need something that catches the eye.
             if (b) {
                 int k;
                 for (k = 0; k < numFogs; k++) {
                     if (fogMins[k][0] < maxs[0] && fogMaxs[k][0] > mins[0] && fogMins[k][1] < maxs[1] &&
                         fogMaxs[k][1] > mins[1] && fogMins[k][2] < maxs[2] + 64.0f && fogMaxs[k][2] > maxs[2] - 16.0f) {
-                        break;
+                        if (!b->fogged || fogMaxs[k][2] > b->fogTop) {
+                            b->fogTop = fogMaxs[k][2];
+                        }
+                        b->fogged = qtrue;
                     }
                 }
-                if (k < numFogs) {
+                b->light = Amb_ZoneLight(mins, maxs);
+                if (b->fogged) {
                     numFoggedHurt++;
                     if (hurtFogHook >= 0) {
                         b->hook = hurtFogHook;
+                    }
+                } else if (b->light < AMB_DARK_LIGHT) {
+                    numDarkHurt++;
+                    if (hurtDarkHook >= 0) {
+                        b->hook = hurtDarkHook;
                     }
                 }
             }
@@ -1184,6 +1254,7 @@ static void Amb_LoadHotSurfaces(void) {
 
     numHot = 0;
     numBoxes = 0;
+    numFoggedHurt = numDarkHurt = numTorchHurt = 0;
     numNearHot = 0;
     nearRate = 0;
     mapHasWater = mapHasSky = mapSkyIsSpace = mapSkyIsHell = qfalse;
@@ -1305,14 +1376,39 @@ static void Amb_LoadHotSurfaces(void) {
         count[hot[i].type]++;
     }
 
+    // A small trigger_hurt around a flame is a torch that burns (ra3map1),
+    // not a pit: no flies on it, the flame has its sparks.
+    for (i = 0, j = 0; i < numBoxes; i++) {
+        const ambHot_t* b = &boxes[i];
+        int k;
+        if (b->type == AMB_HOT_HURT && b->maxs[0] - b->mins[0] <= 128.0f && b->maxs[1] - b->mins[1] <= 128.0f) {
+            for (k = 0; k < numHot; k++) {
+                const float* c = hot[k].center;
+                if (hot[k].type == AMB_HOT_FIRE && c[0] > b->mins[0] - 16.0f && c[0] < b->maxs[0] + 16.0f &&
+                    c[1] > b->mins[1] - 16.0f && c[1] < b->maxs[1] + 16.0f && c[2] > b->mins[2] - 16.0f &&
+                    c[2] < b->maxs[2] + 64.0f) {
+                    break;
+                }
+            }
+            if (k < numHot) {
+                numTorchHurt++;
+                numFoggedHurt -= b->fogged;
+                numDarkHurt -= !b->fogged && b->light < AMB_DARK_LIGHT;
+                continue;
+            }
+        }
+        boxes[j++] = *b;
+    }
+    numBoxes = j;
+
 done:
     for (i = 0; i < numBoxes; i++) {
         count[boxes[i].type]++;
     }
     CG_Printf("Ambient particles: %i lava, %i flame, %i water, %i slime triangles; %i jump pads, %i teleporters (%i exits), "
-              "%i hurt zones (%i in fog);%s%s\n",
+              "%i hurt zones (%i in fog, %i dark; %i on torches left out);%s%s\n",
               count[AMB_HOT_LAVA], count[AMB_HOT_FIRE], count[AMB_HOT_WATER], count[AMB_HOT_SLIME], count[AMB_HOT_PUSH],
-              count[AMB_HOT_TELE], count[AMB_HOT_TELEEXIT], count[AMB_HOT_HURT], numFoggedHurt, mapHasWater ? " water" : "",
+              count[AMB_HOT_TELE], count[AMB_HOT_TELEEXIT], count[AMB_HOT_HURT], numFoggedHurt, numDarkHurt, numTorchHurt, mapHasWater ? " water" : "",
               mapHasSky ? (mapSkyIsHell ? " hell sky" : " sky") : mapSkyIsSpace ? " space sky" : "");
     trap_FS_FCloseFile(f);
     if (shaders) CG_FreeMem(shaders);
@@ -1764,6 +1860,20 @@ static qboolean Amb_PlaceInSource(const ambNear_t* n, vec3_t p, vec3_t dir) {
             // Just above the deadly part, where it can be seen.
             zlo = zhi - 16.0f;
             zhi += 64.0f;
+            if (h->fogged) {
+                // In fog only what is near the camera can be seen: up
+                // through the fog, and most of them around the camera.
+                const float* eye = cg.refdef.vieworg;
+                zhi = MAX(zhi, MIN(h->fogTop, h->maxs[2] + 384.0f));
+                if (Amb_Rand() < 0.75f) {
+                    p[0] = Com_Clamp(n->mins[0], n->maxs[0], eye[0] + Amb_CRand() * 200.0f);
+                    p[1] = Com_Clamp(n->mins[1], n->maxs[1], eye[1] + Amb_CRand() * 200.0f);
+                    if (eye[2] > zlo - 64.0f && eye[2] < zhi + 128.0f) {
+                        float z = eye[2] + Amb_CRand() * 120.0f;
+                        zlo = zhi = Com_Clamp(zlo, zhi, z);
+                    }
+                }
+            }
         }
         p[2] = zlo + Amb_Rand() * (zhi - zlo);
         VectorCopy(h->normal, dir);
@@ -1895,6 +2005,12 @@ static float fishLife = 40.0f; // of the last school, to fill the water at a res
 static qboolean Amb_InWater(const vec3_t p) {
     int c = trap_CM_PointContents(p, 0);
     return (c & CONTENTS_WATER) && !(c & (CONTENTS_SOLID | CONTENTS_LAVA | CONTENTS_SLIME));
+}
+
+// The same for a fish, counted for cg_ambientParticleDebug.
+static qboolean Amb_FishWater(const vec3_t p) {
+    statFishProbes++;
+    return Amb_InWater(p);
 }
 
 static void Amb_KillFish(int i) {
@@ -2041,13 +2157,122 @@ static void Amb_SpawnSchool(int hook, const vec3_t p, float now, qboolean scatte
         Amb_FishLight(f);
         f->school = s;
         f->shader = (byte)shader;
+        f->tick = (byte)(i & 1);
         numFish++;
         sc->count++;
     }
 }
 
+// Something exploded at org: the fish around it dash away and their
+// schools make off. In the water it also runs ambient/underwater/blast
+// there (a burst of bubbles).
+static void Amb_FishBlast(const vec3_t org, float radius, float now, qboolean wet, qboolean bubbles) {
+    static const vec3_t up = {0, 0, 1};
+    int i;
+
+    statBlasts++;
+    if (wet && bubbles && Amb_HookLive(blastHook) && Amb_FamilyOn(AMB_VOL_UNDERWATER)) {
+        Amb_RunHook(blastHook, org, up, now, NULL, NULL);
+    }
+    for (i = 0; i < numFish; i++) {
+        ambFish_t* f = &fish[i];
+        ambSchool_t* sc = &schools[f->school];
+        vec3_t d;
+        float dist, p;
+
+        VectorSubtract(f->org, org, d);
+        dist = VectorNormalize(d);
+        if (dist >= radius) {
+            continue;
+        }
+        if (dist < 0.01f) {
+            VectorSet(d, Amb_CRand(), Amb_CRand(), 0);
+            VectorNormalize(d);
+        }
+        // Nearer, harder; out of the water the shock is weaker.
+        p = (1.0f - dist / radius) * (wet ? 1.0f : 0.5f);
+        f->panic = MAX(f->panic, 0.4f + 0.6f * p);
+        VectorMA(f->vel, f->speed * (3.0f + 9.0f * p), d, f->vel);
+        if (now >= sc->scaredUntil - 2.0f) {
+            Amb_SchoolTarget(sc, now, org);
+            sc->scaredUntil = now + 3.0f + 2.0f * p;
+        }
+    }
+}
+
+// Explosions and gunfire in this snapshot, each once: missiles that hit
+// (the event is on the missile) and bullets (a temporary entity). Only
+// rockets, grenades and the BFG explode with bubbles: the lightning gun's
+// hits come as missile events too (weapon 0), twenty a second, and those,
+// plasma and bullets only startle the fish near them.
+static void Amb_FindBlasts(float now) {
+    int i;
+
+    if (!cg.snap || cg.snap->serverTime == blastSnapTime) {
+        return;
+    }
+    blastSnapTime = cg.snap->serverTime;
+    for (i = 0; i < cg.snap->numEntities; i++) {
+        const entityState_t* es = &cg.snap->entities[i];
+        int ev, key, c;
+        float radius;
+        qboolean bubbles = qfalse;
+        vec3_t org, below;
+
+        if (es->eType > ET_EVENTS) {
+            ev = es->eType - ET_EVENTS;
+        } else {
+            ev = es->event & ~EV_EVENT_BITS;
+        }
+        switch (ev) {
+        case EV_MISSILE_HIT:
+        case EV_MISSILE_MISS:
+        case EV_MISSILE_MISS_METAL:
+        case EV_MISSILE_MISS_DMGTHROUGH:
+            if (es->weapon == WP_ROCKET_LAUNCHER || es->weapon == WP_GRENADE_LAUNCHER || es->weapon == WP_BFG) {
+                radius = es->weapon == WP_BFG ? 400.0f : 320.0f;
+                bubbles = qtrue;
+            } else {
+                radius = es->weapon == WP_PLASMAGUN ? 120.0f : 80.0f;
+            }
+            break;
+        case EV_BULLET_HIT_WALL:
+            radius = 80.0f;
+            break;
+        default:
+            continue;
+        }
+        VectorCopy(es->pos.trBase, org);
+        // The same event stays in the snapshots for a while: take it once.
+        key = (es->eType > ET_EVENTS ? es->eType << 8 : es->event) ^ ((int)org[0] * 73856093) ^ ((int)org[1] * 19349663) ^
+              ((int)org[2] * 83492791);
+        if (key == 0) {
+            key = 1;
+        }
+        if (blastKey[es->number] == key) {
+            continue;
+        }
+        blastKey[es->number] = key;
+        if (!numFish && !Amb_HookLive(blastHook) && cg_ambientParticleDebug.integer != 3) {
+            continue;
+        }
+        // In the water, or right on it.
+        c = trap_CM_PointContents(org, 0);
+        VectorSet(below, org[0], org[1], org[2] - 24.0f);
+        if (cg_ambientParticleDebug.integer == 3) {
+            CG_Printf("ambient: event %i (weapon %i) at %.0f %.0f %.0f%s\n", ev, es->weapon, org[0], org[1], org[2],
+                      (c & CONTENTS_WATER) ? " in water" : "");
+        }
+        if (!(c & CONTENTS_WATER) && !Amb_InWater(below)) {
+            continue;
+        }
+        Amb_FishBlast(org, radius, now, (c & CONTENTS_WATER) != 0, bubbles);
+    }
+}
+
 static void Amb_UpdateFish(float now, float dt) {
-    vec3_t threats[8], sumOrg[AMB_MAX_SCHOOLS], sumVel[AMB_MAX_SCHOOLS];
+    vec3_t threats[12], sumOrg[AMB_MAX_SCHOOLS], sumVel[AMB_MAX_SCHOOLS];
+    float threatScale[12];
     int numThreats = 0, i, j, s;
     float maxDist = 2.0f * volRange[AMB_VOL_FISH - AMB_VOL_UNDERWATER][0];
 
@@ -2062,20 +2287,25 @@ static void Amb_UpdateFish(float now, float dt) {
         return;
     }
 
-    // What scares them: the camera and the players.
+    // What scares them: the camera, the players and missiles through the
+    // water, which scare them from twice as far.
     // (VectorCopy is a macro: no ++ inside it.)
     VectorCopy(cg.refdef.vieworg, threats[numThreats]);
-    numThreats++;
+    threatScale[numThreats++] = 1.0f;
     if (cg.snap) {
         if (cg.snap->ps.pm_type != PM_SPECTATOR && cg.snap->ps.pm_type != PM_INTERMISSION) {
             VectorCopy(cg.predictedPlayerState.origin, threats[numThreats]);
-            numThreats++;
+            threatScale[numThreats++] = 1.0f;
         }
         for (i = 0; i < cg.snap->numEntities && numThreats < (int)ARRAY_LEN(threats); i++) {
             const entityState_t* es = &cg.snap->entities[i];
+            const float* o = cg_entities[es->number].lerpOrigin;
             if (es->eType == ET_PLAYER) {
-                VectorCopy(cg_entities[es->number].lerpOrigin, threats[numThreats]);
-                numThreats++;
+                VectorCopy(o, threats[numThreats]);
+                threatScale[numThreats++] = 1.0f;
+            } else if (es->eType == ET_MISSILE && DistanceSquared(o, cg.refdef.vieworg) < maxDist * maxDist && Amb_FishWater(o)) {
+                VectorCopy(o, threats[numThreats]);
+                threatScale[numThreats++] = 2.0f;
             }
         }
     }
@@ -2139,11 +2369,11 @@ static void Amb_UpdateFish(float now, float dt) {
         // Away from whoever comes near, fast.
         VectorClear(q);
         for (j = 0; j < numThreats; j++) {
-            float dist;
+            float dist, flee = sc->flee * threatScale[j];
             VectorSubtract(f->org, threats[j], d);
             dist = VectorLength(d);
-            if (dist < sc->flee && dist > 0.01f) {
-                float p = 1.0f - dist / sc->flee;
+            if (dist < flee && dist > 0.01f) {
+                float p = 1.0f - dist / flee;
                 VectorMA(q, p * 900.0f / dist, d, q);
                 f->panic = MAX(f->panic, p);
                 // The whole school makes off somewhere else.
@@ -2161,7 +2391,7 @@ static void Amb_UpdateFish(float now, float dt) {
             int turn;
             VectorScale(q, (12.0f + f->size * 2.0f) / push, d);
             VectorAdd(f->org, d, probe);
-            for (turn = 0; turn < 2 && !Amb_InWater(probe); turn++) {
+            for (turn = 0; turn < 2 && !Amb_FishWater(probe); turn++) {
                 float sgn = ((f->ph > (float)M_PI) != (turn == 1)) ? 1.0f : -1.0f;
                 VectorSet(side, -q[1] * sgn, q[0] * sgn, 0);
                 if (VectorNormalize(side) < 0.001f) {
@@ -2180,20 +2410,27 @@ static void Amb_UpdateFish(float now, float dt) {
         acc[2] += Amb_Sin(now * 0.7f + f->ph * 3.0f) * f->speed * 0.2f;
 
         // Keep to the water: turn before what is ahead leaves it, and stay
-        // under the surface.
+        // under the surface. The water is probed every other frame; at
+        // these speeds a fish moves well under a unit in between.
+        f->tick ^= 1;
         l = VectorLength(f->vel);
-        if (l > 0.1f) {
-            VectorMA(f->org, (6.0f + f->size * 3.0f) / l, f->vel, q);
-            if (!Amb_InWater(q)) {
-                VectorMA(acc, -3.0f, f->vel, acc);
-                VectorSubtract(sc->center, f->org, d);
-                VectorNormalize(d);
-                VectorMA(acc, f->speed * 3.0f, d, acc);
-                sc->nextTarget = MIN(sc->nextTarget, now + 0.5f);
+        if (f->tick) {
+            f->dryAhead = 0;
+            if (l > 0.1f) {
+                VectorMA(f->org, (6.0f + f->size * 3.0f) / l, f->vel, q);
+                f->dryAhead = !Amb_FishWater(q);
             }
+            VectorSet(q, f->org[0], f->org[1], f->org[2] + 4.0f + f->size);
+            f->dryAbove = !Amb_FishWater(q);
         }
-        VectorSet(q, f->org[0], f->org[1], f->org[2] + 4.0f + f->size);
-        if (!Amb_InWater(q)) {
+        if (f->dryAhead && l > 0.1f) {
+            VectorMA(acc, -3.0f, f->vel, acc);
+            VectorSubtract(sc->center, f->org, d);
+            VectorNormalize(d);
+            VectorMA(acc, f->speed * 3.0f, d, acc);
+            sc->nextTarget = MIN(sc->nextTarget, now + 0.5f);
+        }
+        if (f->dryAbove) {
             acc[2] -= f->speed * 4.0f;
         }
 
@@ -2217,17 +2454,22 @@ static void Amb_UpdateFish(float now, float dt) {
         VectorMA(f->org, dt, f->vel, f->org);
 
         // Out of the water anyway: back to where it was, turned round.
-        if (!Amb_InWater(f->org)) {
-            VectorCopy(f->lastGood, f->org);
-            VectorScale(f->vel, -0.5f, f->vel);
+        if (f->tick) {
+            f->out = !Amb_FishWater(f->org);
+            if (f->out) {
+                VectorCopy(f->lastGood, f->org);
+                VectorScale(f->vel, -0.5f, f->vel);
+            } else {
+                VectorCopy(f->org, f->lastGood);
+                f->outTime = 0;
+            }
+        }
+        if (f->out) {
             f->outTime += dt;
             if (f->outTime > 1.5f) {
                 Amb_KillFish(i--);
                 continue;
             }
-        } else {
-            VectorCopy(f->org, f->lastGood);
-            f->outTime = 0;
         }
 
         // The tail beats faster the faster it swims.
@@ -2380,6 +2622,7 @@ static void Amb_Splash(const ambParticle_t* p, float back, float now) {
     VectorCopy(wetA ? b : a, m);
     m[2] += 1.0f;
     splashRuns--;
+    statSplashes++;
     Amb_RunHook(p->splash, m, up, now, NULL, NULL);
 }
 
@@ -2930,9 +3173,50 @@ void CG_AmbientReload(void) {
               haveMapScript ? " and a map override" : "");
 }
 
+// In the water at p: how far the water goes down to the floor and up to
+// the surface (up to 512 units each way). qfalse when p is not in water.
+static qboolean Amb_WaterColumn(const vec3_t p, float* floorZ, float* surfZ) {
+    vec3_t end, q;
+    trace_t tr;
+    float lo, hi;
+    int k;
+
+    if (!Amb_InWater(p)) {
+        return qfalse;
+    }
+    VectorSet(end, p[0], p[1], p[2] - 512.0f);
+    trap_CM_BoxTrace(&tr, p, end, NULL, NULL, 0, CONTENTS_SOLID);
+    *floorZ = tr.endpos[2];
+    // Up in steps to the first spot out of the water, then halve the step.
+    VectorCopy(p, q);
+    lo = p[2];
+    hi = p[2] + 512.0f;
+    for (k = 1; k <= 32; k++) {
+        q[2] = p[2] + k * 16.0f;
+        if (!Amb_InWater(q)) {
+            hi = q[2];
+            break;
+        }
+        lo = q[2];
+    }
+    for (k = 0; k < 4; k++) {
+        q[2] = (lo + hi) * 0.5f;
+        if (Amb_InWater(q)) {
+            lo = q[2];
+        } else {
+            hi = q[2];
+        }
+    }
+    *surfZ = lo;
+    return qtrue;
+}
+
 // Somewhere to look at a zone from: a clear spot 120 to 320 units away
-// that sees the target (in the water for fish, 60 to 160 units away),
-// printed as a setviewpos command.
+// that sees the target, printed as a setviewpos command and the pitch to
+// look at it with (positive is down). For fish the spot is in the water,
+// 50 to 120 units away and up off the floor: a little above the school,
+// a good way under the surface, so the fish are seen against the water
+// and not lost against the floor.
 static void Amb_PrintViewpoint(const char* label, const vec3_t target, qboolean inWater) {
     static const float dists[] = {320, 240, 160, 120}, waterDists[] = {90, 70, 120, 50};
     int d, k;
@@ -2945,17 +3229,29 @@ static void Amb_PrintViewpoint(const char* label, const vec3_t target, qboolean 
             trace_t tr;
             eye[0] = target[0] - cos(yaw) * dist;
             eye[1] = target[1] - sin(yaw) * dist;
-            eye[2] = target[2] + (inWater ? 24.0f : 40.0f);
-            if (inWater ? !Amb_InWater(eye)
-                        : (trap_CM_PointContents(eye, 0) & (CONTENTS_SOLID | CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA)) != 0) {
+            eye[2] = target[2] + (inWater ? 0.0f : 40.0f);
+            if (inWater) {
+                float floorZ, surfZ;
+                if (!Amb_WaterColumn(eye, &floorZ, &surfZ)) {
+                    continue;
+                }
+                if (surfZ - floorZ < 72.0f) {
+                    eye[2] = (floorZ + surfZ) * 0.5f;
+                } else {
+                    eye[2] = Com_Clamp(floorZ + 48.0f, surfZ - 20.0f, target[2] + 28.0f);
+                }
+                if (!Amb_InWater(eye)) {
+                    continue;
+                }
+            } else if (trap_CM_PointContents(eye, 0) & (CONTENTS_SOLID | CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA)) {
                 continue;
             }
             trap_CM_BoxTrace(&tr, eye, target, NULL, NULL, 0, CONTENTS_SOLID);
             if (tr.fraction < 0.98f || !trap_R_inPVS(eye, target)) {
                 continue;
             }
-            CG_Printf("%-12s %6.0f %6.0f %6.0f   setviewpos %.0f %.0f %.0f %.0f\n", label, target[0], target[1], target[2], eye[0],
-                      eye[1], eye[2] - DEFAULT_VIEWHEIGHT, RAD2DEG(yaw));
+            CG_Printf("%-12s %6.0f %6.0f %6.0f   pitch %3.0f   setviewpos %.0f %.0f %.0f %.0f\n", label, target[0], target[1],
+                      target[2], RAD2DEG(atan2(eye[2] - target[2], dist)), eye[0], eye[1], eye[2] - DEFAULT_VIEWHEIGHT, RAD2DEG(yaw));
             return;
         }
     }
@@ -2976,6 +3272,9 @@ static void Amb_ListZones(void) {
             t[2] = b->mins[2] + 24.0f;
         } else if (b->type == AMB_HOT_HURT) {
             t[2] = b->maxs[2] - 24.0f;
+            // Fog or how dark it is, which picks its hook.
+            Amb_PrintViewpoint(b->fogged ? "hurt fog" : va("hurt L%.0f", b->light), t, qfalse);
+            continue;
         }
         Amb_PrintViewpoint(names[b->type], t, qfalse);
     }
@@ -2993,7 +3292,9 @@ static void Amb_ListZones(void) {
         if (j < numSeen || numSeen >= (int)ARRAY_LEN(seen)) {
             continue;
         }
-        VectorCopy(h->center, seen[numSeen++]);
+        // (VectorCopy is a macro: no ++ inside it.)
+        VectorCopy(h->center, seen[numSeen]);
+        numSeen++;
         VectorMA(h->center, 16.0f, h->normal, t);
         Amb_PrintViewpoint(names[h->type], t, qfalse);
         shown++;
@@ -3110,6 +3411,7 @@ static void Amb_Frame(void) {
     Amb_SetBreeze(now);
     statRuns = 0;
     statVolTries = statVolBirths = 0;
+    statFishProbes = statSplashes = 0;
 
     if (!mode) {
         // Only particles from other scripts are left.
@@ -3147,6 +3449,9 @@ static void Amb_Frame(void) {
     Amb_EmitEmbers(now, dt);
     Amb_EmitVolumes(now, dt);
     Amb_UpdateParticles(now, dt, qtrue);
+    if (mapHasWater) {
+        Amb_FindBlasts(now);
+    }
     Amb_UpdateFish(now, dt);
 
     Amb_SetupView(&view);
@@ -3167,7 +3472,8 @@ static double Amb_Microseconds(void) {
 
 void CG_AddAmbientParticles(void) {
     static double sumUs, avgUs;
-    static int frames, sumRuns, sumVolTries, sumVolBirths;
+    static float avgProbes;
+    static int frames, sumRuns, sumVolTries, sumVolBirths, sumFishProbes, sumSplashes;
     double t0;
 
     if (!Amb_Active()) {
@@ -3182,18 +3488,23 @@ void CG_AddAmbientParticles(void) {
         return;
     }
 
-    // cg_ambientParticleDebug 1 prints the state once, 2 every two seconds.
+    // cg_ambientParticleDebug 1 prints the state once, 2 every two seconds,
+    // 3 also each explosion or bullet hit the fish could react to.
     t0 = Amb_Microseconds();
     Amb_Frame();
     sumUs += Amb_Microseconds() - t0;
     sumRuns += statRuns;
     sumVolTries += statVolTries;
     sumVolBirths += statVolBirths;
+    sumFishProbes += statFishProbes;
+    sumSplashes += statSplashes;
     if (++frames >= 120) {
         avgUs = sumUs / frames;
+        avgProbes = (float)sumFishProbes / frames;
         sumUs = 0;
+        sumFishProbes = 0;
         frames = 0;
-    } else if (cg_ambientParticleDebug.integer == 2) {
+    } else if (cg_ambientParticleDebug.integer >= 2) {
         return;
     }
     {
@@ -3213,13 +3524,17 @@ void CG_AddAmbientParticles(void) {
             }
         }
         CG_Printf("ambient: %.0f us/frame, %i motes (%i parked, %i lit, mean light %.3f), drawn %i motes %i/%i particles (%i ambient), "
-                  "%i sources near, rate %.1f/s, volumes %i births of %i tries, %i/%i fish, %i script runs (%.1f us each)\n",
+                  "%i sources near, rate %.1f/s, volumes %i births of %i tries, %i/%i fish (%.1f water probes/frame), %i splashes, "
+                  "%i blasts, %i script runs (%.1f us each)\n",
                   avgUs, numMotes, parked, lit, numMotes > parked ? sum / (numMotes - parked) : 0, statMotes, statParts, numParts, embers,
-                  numNearHot, nearRate, sumVolBirths, sumVolTries, statFish, numFish, sumRuns, sumRuns ? statRunUs / sumRuns : 0.0);
+                  numNearHot, nearRate, sumVolBirths, sumVolTries, statFish, numFish, avgProbes, sumSplashes, statBlasts, sumRuns,
+                  sumRuns ? statRunUs / sumRuns : 0.0);
         sumRuns = 0;
+        sumSplashes = 0;
+        statBlasts = 0;
         sumVolTries = sumVolBirths = 0;
         statRunUs = 0;
-        if (cg_ambientParticleDebug.integer != 2) {
+        if (cg_ambientParticleDebug.integer < 2) {
             trap_Cvar_Set("cg_ambientParticleDebug", "0");
         }
     }
