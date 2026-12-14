@@ -102,3 +102,157 @@ gore/mark2
 		alphaGen vertex
 	}
 }
+
+// FX-16: stains, runs down walls, pools, blood in water (cg_goreMarkTime,
+// cg_goreRun, cg_goreWater). Splats keep the decal sort so they always lie
+// over the runs, beads and pools under them (lower sorts draw first).
+
+gore/splat1
+{
+	nopicmip
+	polygonOffset
+	{
+		clampmap gfx/gore/splat1.png
+		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		rgbGen vertex
+		alphaGen vertex
+	}
+}
+
+gore/splat2
+{
+	nopicmip
+	polygonOffset
+	{
+		clampmap gfx/gore/splat2.png
+		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		rgbGen vertex
+		alphaGen vertex
+	}
+}
+
+gore/splat3
+{
+	nopicmip
+	polygonOffset
+	{
+		clampmap gfx/gore/splat3.png
+		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		rgbGen vertex
+		alphaGen vertex
+	}
+}
+
+gore/splat4
+{
+	nopicmip
+	polygonOffset
+	{
+		clampmap gfx/gore/splat4.png
+		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		rgbGen vertex
+		alphaGen vertex
+	}
+}
+
+gore/streak1
+{
+	nopicmip
+	polygonOffset
+	sort 3.5
+	{
+		clampmap gfx/gore/streak1.png
+		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		rgbGen vertex
+		alphaGen vertex
+	}
+}
+
+gore/streak2
+{
+	nopicmip
+	polygonOffset
+	sort 3.5
+	{
+		clampmap gfx/gore/streak2.png
+		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		rgbGen vertex
+		alphaGen vertex
+	}
+}
+
+gore/streak3
+{
+	nopicmip
+	polygonOffset
+	sort 3.5
+	{
+		clampmap gfx/gore/streak3.png
+		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		rgbGen vertex
+		alphaGen vertex
+	}
+}
+
+gore/bead
+{
+	nopicmip
+	polygonOffset
+	sort 3.6
+	{
+		clampmap gfx/gore/bead.png
+		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		rgbGen vertex
+		alphaGen vertex
+	}
+}
+
+gore/puddle1
+{
+	nopicmip
+	polygonOffset
+	sort 3.4
+	{
+		clampmap gfx/gore/puddle1.png
+		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		rgbGen vertex
+		alphaGen vertex
+	}
+}
+
+gore/puddle2
+{
+	nopicmip
+	polygonOffset
+	sort 3.4
+	{
+		clampmap gfx/gore/puddle2.png
+		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		rgbGen vertex
+		alphaGen vertex
+	}
+}
+
+gore/dye
+{
+	nopicmip
+	entityMergable
+	{
+		clampmap gfx/gore/dye.png
+		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		rgbGen vertex
+		alphaGen vertex
+	}
+}
+
+gore/film
+{
+	nopicmip
+	cull none
+	{
+		clampmap gfx/gore/film.png
+		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		rgbGen vertex
+		alphaGen vertex
+	}
+}

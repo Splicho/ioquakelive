@@ -1744,6 +1744,10 @@ extern vmCvar_t cg_gibGravity;
 extern vmCvar_t cg_gibSparksSize;
 extern vmCvar_t cg_gore;
 extern vmCvar_t cg_goreMetal;
+extern vmCvar_t cg_goreMask;
+extern vmCvar_t cg_goreMarkTime;
+extern vmCvar_t cg_goreRun;
+extern vmCvar_t cg_goreWater;
 extern vmCvar_t cg_gibSparksColor;
 extern vmCvar_t cg_gibSparksHighlight;
 extern vmCvar_t cg_gibFloatingVelocity;
@@ -2191,6 +2195,8 @@ void CG_DropWeaponChange(int dropped);
 
 void CG_InitMarkPolys(void);
 void CG_AddMarks(void);
+void CG_ImpactMarkEx(qhandle_t markShader, const vec3_t origin, const vec3_t dir, float orientation, float red, float green,
+                     float blue, float alpha, qboolean alphaFade, float radius, qboolean temporary, int markFlags);
 void CG_ImpactMark(qhandle_t markShader,
                    const vec3_t origin,
                    const vec3_t dir,
@@ -2262,6 +2268,25 @@ void CG_RegisterGore(void);
 qboolean CG_GoreActive(void);
 qboolean CG_GoreGibPlayer(centity_t* cent, const vec3_t dir);
 void CG_GoreTest_f(void);
+void CG_GoreSpray_f(void);
+void CG_GoreDrop(const vec3_t origin, const vec3_t velocity, float radius, float light, int startTime);
+
+// cg_gorestain.c
+#define GORE_STAIN_DROP 0
+#define GORE_STAIN_CHUNK 1
+#define GORE_STAIN_POOL 2
+void CG_GoreStainRegister(void);
+void CG_GoreStainClear(void);
+int CG_GoreMarkFlags(void);
+int CG_GoreSurfaceAt(const vec3_t point, const vec3_t normal);
+qboolean CG_GorePassThrough(localEntity_t* le, const trace_t* trace, const vec3_t from, const vec3_t to);
+void CG_GoreStainMark(qhandle_t shader, const vec3_t origin, const vec3_t normal, float radius, float light, int kind);
+qboolean CG_GoreWaterOn(void);
+void CG_GoreWaterBurst(const vec3_t surface, const vec3_t vel, float amount, float light);
+void CG_GoreWaterPuff(const vec3_t p, const vec3_t vel, float amount, float light);
+qboolean CG_GoreWaterEntry(const vec3_t from, const vec3_t to, vec3_t surface);
+qboolean CG_GoreUnderWater(const vec3_t p);
+void CG_AddGoreStains(void);
 
 // cg_shockwave.c
 void CG_ShockwaveImpact(int weapon, const vec3_t origin, const vec3_t dir);

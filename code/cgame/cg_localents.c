@@ -171,8 +171,14 @@ void CG_FragmentBounceMark(localEntity_t* le, trace_t* trace) {
 
     if (le->leMarkType == LEMT_BLOOD) {
         radius = 16 + (rand() & 31);
-        CG_ImpactMark(cgs.media.bloodSprayShaders[rand() & 3], trace->endpos, trace->plane.normal, random() * 360,
-                      1, 1, 1, 1, qtrue, radius, qfalse);
+        if (CG_GoreActive()) {
+            /* stock body parts thrown by cg_gore: the FX-16 stains (masks, runs) */
+            CG_GoreStainMark(cgs.media.bloodSprayShaders[rand() & 3], trace->endpos, trace->plane.normal, radius, 1.0f,
+                             GORE_STAIN_CHUNK);
+        } else {
+            CG_ImpactMark(cgs.media.bloodSprayShaders[rand() & 3], trace->endpos, trace->plane.normal, random() * 360,
+                          1, 1, 1, 1, qtrue, radius, qfalse);
+        }
     } else if (le->leMarkType == LEMT_ELECTROGIB) {
         CG_ImpactMark(cgs.media.burnMarkShader, trace->endpos, trace->plane.normal,
                       random() * 360, 1, 1, 1, 1, qtrue, 5, qfalse);

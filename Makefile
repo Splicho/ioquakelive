@@ -1959,6 +1959,7 @@ Q3CGOBJ_ = \
   $(B)/$(BASEGAME)/cgame/cg_demolog.o \
   $(B)/$(BASEGAME)/cgame/cg_director.o \
   $(B)/$(BASEGAME)/cgame/cg_effects.o \
+  $(B)/$(BASEGAME)/cgame/cg_gorestain.o \
   $(B)/$(BASEGAME)/cgame/cg_shockwave.o \
   $(B)/$(BASEGAME)/cgame/cg_lightfx.o \
   $(B)/$(BASEGAME)/cgame/cg_eventfx.o \

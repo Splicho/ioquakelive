@@ -52,6 +52,26 @@ typedef struct {
     byte modulate[4];
 } polyVert_t;
 
+/*
+Options a cgame may or into the numPoints of CM_MarkFragments, only when the
+renderer sets bit 0 of the read only cvar r_markCaps (renderergl2 does; other
+renderers never see them).
+
+  MARKF_OPAQUE  no fragments on blended surfaces (glass, water, energy) nor on
+                decals and sky; alpha tested surfaces (grates, fences) keep
+                only the parts over their opaque texels.
+  MARKF_PROBE   write nothing and return what stops a drop under the quad:
+                one of MARKPROBE_*.
+*/
+#define MARKF_POINTS 0x0000ffff
+#define MARKF_OPAQUE 0x00010000
+#define MARKF_PROBE 0x00020000
+
+#define MARKPROBE_NONE 0     // no drawn surface (nodraw, sky, nothing)
+#define MARKPROBE_HOLE 1     // only the transparent texels of alpha tested surfaces
+#define MARKPROBE_OPAQUE 2   // an opaque surface or opaque texels
+#define MARKPROBE_BLENDED 3  // a blended surface
+
 typedef struct poly_s {
     qhandle_t hShader;
     int numVerts;
