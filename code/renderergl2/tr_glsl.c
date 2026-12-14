@@ -59,6 +59,8 @@ extern const char* fallbackShader_refract_fp;
 extern const char* fallbackShader_ssrgbuffer_vp;
 extern const char* fallbackShader_ssrgbuffer_fp;
 extern const char* fallbackShader_shockwave_fp;
+extern const char* fallbackShader_heathaze_fp;
+extern const char* fallbackShader_lavasmoke_fp;
 extern const char* fallbackShader_qlpost_vp;
 extern const char* fallbackShader_qlcolorcorrect_fp;
 extern const char* fallbackShader_qlbrightpass_fp;
@@ -1378,6 +1380,44 @@ void GLSL_InitGPUShaders(void) {
         numEtcShaders++;
     }
 
+    /* heat haze over lava: optional in the same way */
+    if (r_heatHaze->integer) {
+        attribs = ATTR_POSITION | ATTR_TEXCOORD;
+        extradefines[0] = '\0';
+
+        if (!GLSL_InitGPUShader(&tr.heatHazeShader, "heathaze", attribs, qtrue, extradefines, qtrue, fallbackShader_qlpost_vp, fallbackShader_heathaze_fp)) {
+            ri.Error(ERR_FATAL, "Could not load heathaze shader!");
+        }
+
+        GLSL_InitUniforms(&tr.heatHazeShader);
+
+        GLSL_SetUniformInt(&tr.heatHazeShader, UNIFORM_TEXTUREMAP, TB_COLORMAP);
+        GLSL_SetUniformInt(&tr.heatHazeShader, UNIFORM_SCREENDEPTHMAP, TB_LIGHTMAP);
+
+        GLSL_FinishGPUShader(&tr.heatHazeShader);
+
+        numEtcShaders++;
+    }
+
+    /* smoke over lava: the game asks for it (cg_lavaSmoke), so always ready;
+       it only needs the scene depth */
+    if (glRefConfig.framebufferObject) {
+        attribs = ATTR_POSITION | ATTR_TEXCOORD;
+        extradefines[0] = '\0';
+
+        if (!GLSL_InitGPUShader(&tr.lavaSmokeShader, "lavasmoke", attribs, qtrue, extradefines, qtrue, fallbackShader_qlpost_vp, fallbackShader_lavasmoke_fp)) {
+            ri.Error(ERR_FATAL, "Could not load lavasmoke shader!");
+        }
+
+        GLSL_InitUniforms(&tr.lavaSmokeShader);
+
+        GLSL_SetUniformInt(&tr.lavaSmokeShader, UNIFORM_SCREENDEPTHMAP, TB_COLORMAP);
+
+        GLSL_FinishGPUShader(&tr.lavaSmokeShader);
+
+        numEtcShaders++;
+    }
+
     if (r_colorCorrectActive->integer) {
         attribs = ATTR_POSITION | ATTR_TEXCOORD;
 
@@ -1636,6 +1676,8 @@ void GLSL_ShutdownGPUShaders(void) {
     GLSL_DeleteGPUShader(&tr.dofShader);
     GLSL_DeleteGPUShader(&tr.refractShader);
     GLSL_DeleteGPUShader(&tr.shockwaveShader);
+    GLSL_DeleteGPUShader(&tr.heatHazeShader);
+    GLSL_DeleteGPUShader(&tr.lavaSmokeShader);
     for (i = 0; i < SSRDEF_COUNT; i++)
         GLSL_DeleteGPUShader(&tr.ssrGbufferShader[i]);
     for (i = 0; i < 4; i++)

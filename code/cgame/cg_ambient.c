@@ -104,13 +104,13 @@ teleport), where the particle is born at the script's origin.
 #define AMB_BASE_MOTES 600
 #define AMB_RANGE 224.0f  // half size of the box of motes around the camera
 
-#define AMB_MAX_PARTICLES 2048
+#define AMB_MAX_PARTICLES 3072
 #define AMB_MAX_HOT 8192        // triangles of lava, flames and water kept from the map
 #define AMB_MAX_BOXES 512       // jump pads, teleporters and hurt zones
 #define AMB_MAX_NEAR 8192       // (source, hook) pairs emitting around the camera
 #define AMB_EMBER_RANGE 1600.0f // emitters farther than this from the camera are idle
 #define AMB_HURT_RANGE 640.0f   // hurt zones (often whole pits) are clipped to this
-#define AMB_EMBER_MAX_RATE 150.0f
+#define AMB_EMBER_MAX_RATE 300.0f // a lava pit with its ash flakes (FX-18) wants more than 150
 #define AMB_RATE_AREA 4096.0f   // `rate` is per 64x64 units of surface
 #define AMB_RATE_CELL 262144.0f // and per 64x64x64 units of volume
 #define AMB_VOL_MAX_RATE 120.0f // spawn attempts/s of one volume hook
@@ -267,6 +267,11 @@ typedef struct {
     vec2_t center;          // of the swirl
     short splash;           // hook to run where it dies crossing a water surface, -1 if none
     byte shader, collide, ambient, flat;
+    // Flakes (FX-18): a flat or curled piece turning in 3D.
+    byte flake, flakeShapes; // its shape (1 based, 0: not a flake) of how many in the image
+    float tumble, curl;     // radians/s it turns; how far each half bends
+    float cool;             // seconds the colour and glow take to reach their end, 0: the whole life
+    vec3_t axis, normal, side; // turning axis at birth; the flake's normal and width at birth
 } ambParticle_t;
 
 #define AMB_COLLIDE_SOLID 1 // dies in solids and liquids
@@ -388,7 +393,8 @@ static vec3_t nearScanOrg;
 static float emberAccum;
 static qboolean rateChanged; // a hook told its rate: weigh the surfaces again
 
-static polyVert_t quadVerts[(AMB_MAX_MOTES > AMB_MAX_PARTICLES ? AMB_MAX_MOTES : AMB_MAX_PARTICLES) * 4];
+// A flake takes two quads (its two halves can bend).
+static polyVert_t quadVerts[(AMB_MAX_MOTES > AMB_MAX_PARTICLES * 2 ? AMB_MAX_MOTES : AMB_MAX_PARTICLES * 2) * 4];
 
 // While a hook runs: where its particles go.
 static int runHook = -1;
@@ -720,6 +726,26 @@ static void Amb_AddParticle(const fxParticleDef_t* def, float birth, qboolean am
     p->center[1] = center[1];
     p->flat = def->flat > 0;
     p->splash = (short)(hook >= 0 && Amb_HookLiveSplash(hook) ? hooks[hook].splash : -1);
+    p->cool = def->cool;
+    p->flake = 0;
+    if (def->flake >= 1.0f) {
+        vec3_t r;
+        // Its own shape, way of lying and axis to turn about; all random.
+        p->flakeShapes = (byte)MIN(def->flake, 16.0f);
+        p->flake = (byte)(1 + MIN((int)(Amb_Rand() * p->flakeShapes), p->flakeShapes - 1));
+        p->tumble = def->tumble * (0.6f + 0.8f * Amb_Rand()) * (Amb_Rand() < 0.5f ? -1.0f : 1.0f);
+        p->curl = def->curl * Amb_CRand();
+        do {
+            VectorSet(p->normal, Amb_CRand(), Amb_CRand(), Amb_CRand());
+        } while (VectorNormalize(p->normal) < 0.1f);
+        do {
+            VectorSet(p->axis, Amb_CRand(), Amb_CRand(), Amb_CRand());
+        } while (VectorNormalize(p->axis) < 0.1f);
+        do {
+            VectorSet(r, Amb_CRand(), Amb_CRand(), Amb_CRand());
+            CrossProduct(p->normal, r, p->side);
+        } while (VectorNormalize(p->side) < 0.1f);
+    }
 
     // Take the colour of the light where it is born: leaves, smoke and
     // flies that are not lights of their own.
@@ -910,6 +936,273 @@ static void Amb_AddHotTri(const drawVert_t* a, const drawVert_t* b, const drawVe
     h->hook = hook;
 }
 
+
+/*
+=============================================================================
+Heat over lava (FX-18)
+
+The lava triangles of the map become boxes of hot air: the triangles are
+grouped by the height of their surface, each group is drawn onto a grid of
+cells over its footprint, and the covered cells are cut into as few
+rectangles as a greedy scan finds. Each rectangle rises from the lava up to
+cg_lavaHeatHeight, or to the ceiling above it. Every frame the boxes nearest
+the camera go to the renderer as RT_SHOCKWAVE refEntities with frame 2: it
+bends the view through them (r_heatHaze) and fills them with smoke lit from
+below (cg_lavaSmoke).
+=============================================================================
+*/
+
+#define AMB_MAX_HEAT 64
+#define AMB_HEAT_SEND 16        // boxes sent a frame, the renderer's limit
+#define AMB_HEAT_RANGE 3072.0f  // farther boxes are left out
+#define AMB_HEAT_GRID 128       // cells across a footprint, at most
+#define AMB_HEAT_MAX_LAYERS 32
+
+typedef struct {
+    vec3_t mins, maxs; // mins[2]: the surface; maxs[2]: the top of the hot air
+} ambHeat_t;
+
+static ambHeat_t heatVols[AMB_MAX_HEAT];
+static int numHeatVols;
+static vmCvar_t cg_lavaSmoke;
+static vmCvar_t cg_lavaSmokeDensity;
+static vmCvar_t cg_lavaHeatHeight;
+static int heatBuiltHeight; // cg_lavaHeatHeight the boxes were built with
+
+static float Amb_TriTop(const ambHot_t* h) {
+    return MAX(h->v0[2], MAX(h->v0[2] + h->e1[2], h->v0[2] + h->e2[2]));
+}
+
+// Is the point (x, y) over the triangle, seen from above?
+static qboolean Amb_OverTri(const ambHot_t* h, float x, float y) {
+    float ax = h->e1[0], ay = h->e1[1], bx = h->e2[0], by = h->e2[1];
+    float px = x - h->v0[0], py = y - h->v0[1];
+    float d = ax * by - ay * bx, u, v;
+
+    if (fabs(d) < 1e-6f) {
+        return qfalse;
+    }
+    u = (px * by - py * bx) / d;
+    v = (ax * py - ay * px) / d;
+    return u >= -0.01f && v >= -0.01f && u + v <= 1.01f;
+}
+
+static void Amb_AddHeatBox(float x0, float y0, float x1, float y1, float z, float height) {
+    ambHeat_t* v;
+    trace_t tr;
+    vec3_t start, end;
+    float top = height, cx, cy;
+    int k;
+
+    if (numHeatVols >= AMB_MAX_HEAT) {
+        return;
+    }
+    // Up to the ceiling, if there is one lower: the middle and four points
+    // halfway to the corners, keeping the highest (the most open).
+    cx = 0.5f * (x0 + x1);
+    cy = 0.5f * (y0 + y1);
+    top = 0;
+    for (k = 0; k < 5; k++) {
+        float fx = k == 0 ? 0 : (k & 1 ? -0.25f : 0.25f), fy = k == 0 ? 0 : (k & 2 ? -0.25f : 0.25f);
+        VectorSet(start, cx + fx * (x1 - x0), cy + fy * (y1 - y0), z + 4.0f);
+        VectorSet(end, start[0], start[1], z + height);
+        trap_CM_BoxTrace(&tr, start, end, NULL, NULL, 0, CONTENTS_SOLID);
+        top = MAX(top, tr.startsolid ? 0 : tr.fraction * (height - 4.0f) + 4.0f);
+    }
+    if (top < 32.0f) {
+        return;
+    }
+    v = &heatVols[numHeatVols++];
+    VectorSet(v->mins, x0, y0, z - 2.0f);
+    VectorSet(v->maxs, x1, y1, z + top);
+}
+
+static void Amb_BuildHeatVolumes(void) {
+    float layerZ[AMB_HEAT_MAX_LAYERS];
+    int numLayers = 0, i, l;
+    float height = cg_lavaHeatHeight.value;
+    static byte grid[AMB_HEAT_GRID * AMB_HEAT_GRID];
+
+    numHeatVols = 0;
+    heatBuiltHeight = cg_lavaHeatHeight.integer;
+    if (height < 32.0f) {
+        return;
+    }
+    height = MIN(height, 1024.0f);
+
+    // The heights of the lava surfaces, within 24 units (a pool can be
+    // drawn twice, a layer of glow over the lava).
+    for (i = 0; i < numHot; i++) {
+        float z;
+        if (hot[i].type != AMB_HOT_LAVA) {
+            continue;
+        }
+        z = Amb_TriTop(&hot[i]);
+        for (l = 0; l < numLayers; l++) {
+            if (fabs(layerZ[l] - z) < 24.0f) {
+                break;
+            }
+        }
+        if (l == numLayers && numLayers < AMB_HEAT_MAX_LAYERS) {
+            layerZ[numLayers++] = z;
+        }
+    }
+
+    for (l = 0; l < numLayers; l++) {
+        vec2_t lo = {1e9f, 1e9f}, hi = {-1e9f, -1e9f};
+        float cell, top = -1e9f;
+        int w, h, x, y;
+
+        for (i = 0; i < numHot; i++) {
+            const ambHot_t* t = &hot[i];
+            int k;
+            if (t->type != AMB_HOT_LAVA || fabs(Amb_TriTop(t) - layerZ[l]) >= 24.0f) {
+                continue;
+            }
+            top = MAX(top, Amb_TriTop(t));
+            for (k = 0; k < 2; k++) {
+                lo[k] = MIN(lo[k], MIN(t->v0[k], MIN(t->v0[k] + t->e1[k], t->v0[k] + t->e2[k])));
+                hi[k] = MAX(hi[k], MAX(t->v0[k], MAX(t->v0[k] + t->e1[k], t->v0[k] + t->e2[k])));
+            }
+        }
+        if (hi[0] <= lo[0] || hi[1] <= lo[1]) {
+            continue;
+        }
+        // Cells of 32 units, larger on a footprint too big for the grid.
+        cell = MAX(32.0f, MAX(hi[0] - lo[0], hi[1] - lo[1]) / AMB_HEAT_GRID);
+        w = MIN((int)ceil((hi[0] - lo[0]) / cell), AMB_HEAT_GRID);
+        h = MIN((int)ceil((hi[1] - lo[1]) / cell), AMB_HEAT_GRID);
+        w = MAX(w, 1);
+        h = MAX(h, 1);
+        memset(grid, 0, sizeof(grid));
+
+        for (i = 0; i < numHot; i++) {
+            const ambHot_t* t = &hot[i];
+            float tlo[2], thi[2];
+            int k, gx0, gx1, gy0, gy1, cx, cy;
+            if (t->type != AMB_HOT_LAVA || fabs(Amb_TriTop(t) - layerZ[l]) >= 24.0f) {
+                continue;
+            }
+            for (k = 0; k < 2; k++) {
+                tlo[k] = MIN(t->v0[k], MIN(t->v0[k] + t->e1[k], t->v0[k] + t->e2[k]));
+                thi[k] = MAX(t->v0[k], MAX(t->v0[k] + t->e1[k], t->v0[k] + t->e2[k]));
+            }
+            gx0 = Com_Clamp(0, w - 1, (int)floor((tlo[0] - lo[0]) / cell));
+            gx1 = Com_Clamp(0, w - 1, (int)floor((thi[0] - lo[0]) / cell));
+            gy0 = Com_Clamp(0, h - 1, (int)floor((tlo[1] - lo[1]) / cell));
+            gy1 = Com_Clamp(0, h - 1, (int)floor((thi[1] - lo[1]) / cell));
+            for (y = gy0; y <= gy1; y++) {
+                for (x = gx0; x <= gx1; x++) {
+                    if (Amb_OverTri(t, lo[0] + (x + 0.5f) * cell, lo[1] + (y + 0.5f) * cell)) {
+                        grid[y * AMB_HEAT_GRID + x] = 1;
+                    }
+                }
+            }
+            // A sliver that covers no cell centre still counts where it is.
+            cx = Com_Clamp(0, w - 1, (int)((t->center[0] - lo[0]) / cell));
+            cy = Com_Clamp(0, h - 1, (int)((t->center[1] - lo[1]) / cell));
+            grid[cy * AMB_HEAT_GRID + cx] = 1;
+        }
+
+        // Greedy rectangles: the widest run from each free covered cell,
+        // grown down while whole rows below it are covered.
+        for (y = 0; y < h; y++) {
+            for (x = 0; x < w; x++) {
+                int x1, y1, xx;
+                if (grid[y * AMB_HEAT_GRID + x] != 1) {
+                    continue;
+                }
+                for (x1 = x; x1 + 1 < w && grid[y * AMB_HEAT_GRID + x1 + 1] == 1; x1++) {
+                }
+                for (y1 = y; y1 + 1 < h; y1++) {
+                    for (xx = x; xx <= x1 && grid[(y1 + 1) * AMB_HEAT_GRID + xx] == 1; xx++) {
+                    }
+                    if (xx <= x1) {
+                        break;
+                    }
+                }
+                for (i = y; i <= y1; i++) {
+                    for (xx = x; xx <= x1; xx++) {
+                        grid[i * AMB_HEAT_GRID + xx] = 2;
+                    }
+                }
+                Amb_AddHeatBox(lo[0] + x * cell, lo[1] + y * cell, lo[0] + (x1 + 1) * cell, lo[1] + (y1 + 1) * cell, top, height);
+            }
+        }
+    }
+}
+
+static qboolean Amb_HeatFlag(const vmCvar_t* cv) {
+    return cv->integer == 1 || (cv->integer == 2 && cg.demoPlayback);
+}
+
+/*
+The boxes nearest the camera, to the renderer. Runs whether or not the
+ambient particles are on.
+*/
+static void Amb_AddHeatVolumes(void) {
+    static int order[AMB_MAX_HEAT];
+    static float dist[AMB_MAX_HEAT];
+    char buf[16];
+    int i, j, n = 0, haze;
+    float smoke;
+
+    trap_Cvar_Update(&cg_lavaSmoke);
+    trap_Cvar_Update(&cg_lavaSmokeDensity);
+    trap_Cvar_Update(&cg_lavaHeatHeight);
+    trap_Cvar_VariableStringBuffer("r_heatHaze", buf, sizeof(buf));
+    haze = atoi(buf);
+    haze = haze == 1 || (haze == 2 && cg.demoPlayback);
+    smoke = Amb_HeatFlag(&cg_lavaSmoke) ? Com_Clamp(0.0f, 4.0f, cg_lavaSmokeDensity.value) : 0.0f;
+    if (!haze && smoke <= 0.0f) {
+        return;
+    }
+    if (cg_lavaHeatHeight.integer != heatBuiltHeight && hot) {
+        Amb_BuildHeatVolumes();
+    }
+
+    for (i = 0; i < numHeatVols; i++) {
+        const ambHeat_t* v = &heatVols[i];
+        float d = 0, e;
+        int k;
+        for (k = 0; k < 3; k++) {
+            e = MAX(v->mins[k] - cg.refdef.vieworg[k], cg.refdef.vieworg[k] - v->maxs[k]);
+            if (e > 0) {
+                d += e * e;
+            }
+        }
+        if (d > AMB_HEAT_RANGE * AMB_HEAT_RANGE) {
+            continue;
+        }
+        // Insertion sort, nearest first.
+        for (j = n; j > 0 && dist[j - 1] > d; j--) {
+            dist[j] = dist[j - 1];
+            order[j] = order[j - 1];
+        }
+        dist[j] = d;
+        order[j] = i;
+        n++;
+    }
+
+    for (i = 0; i < n && i < AMB_HEAT_SEND; i++) {
+        const ambHeat_t* v = &heatVols[order[i]];
+        refEntity_t re;
+
+        memset(&re, 0, sizeof(re));
+        re.reType = RT_SHOCKWAVE;
+        re.frame = 2;
+        VectorCopy(v->mins, re.origin);
+        VectorCopy(v->maxs, re.oldorigin);
+        re.shaderTexCoord[0] = haze ? 1.0f : 0.0f;
+        re.shaderTexCoord[1] = smoke;
+        re.shaderRGBA[0] = 255;
+        re.shaderRGBA[1] = 92;
+        re.shaderRGBA[2] = 24;
+        re.shaderRGBA[3] = 255;
+        re.radius = 40.0f;
+        trap_R_AddRefEntityToScene(&re);
+    }
+}
 
 /*
 =============================================================================
@@ -1254,6 +1547,7 @@ static void Amb_LoadHotSurfaces(void) {
 
     numHot = 0;
     numBoxes = 0;
+    numHeatVols = 0;
     numFoggedHurt = numDarkHurt = numTorchHurt = 0;
     numNearHot = 0;
     nearRate = 0;
@@ -1375,6 +1669,7 @@ static void Amb_LoadHotSurfaces(void) {
     for (i = 0; i < numHot; i++) {
         count[hot[i].type]++;
     }
+    Amb_BuildHeatVolumes();
 
     // A small trigger_hurt around a flame is a torch that burns (ra3map1),
     // not a pit: no flies on it, the flame has its sparks.
@@ -1405,9 +1700,9 @@ done:
     for (i = 0; i < numBoxes; i++) {
         count[boxes[i].type]++;
     }
-    CG_Printf("Ambient particles: %i lava, %i flame, %i water, %i slime triangles; %i jump pads, %i teleporters (%i exits), "
+    CG_Printf("Ambient particles: %i lava, %i flame, %i water, %i slime triangles (%i boxes of hot air); %i jump pads, %i teleporters (%i exits), "
               "%i hurt zones (%i in fog, %i dark; %i on torches left out);%s%s\n",
-              count[AMB_HOT_LAVA], count[AMB_HOT_FIRE], count[AMB_HOT_WATER], count[AMB_HOT_SLIME], count[AMB_HOT_PUSH],
+              count[AMB_HOT_LAVA], count[AMB_HOT_FIRE], count[AMB_HOT_WATER], count[AMB_HOT_SLIME], numHeatVols, count[AMB_HOT_PUSH],
               count[AMB_HOT_TELE], count[AMB_HOT_TELEEXIT], count[AMB_HOT_HURT], numFoggedHurt, numDarkHurt, numTorchHurt, mapHasWater ? " water" : "",
               mapHasSky ? (mapSkyIsHell ? " hell sky" : " sky") : mapSkyIsSpace ? " space sky" : "");
     trap_FS_FCloseFile(f);
@@ -1798,8 +2093,10 @@ static void Amb_ScanNearHot(void) {
     }
 
     nearRate = total / AMB_RATE_AREA * cg_ambientParticleDensity.value;
-    if (nearRate > AMB_EMBER_MAX_RATE) {
-        nearRate = AMB_EMBER_MAX_RATE;
+    // More density raises the cap too, or it would do nothing over a big
+    // lava pit.
+    if (nearRate > AMB_EMBER_MAX_RATE * MAX(cg_ambientParticleDensity.value, 1.0f)) {
+        nearRate = AMB_EMBER_MAX_RATE * MAX(cg_ambientParticleDensity.value, 1.0f);
     }
 }
 
@@ -2763,6 +3060,58 @@ static void Amb_EmitQuad(polyVert_t* qv, const vec3_t c, const vec3_t ax, const 
     }
 }
 
+/*
+A flake: two quads hinged along its middle, side the half width and up the
+half length, each half bent towards normal by curl radians, so one can be
+flat, folded or curled like a shaving. The image holds `shapes` flakes side
+by side; this one is number `shape` (0 based).
+*/
+static void Amb_EmitFlake(polyVert_t* qv, const vec3_t c, const vec3_t side, const vec3_t up, const vec3_t normal, float curl,
+                          int shape, int shapes, const byte* rgba) {
+    vec3_t l, r;
+    float s0 = (float)shape / shapes, s1 = (float)(shape + 1) / shapes, sm = 0.5f * (s0 + s1);
+    float cs = Amb_Sin(curl + 1.5707963f), sn = Amb_Sin(curl) * VectorLength(side);
+    int k;
+
+    for (k = 0; k < 3; k++) {
+        l[k] = c[k] - side[k] * cs + normal[k] * sn;
+        r[k] = c[k] + side[k] * cs + normal[k] * sn;
+        qv[0].xyz[k] = l[k] + up[k];
+        qv[1].xyz[k] = l[k] - up[k];
+        qv[2].xyz[k] = c[k] - up[k];
+        qv[3].xyz[k] = c[k] + up[k];
+        qv[4].xyz[k] = c[k] + up[k];
+        qv[5].xyz[k] = c[k] - up[k];
+        qv[6].xyz[k] = r[k] - up[k];
+        qv[7].xyz[k] = r[k] + up[k];
+    }
+    qv[0].st[0] = s0; qv[0].st[1] = 0;
+    qv[1].st[0] = s0; qv[1].st[1] = 1;
+    qv[2].st[0] = sm; qv[2].st[1] = 1;
+    qv[3].st[0] = sm; qv[3].st[1] = 0;
+    qv[4].st[0] = sm; qv[4].st[1] = 0;
+    qv[5].st[0] = sm; qv[5].st[1] = 1;
+    qv[6].st[0] = s1; qv[6].st[1] = 1;
+    qv[7].st[0] = s1; qv[7].st[1] = 0;
+    for (k = 0; k < 8; k++) {
+        qv[k].modulate[0] = rgba[0];
+        qv[k].modulate[1] = rgba[1];
+        qv[k].modulate[2] = rgba[2];
+        qv[k].modulate[3] = rgba[3];
+    }
+}
+
+// Rotates v about the unit axis a by the angle whose sine and cosine are given.
+static void Amb_Rotate(const vec3_t v, const vec3_t a, float sn, float cs, vec3_t out) {
+    vec3_t x;
+    float d = DotProduct(a, v);
+
+    CrossProduct(a, v, x);
+    out[0] = v[0] * cs + x[0] * sn + a[0] * d * (1.0f - cs);
+    out[1] = v[1] * cs + x[1] * sn + a[1] * d * (1.0f - cs);
+    out[2] = v[2] * cs + x[2] * sn + a[2] * d * (1.0f - cs);
+}
+
 // Far particles stay at least minPx wide, dimmed by grow^dim instead: 2 keeps
 // the light they add (dust), less keeps them visible (sparks).
 static void Amb_MinPixels(const ambView_t* v, float dist, float minPx, float dim, float* size, float* a) {
@@ -2904,7 +3253,7 @@ static void Amb_DrawParticles(const ambView_t* v, float now) {
         n = 0;
         for (k = start[s]; k < start[s + 1]; k++) {
             const ambParticle_t* p = &parts[order[k]];
-            float dist, size, a, f, len, vlen, glow;
+            float dist, size, a, f, fc, len, vlen, glow;
             vec3_t vd, vp, ax, ay, c, col;
             byte rgba[4];
             float age;
@@ -2963,6 +3312,43 @@ static void Amb_DrawParticles(const ambView_t* v, float now) {
                 continue;
             }
 
+            // The colour and glow can cool faster than the particle lives.
+            fc = p->cool > 0 ? MIN(age / p->cool, 1.0f) : f;
+            if (p->flake) {
+                // Tumbling in 3D: it turns about an axis that wanders, at a
+                // rate that keeps changing; all from its age, so seeking and
+                // slow motion show the same flake.
+                vec3_t wa, fn, sd, up;
+                float ang = p->ph + p->tumble * age + 1.1f * Amb_Sin(age * 1.7f + p->ph * 3.0f);
+                float sn = Amb_Sin(ang), cs = Amb_Sin(ang + 1.5707963f);
+                float curl = p->curl * (0.8f + 0.2f * Amb_Sin(age * 2.3f + p->ph));
+                wa[0] = p->axis[0] + 0.8f * Amb_Sin(age * 0.9f + p->ph);
+                wa[1] = p->axis[1] + 0.8f * Amb_Sin(age * 1.3f + p->ph * 2.0f);
+                wa[2] = p->axis[2] + 0.8f * Amb_Sin(age * 0.7f + p->ph * 5.0f);
+                if (VectorNormalize(wa) < 0.01f) {
+                    VectorCopy(p->axis, wa);
+                }
+                Amb_Rotate(p->normal, wa, sn, cs, fn);
+                Amb_Rotate(p->side, wa, sn, cs, sd);
+                CrossProduct(fn, sd, up);
+                VectorScale(sd, size, sd);
+                VectorScale(up, size, up);
+
+                col[0] = p->c0[0] + (p->c1[0] - p->c0[0]) * fc;
+                col[1] = p->c0[1] + (p->c1[1] - p->c0[1]) * fc;
+                col[2] = p->c0[2] + (p->c1[2] - p->c0[2]) * fc;
+                glow = p->glow0 + (p->glow1 - p->glow0) * fc;
+                rgba[0] = Amb_Byte(col[0] * a);
+                rgba[1] = Amb_Byte(col[1] * a);
+                rgba[2] = Amb_Byte(col[2] * a);
+                rgba[3] = Amb_Byte(a * (1.0f - glow));
+                if (!rgba[0] && !rgba[1] && !rgba[2] && !rgba[3]) {
+                    continue;
+                }
+                Amb_EmitFlake(&quadVerts[n * 4], p->org, sd, up, fn, curl, p->flake - 1, p->flakeShapes, rgba);
+                n += 2;
+                continue;
+            }
             if (p->stretch > 0) {
                 CrossProduct(vd, vp, ax);
                 VectorNormalize(ax);
@@ -2990,10 +3376,10 @@ static void Amb_DrawParticles(const ambView_t* v, float now) {
 
             // Premultiplied: the colour is the light the particle adds, the
             // alpha how much of what is behind it it covers.
-            col[0] = p->c0[0] + (p->c1[0] - p->c0[0]) * f;
-            col[1] = p->c0[1] + (p->c1[1] - p->c0[1]) * f;
-            col[2] = p->c0[2] + (p->c1[2] - p->c0[2]) * f;
-            glow = p->glow0 + (p->glow1 - p->glow0) * f;
+            col[0] = p->c0[0] + (p->c1[0] - p->c0[0]) * fc;
+            col[1] = p->c0[1] + (p->c1[1] - p->c0[1]) * fc;
+            col[2] = p->c0[2] + (p->c1[2] - p->c0[2]) * fc;
+            glow = p->glow0 + (p->glow1 - p->glow0) * fc;
             rgba[0] = Amb_Byte(col[0] * a);
             rgba[1] = Amb_Byte(col[1] * a);
             rgba[2] = Amb_Byte(col[2] * a);
@@ -3142,6 +3528,9 @@ void CG_AmbientInit(void) {
     int i;
 
     trap_Cvar_Register(&cg_ambientParticleDebug, "cg_ambientParticleDebug", "0", 0);
+    trap_Cvar_Register(&cg_lavaSmoke, "cg_lavaSmoke", "0", CVAR_ARCHIVE);
+    trap_Cvar_Register(&cg_lavaSmokeDensity, "cg_lavaSmokeDensity", "1", CVAR_ARCHIVE);
+    trap_Cvar_Register(&cg_lavaHeatHeight, "cg_lavaHeatHeight", "224", CVAR_ARCHIVE);
     for (i = 0; i < AMB_NUM_FAMS; i++) {
         trap_Cvar_Register(&famCvars[i], famCvarNames[i], "1", CVAR_ARCHIVE);
     }
@@ -3476,6 +3865,7 @@ void CG_AddAmbientParticles(void) {
     static int frames, sumRuns, sumVolTries, sumVolBirths, sumFishProbes, sumSplashes;
     double t0;
 
+    Amb_AddHeatVolumes();
     if (!Amb_Active()) {
         lastMode = 0;
         if (!numParts) {
@@ -3508,10 +3898,11 @@ void CG_AddAmbientParticles(void) {
         return;
     }
     {
-        int i, parked = 0, lit = 0, embers = 0;
+        int i, parked = 0, lit = 0, embers = 0, flakes = 0;
         float sum = 0;
         for (i = 0; i < numParts; i++) {
             embers += parts[i].ambient;
+            flakes += parts[i].flake != 0;
         }
         for (i = 0; i < numMotes; i++) {
             if (motes[i].parked) {
@@ -3523,10 +3914,10 @@ void CG_AddAmbientParticles(void) {
                 }
             }
         }
-        CG_Printf("ambient: %.0f us/frame, %i motes (%i parked, %i lit, mean light %.3f), drawn %i motes %i/%i particles (%i ambient), "
+        CG_Printf("ambient: %.0f us/frame, %i motes (%i parked, %i lit, mean light %.3f), drawn %i motes %i/%i particles (%i ambient, %i flakes), "
                   "%i sources near, rate %.1f/s, volumes %i births of %i tries, %i/%i fish (%.1f water probes/frame), %i splashes, "
                   "%i blasts, %i script runs (%.1f us each)\n",
-                  avgUs, numMotes, parked, lit, numMotes > parked ? sum / (numMotes - parked) : 0, statMotes, statParts, numParts, embers,
+                  avgUs, numMotes, parked, lit, numMotes > parked ? sum / (numMotes - parked) : 0, statMotes, statParts, numParts, embers, flakes,
                   numNearHot, nearRate, sumVolBirths, sumVolTries, statFish, numFish, avgProbes, sumSplashes, statBlasts, sumRuns,
                   sumRuns ? statRunUs / sumRuns : 0.0);
         sumRuns = 0;

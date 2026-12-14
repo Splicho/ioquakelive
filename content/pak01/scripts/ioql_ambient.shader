@@ -28,3 +28,33 @@ ioqlAmbientParticle
 		alphaGen vertex
 	}
 }
+
+// Ash flakes over lava (FX-18), from code/tools/gen_flake_sprites.py: eight
+// flakes of burnt paper side by side; the particle picks one (flake 8 in the
+// script). The first stage is the black, crumpled body, covering what is
+// behind by the vertex alpha; the others the thin ember along part of its
+// torn edge, added by the vertex colour (twice, brighter than a vertex
+// colour can say), which the script fades out quickly (cool).
+ioqlAmbientFlake
+{
+	nopicmip
+	cull none
+	sort additive
+	{
+		map gfx/misc/ioql_flake.png
+		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		rgbGen const ( 0.035 0.03 0.028 )
+		alphaGen vertex
+	}
+	{
+		map gfx/misc/ioql_flake_glow.png
+		blendFunc GL_ONE GL_ONE
+		rgbGen exactVertex
+	}
+	// Twice: a hot flake glows brighter than the vertex colour can say.
+	{
+		map gfx/misc/ioql_flake_glow.png
+		blendFunc GL_ONE GL_ONE
+		rgbGen exactVertex
+	}
+}
