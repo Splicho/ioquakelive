@@ -883,6 +883,7 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
             if (CG_FX_RunScript(EffectScripts.jumpPad, cent, cent->lerpOrigin, NULL, NULL)) {
                 break;
             }
+            CG_EventFxJumpPad(cent);
             {
                 vec3_t up = {0, 0, 1};
 
@@ -1141,6 +1142,7 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
             if (CG_FX_RunScript(EffectScripts.playerTeleportIn, cent, position, NULL, NULL)) {
                 break;
             }
+            CG_EventFxTeleport(es->clientNum, position, qfalse);
             trap_S_StartSound(NULL, es->number, CHAN_AUTO, cgs.media.teleInSound);
             CG_SpawnEffect(position);
             break;
@@ -1150,6 +1152,7 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
             if (CG_FX_RunScript(EffectScripts.playerTeleportOut, cent, position, NULL, NULL)) {
                 break;
             }
+            CG_EventFxTeleport(es->clientNum, position, qtrue);
             trap_S_StartSound(NULL, es->number, CHAN_AUTO, cgs.media.teleOutSound);
             CG_SpawnEffect(position);
             break;
@@ -1605,6 +1608,7 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
         case EV_PAIN:
             DEBUGNAME("EV_PAIN");
             CG_PainEvent(cent, es->eventParm);
+            CG_EventFxPain(cent);
             break;
 
         case EV_DEATH1:

@@ -1025,6 +1025,9 @@ static consoleCommand_t commands[] = {
     {"splitnext", CG_SplitNext_f},
     {"goretest", CG_GoreTest_f},
     {"shockwavetest", CG_ShockwaveTest_f},
+    {"eventfxreload", CG_EventFxReload_f},
+    {"eventfxlist", CG_EventFxList_f},
+    {"eventfxtest", CG_EventFxTest_f},
 };
 
 qboolean CG_ConsoleCommand(void) {

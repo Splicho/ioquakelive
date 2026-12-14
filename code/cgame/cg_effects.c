@@ -805,13 +805,26 @@ void CG_Bleed(vec3_t origin, int entityNum) {
     }
 }
 
-static void CG_GoreHitSplash(const vec3_t origin, int entityNum);
+static void CG_GoreHitSplash(const vec3_t origin, const vec3_t dir, int entityNum);
 
 void CG_BloodSplatEffect(vec3_t origin, int entityNum) {
+    CG_BloodSplatEffectDir(origin, NULL, entityNum);
+}
+
+/* dir: where the shot was going, so the splash sprays out of the far side;
+   NULL sprays upwards. */
+void CG_BloodSplatEffectDir(vec3_t origin, const vec3_t dir, int entityNum) {
     if (CG_GoreActive()) {
-        CG_GoreHitSplash(origin, entityNum);
+        CG_GoreHitSplash(origin, dir, entityNum);
     }
     CG_Bleed(origin, entityNum);
+}
+
+/* Only the gore splash, for hits that have no stock blood (rail, lightning). */
+void CG_GoreSplash(const vec3_t origin, const vec3_t dir, int entityNum) {
+    if (CG_GoreActive()) {
+        CG_GoreHitSplash(origin, dir, entityNum);
+    }
 }
 
 void CG_SpawnParticleEffect(vec3_t origin, vec3_t vel, float size, float r, float g, float b, float a,
@@ -1847,10 +1860,11 @@ void CG_GoreTest_f(void) {
 }
 
 /* Small splash on a non-lethal hit (missiles, bullets, pellets). */
-static void CG_GoreHitSplash(const vec3_t origin, int entityNum) {
+static void CG_GoreHitSplash(const vec3_t origin, const vec3_t dir, int entityNum) {
     static int lastTime[MAX_GENTITIES];
     static int countThisFrame[MAX_GENTITIES];
-    vec3_t vel, up;
+    vec3_t vel, up, aim;
+    float speed, cone;
     float light, level;
     int i, n;
 
@@ -1868,10 +1882,21 @@ static void CG_GoreHitSplash(const vec3_t origin, int entityNum) {
     level = CG_GoreLevelScale();
     light = CG_GoreLight(origin);
     VectorSet(up, 0, 0, 1);
+    // Along the shot with a little lift, tighter than the plain upward puff.
+    VectorCopy(up, aim);
+    speed = 160.0f;
+    cone = 1.2f;
+    if (dir && (dir[0] != 0 || dir[1] != 0 || dir[2] != 0)) {
+        VectorNormalize2(dir, aim);
+        VectorMA(aim, 0.35f, up, aim);
+        VectorNormalize(aim);
+        speed = 200.0f;
+        cone = 0.7f;
+    }
 
     n = (int)(8 * level) + 1;
     for (i = 0; i < n; i++) {
-        CG_GoreConeVelocity(up, 160.0f, 1.2f, vel);
+        CG_GoreConeVelocity(aim, speed, cone, vel);
         CG_GoreBlood(origin, vel, 1.5f + random() * 1.5f, 700 + (rand() & 511), 1.0f, light, qfalse,
                      (qboolean)(random() < 0.3f), cg.time);
     }

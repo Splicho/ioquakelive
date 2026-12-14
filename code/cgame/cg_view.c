@@ -895,6 +895,8 @@ static int CG_CalcViewValues(void) {
         CG_FreeCamera();
     }
 
+    CG_ShockwaveShakeView(cg.refdefViewAngles);
+
     AnglesToAxis(cg.refdefViewAngles, cg.refdef.viewaxis);
 
     if (cg.hyperspace) {

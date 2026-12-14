@@ -48,14 +48,80 @@ typedef struct {
 static cgShockwave_t cg_waves[MAX_CG_SHOCKWAVES];
 
 static vmCvar_t cg_shockwave;
+static vmCvar_t cg_explosionShake;
 static qboolean cg_shockwaveRegistered;
+
+// The camera shake of a close blast (cg_explosionShake).
+static struct {
+    int startTime;
+    int duration;
+    float amount; // degrees at the start
+    float phase;
+} cg_shake;
 
 static void CG_ShockwaveRegister(void) {
     if (!cg_shockwaveRegistered) {
         trap_Cvar_Register(&cg_shockwave, "cg_shockwave", "1", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_explosionShake, "cg_explosionShake", "0", CVAR_ARCHIVE);
         cg_shockwaveRegistered = qtrue;
     }
     trap_Cvar_Update(&cg_shockwave);
+    trap_Cvar_Update(&cg_explosionShake);
+}
+
+/*
+A blast close to the view shakes it a little: up to cg_explosionShake
+degrees right on top of it, nothing past 384 units.  Independent of
+r_shockwave.
+*/
+static void CG_ShakeFromBlast(const vec3_t origin, float power) {
+    float dist, f, amount;
+    int age;
+
+    if (cg_explosionShake.value <= 0.0f) {
+        return;
+    }
+    dist = Distance(origin, cg.refdef.vieworg);
+    if (dist >= 384.0f) {
+        return;
+    }
+    f = 1.0f - dist / 384.0f;
+    amount = cg_explosionShake.value * power * f * f;
+    if (amount > 8.0f) {
+        amount = 8.0f;
+    }
+    // A weaker blast does not cut a stronger shake short.
+    age = cg.time - cg_shake.startTime;
+    if (age >= 0 && age < cg_shake.duration &&
+        cg_shake.amount * (1.0f - age / (float)cg_shake.duration) > amount) {
+        return;
+    }
+    cg_shake.startTime = cg.time;
+    cg_shake.duration = 280 + (int)(220.0f * f);
+    cg_shake.amount = amount;
+    cg_shake.phase = random() * 6.2832f;
+}
+
+/* Called while setting up the view, after every other camera offset. */
+void CG_ShockwaveShakeView(vec3_t angles) {
+    float t, a, w;
+    int age;
+
+    if (!cg_shake.duration || cg_explosionShake.value <= 0.0f) {
+        return;
+    }
+    age = cg.time - cg_shake.startTime;
+    if (age < 0 || age >= cg_shake.duration) {
+        // Done, or a seek back in a demo.
+        cg_shake.duration = 0;
+        return;
+    }
+    t = age / (float)cg_shake.duration;
+    a = cg_shake.amount * (1.0f - t) * (1.0f - t);
+    w = age * 0.001f * 6.2832f; // radians per Hz
+    angles[PITCH] += a * (float)sin(w * 23.0f + cg_shake.phase);
+    angles[YAW] += a * 0.7f * (float)sin(w * 17.0f + cg_shake.phase * 1.7f);
+    angles[ROLL] += a * 0.5f * (float)sin(w * 13.0f + cg_shake.phase * 2.3f);
 }
 
 /*
@@ -110,6 +176,13 @@ plasma.  cg_shockwave 2 drops the shimmer and keeps the rings.
 */
 void CG_ShockwaveImpact(int weapon, const vec3_t origin, const vec3_t dir) {
     vec3_t centre;
+
+    CG_ShockwaveRegister();
+    if (weapon == WP_ROCKET_LAUNCHER || weapon == WP_GRENADE_LAUNCHER || weapon == WP_PROX_LAUNCHER) {
+        CG_ShakeFromBlast(origin, 1.0f);
+    } else if (weapon == WP_BFG) {
+        CG_ShakeFromBlast(origin, 1.2f);
+    }
 
     if (!CG_ShockwaveWanted()) {
         return;
