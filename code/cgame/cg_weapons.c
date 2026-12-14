@@ -328,6 +328,11 @@ void CG_RailTrail(clientInfo_t* ci, vec3_t start, vec3_t end) {
     refEntity_t* re;
 
     CG_SmokeRail(start, end);
+    {
+        vec3_t railColor;
+
+        CG_LightFxRailBeam(start, end, CG_GetRailColorFloat(ci, railColor, NULL) ? railColor : ci->color1);
+    }
 
     VectorSubtract(end, start, temp);
     VectorNormalize(temp);
