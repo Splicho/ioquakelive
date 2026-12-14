@@ -32,6 +32,9 @@ out vec4 out_Color;
 void main()
 {
 	out_Color = texture(u_TextureMap, u_EffectRect.xy + var_TexCoords * u_EffectRect.zw);
+	// most of the screen has no smoke: leave it without blending
+	if (out_Color.a < 1.0 / 1024.0)
+		discard;
 }
 
 #elif PASS == PASS_TEMPORAL
@@ -105,10 +108,15 @@ float ViewDistance(float depth)
 void main()
 {
 	vec2 uv = u_EffectRect.xy + var_TexCoords * u_EffectRect.zw;
+	vec4 filtered = texture(u_TextureMap, uv);
+
+	// no smoke in any of the four texels: leave the pixel without blending
+	if (filtered.a < 1.0 / 1024.0)
+		discard;
 
 	if (u_Blend.z <= 0.0)
 	{
-		out_Color = texture(u_TextureMap, uv);
+		out_Color = filtered;
 		return;
 	}
 
@@ -122,6 +130,18 @@ void main()
 	float z = ViewDistance(texture(u_ScreenDepthMap, u_DepthRect.xy + var_TexCoords * u_DepthRect.zw).r);
 	float tolerance = z * 0.04 + 6.0;
 
+	// away from depth edges the plain filtered value is the answer
+	vec4 d4 = vec4(texelFetch(u_Info, clamp(base, lo, hi), 0).x,
+	               texelFetch(u_Info, clamp(base + ivec2(1, 0), lo, hi), 0).x,
+	               texelFetch(u_Info, clamp(base + ivec2(0, 1), lo, hi), 0).x,
+	               texelFetch(u_Info, clamp(base + ivec2(1, 1), lo, hi), 0).x);
+	vec4 dz = abs(d4 - z);
+	if (max(max(dz.x, dz.y), max(dz.z, dz.w)) < tolerance * 0.5)
+	{
+		out_Color = filtered;
+		return;
+	}
+
 	vec4 sum = vec4(0.0);
 	float wsum = 0.0;
 	vec4 nearest = vec4(0.0);
@@ -132,7 +152,7 @@ void main()
 		ivec2 o = ivec2(i & 1, i >> 1);
 		ivec2 t = clamp(base + o, lo, hi);
 		vec4 c = texelFetch(u_TextureMap, t, 0);
-		float d = abs(texelFetch(u_Info, t, 0).x - z);
+		float d = dz[i];
 		float wb = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
 		float w = wb / (1.0 + (d * d) / (tolerance * tolerance) * 16.0);
 		sum += c * w;
