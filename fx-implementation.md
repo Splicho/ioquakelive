@@ -66,6 +66,17 @@ Cost controls (archived; a budget of 0 follows cg_goreQuality):
 | `r_fluidStats` | 0 (not saved) | 1: GPU time of the copy, stain, drop and mist passes once a second (average and worst); 2: every frame |
 | `r_fluidSkip` | 0 (not saved) | debug: 1 no stains, 2 no drops, 4 no mist |
 
+## Muzzle flash light with cg_lightFx (FX-26)
+
+Stock adds the muzzle flash's dynamic light only while the flash model shows
+(`MUZZLE_FLASH_TIME`, 20 ms), at full strength, so it pops on and off: in a
+0.25x clip the floor's red went 4 -> 58 in one frame and back to 13 six frames
+later. With `cg_lightFx 1` (`CG_LightFxMuzzle`, one per client) it rises from
+30 % to full over 16 ms, holds while the flash shows and falls smoothly
+(`(1-u)^2 (1+2u)`) over 90 ms after it, keeping the colour and radius it had
+(`CG_AddPlayerWeapon` keeps positioning `tag_flash` while it fades).
+`cg_lightFxMuzzle` still scales it. With `cg_lightFx 0` nothing changes.
+
 ## Rail beam light (FX-24)
 
 `cg_lightFxRailBeam` (default `0`, archived; needs `cg_lightFx 1`) makes a rail
@@ -108,6 +119,13 @@ colour) gives no light. The impact keeps its own flash (`cg_lightFxRail`).
   nearby smoke in both modes.
 - GL1 / Vulkan: the same point lights through their classic dlights; they
   work but are much fainter (colour capped at 1, projected dlight model).
+
+- With `cg_railStyle 2` (FX-26) the spiral's rings live `600 + i/2` ms, `i`
+  counted from 20 units past the muzzle, so they outlast the 400 ms core. Each
+  light of the row then fades over the life of the beam where it sits
+  (`max(cg_railTrailTime, rings there)`), and the beam stays until its far end
+  is gone. When an `.fx` trail script replaces the drawn trail, the light keeps
+  `cg_railTrailTime`.
 
 `lightfxtest <n> beam` puts `n` (1..16) looping beams side by side from the
 view to where it looks, staggered through their life, in your `color1`, at
@@ -288,7 +306,13 @@ cvar (0 off by default, 1 on, 2 demos only):
 - Predicted local rails now also get CG_ShockwaveImpact (cg_predict.c).
 - `cg_explosionShake` (0): rockets, grenades and BFG within 384 units shake
   the view up to that many degrees (cg_shockwave.c, applied in
-  CG_CalcViewValues). Independent of r_shockwave.
+  CG_CalcViewValues). Independent of r_shockwave. `cg_explosionShakeMode`
+  (2) says where: 0 never, 1 always, 2 only during demo playback (the
+  default, so a shake set for movies stays out of live play).
+  `shockwavetest [count] [seconds] [distance]` (kind 0) also shakes once, so
+  the mode can be checked anywhere: with `cg_explosionShake 8` a blast 64
+  units ahead moved the view 98 px (of 1280) in a demo at mode 2, 18 px in a
+  devmap game at mode 1, and 0 px in the game at mode 2 and the demo at 0.
 
 ## Current repair status (2026-11-21)
 

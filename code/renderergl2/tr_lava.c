@@ -144,6 +144,7 @@ typedef void(APIENTRY* lavaGetQueryObjectui64v_t)(GLuint, GLenum, GLuint64*);
 
 static struct {
     qboolean glTried, glFailed;
+    char failReason[96]; // why the last program failed to build (Lava_Compile, Lava_Link)
     lavaProgram_t surface;
     lavaProgram_t sim;
 
@@ -181,6 +182,38 @@ Programs
 =============================================================================
 */
 
+/*
+The driver's info log of a shader or program that failed, whole: ri.Printf
+cuts a message at about 4 KB, so it goes out in pieces.
+*/
+static void Lava_PrintLog(GLuint object, qboolean program) {
+    char part[1024];
+    char* log;
+    GLint length = 0;
+    int i;
+
+    if (program)
+        qglGetProgramiv(object, GL_INFO_LOG_LENGTH, &length);
+    else
+        qglGetShaderiv(object, GL_INFO_LOG_LENGTH, &length);
+    if (length <= 1) {
+        ri.Printf(PRINT_WARNING, "(the driver gave no log)\n");
+        return;
+    }
+    log = ri.Malloc(length + 1);
+    if (program)
+        qglGetProgramInfoLog(object, length, NULL, log);
+    else
+        qglGetShaderInfoLog(object, length, NULL, log);
+    log[length] = '\0';
+    for (i = 0; log[i]; i += sizeof(part) - 1) {
+        Q_strncpyz(part, log + i, sizeof(part));
+        ri.Printf(PRINT_WARNING, "%s", part);
+    }
+    ri.Printf(PRINT_WARNING, "\n");
+    ri.Free(log);
+}
+
 static GLuint Lava_Compile(GLenum type, const char* header, const char* common, const char* source, const char* name) {
     GLuint shader = qglCreateShader(type);
     const GLchar* strings[3];
@@ -195,9 +228,10 @@ static GLuint Lava_Compile(GLenum type, const char* header, const char* common, 
     qglCompileShader(shader);
     qglGetShaderiv(shader, GL_COMPILE_STATUS, &status);
     if (!status) {
-        char log[4096];
-        qglGetShaderInfoLog(shader, sizeof(log), NULL, log);
-        ri.Printf(PRINT_WARNING, "lava shader %s failed to compile:\n%s\n", name, log);
+        Com_sprintf(lava.failReason, sizeof(lava.failReason), "the %s %s shader did not compile", name,
+                    type == GL_VERTEX_SHADER ? "vertex" : "fragment");
+        ri.Printf(PRINT_WARNING, "lava: %s; the driver says:\n", lava.failReason);
+        Lava_PrintLog(shader, qfalse);
         qglDeleteShader(shader);
         return 0;
     }
@@ -239,9 +273,9 @@ static qboolean Lava_Link(lavaProgram_t* p, const char* name, const char* vp, co
 
     qglGetProgramiv(p->program, GL_LINK_STATUS, &status);
     if (!status) {
-        char log[4096];
-        qglGetProgramInfoLog(p->program, sizeof(log), NULL, log);
-        ri.Printf(PRINT_WARNING, "lava program %s failed to link:\n%s\n", name, log);
+        Com_sprintf(lava.failReason, sizeof(lava.failReason), "the %s program did not link", name);
+        ri.Printf(PRINT_WARNING, "lava: %s; the driver says:\n", lava.failReason);
+        Lava_PrintLog(p->program, qtrue);
         qglDeleteProgram(p->program);
         p->program = 0;
         return qfalse;
@@ -288,9 +322,24 @@ static qboolean Lava_InitGL(void) {
         return !lava.glFailed;
     lava.glTried = qtrue;
 
-    if (!Lava_Supported() || !Lava_Link(&lava.surface, "lava", fallbackShader_lava_vp, fallbackShader_lava_fp, qtrue, NULL)) {
+    if (!Lava_Supported()) {
         lava.glFailed = qtrue;
-        ri.Printf(PRINT_WARNING, "r_lava unavailable: it needs OpenGL 3.2 (GLSL 1.50)\n");
+        if (qglesMajorVersion)
+            ri.Printf(PRINT_WARNING, "r_lava unavailable: not on OpenGL ES; the map's own lava is drawn\n");
+        else if (glRefConfig.glslMajorVersion * 100 + glRefConfig.glslMinorVersion < 150)
+            ri.Printf(PRINT_WARNING, "r_lava unavailable: it needs GLSL 1.50 and the driver has %d.%02d; the map's own lava is drawn\n",
+                      glRefConfig.glslMajorVersion, glRefConfig.glslMinorVersion);
+        else
+            ri.Printf(PRINT_WARNING, "r_lava unavailable: the driver has no vertex array objects; the map's own lava is drawn\n");
+        return qfalse;
+    }
+    lava.failReason[0] = '\0';
+    if (!Lava_Link(&lava.surface, "lava", fallbackShader_lava_vp, fallbackShader_lava_fp, qtrue, NULL)) {
+        lava.glFailed = qtrue;
+        // The driver's log went out above; this line is the summary.
+        ri.Printf(PRINT_WARNING, "r_lava unavailable: %s (GL %s, GLSL %d.%02d); the map's own lava is drawn\n",
+                  lava.failReason[0] ? lava.failReason : "the lava shader did not build", glConfig.version_string,
+                  glRefConfig.glslMajorVersion, glRefConfig.glslMinorVersion);
         return qfalse;
     }
 

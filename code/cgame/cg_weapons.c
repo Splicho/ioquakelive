@@ -331,7 +331,11 @@ void CG_RailTrail(clientInfo_t* ci, vec3_t start, vec3_t end) {
     {
         vec3_t railColor;
 
-        CG_LightFxRailBeam(start, end, CG_GetRailColorFloat(ci, railColor, NULL) ? railColor : ci->color1);
+        // The spiral is drawn below unless an .fx script takes the trail.
+        const char* script = EffectScripts.weapons[WP_RAILGUN].trailScript;
+
+        CG_LightFxRailBeam(start, end, CG_GetRailColorFloat(ci, railColor, NULL) ? railColor : ci->color1,
+                           (qboolean)(cg_railStyle.integer == 2 && !(script && script[0])));
     }
 
     VectorSubtract(end, start, temp);
@@ -1431,6 +1435,7 @@ void CG_AddPlayerWeapon(refEntity_t* parent, playerState_t* ps, centity_t* cent,
     orientation_t lerped;
     qboolean own = (cent->currentState.clientNum == cg.snap->ps.clientNum);
     qboolean fxFlash = qfalse;
+    qboolean flashOn;
 
     weaponNum = cent->currentState.weapon;
 
@@ -1551,11 +1556,16 @@ void CG_AddPlayerWeapon(refEntity_t* parent, playerState_t* ps, centity_t* cent,
         nonPredictedCent = cent;
     }
 
+    flashOn = qtrue;
     if ((weaponNum == WP_LIGHTNING || weaponNum == WP_GAUNTLET || weaponNum == WP_GRAPPLING_HOOK) && (nonPredictedCent->currentState.eFlags & EF_FIRING)) {
     } else {
         if (cg.time - cent->muzzleFlashTime > MUZZLE_FLASH_TIME && !cent->pe.railgunFlash) {
-            return;
+            flashOn = qfalse;
         }
+    }
+    // With cg_lightFx the flash's light fades out after the flash itself.
+    if (!flashOn && !CG_LightFxMuzzleLive(cent->currentState.clientNum)) {
+        return;
     }
 
     memset(&flash, 0, sizeof(flash));
@@ -1584,9 +1594,20 @@ void CG_AddPlayerWeapon(refEntity_t* parent, playerState_t* ps, centity_t* cent,
     }
 
     CG_PositionRotatedEntityOnTag(&flash, &gun, weapon->weaponModel, "tag_flash");
-    fxFlash = CG_FX_RunScript(EffectScripts.weapons[weaponNum].flashScript, cent, flash.origin, angles, NULL);
-    if (!fxFlash && (!ps || (cg_muzzleFlash.integer && cg_drawGun.integer))) {
-        trap_R_AddRefEntityToScene(&flash);
+    if (flashOn) {
+        fxFlash = CG_FX_RunScript(EffectScripts.weapons[weaponNum].flashScript, cent, flash.origin, angles, NULL);
+        if (!fxFlash && (!ps || (cg_muzzleFlash.integer && cg_drawGun.integer))) {
+            trap_R_AddRefEntityToScene(&flash);
+        }
+    }
+
+    if (!flashOn) {
+        // Only the fading light (CG_LightFxMuzzleLive) is left.
+        if ((ps || cg.renderingThirdPerson || cent->currentState.number != cg.predictedPlayerState.clientNum) &&
+            (!ps || cg_muzzleFlash.integer)) {
+            CG_LightFxMuzzle(cent->currentState.clientNum, flash.origin, 300.0f, weapon->flashDlightColor, qfalse);
+        }
+        return;
     }
 
     if (ps || cg.renderingThirdPerson ||
@@ -1604,7 +1625,7 @@ void CG_AddPlayerWeapon(refEntity_t* parent, playerState_t* ps, centity_t* cent,
 
         if ((!ps || cg_muzzleFlash.integer) &&
             (weapon->flashDlightColor[0] || weapon->flashDlightColor[1] || weapon->flashDlightColor[2]) &&
-            !CG_LightFxFlash(flash.origin, 300 + (rand() & 31), weapon->flashDlightColor)) {
+            !CG_LightFxMuzzle(cent->currentState.clientNum, flash.origin, 300 + (rand() & 31), weapon->flashDlightColor, qtrue)) {
             CG_AddEffectLight(flash.origin, 300 + (rand() & 31), weapon->flashDlightColor[0],
                                    weapon->flashDlightColor[1], weapon->flashDlightColor[2]);
         }
