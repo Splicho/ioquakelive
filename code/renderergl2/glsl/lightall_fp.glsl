@@ -46,6 +46,12 @@ uniform vec4      u_CubeMapInfo;
 
 uniform int       u_AlphaTest;
 
+#if defined(USE_AO) && defined(USE_LIGHT)
+// ambient occlusion (tr_ao.c), on the baked light only
+uniform sampler2D u_AoMap;
+uniform vec4      u_AoParams;  // x 1 where it applies, y detail from the normal map, z 1 multiple bounces
+#endif
+
 varying vec4      var_TexCoords;
 
 varying vec4      var_Color;
@@ -68,6 +74,26 @@ varying vec4      var_PrimaryLightDir;
 #endif
 
 #define EPSILON 0.00000001
+
+#if defined(USE_AO) && defined(USE_LIGHT)
+// GTAO's fit of the light that bounces inside a corner, by the albedo
+// (Jimenez et al. 2016): bright surfaces lose less than the raw occlusion
+vec3 AoMultiBounce(float visibility, vec3 albedo)
+{
+	vec3 a =  2.0404 * albedo - 0.3324;
+	vec3 b = -4.7951 * albedo + 0.6417;
+	vec3 c =  2.7552 * albedo + 0.6903;
+	return max(vec3(visibility), ((visibility * a + b) * visibility + c) * visibility);
+}
+
+vec3 AmbientOcclusion(vec3 albedo, float detail)
+{
+	if (u_AoParams.x < 0.5)
+		return vec3(1.0);
+	float visibility = texture2D(u_AoMap, gl_FragCoord.xy * r_FBufScale).r * detail;
+	return u_AoParams.z > 0.5 ? AoMultiBounce(visibility, albedo) : vec3(visibility);
+}
+#endif
 
 #if defined(USE_PARALLAXMAP)
 float SampleDepth(sampler2D normalMap, vec2 t)
@@ -312,6 +338,26 @@ void main()
 
 	N = normalize(N);
 
+  #if defined(USE_AO)
+	// the fine occlusion the normal map knows of: the bottom of a joint
+	// (height map) or a face turned away from the surface (normal map)
+	float aoDetail = 1.0;
+    #if defined(USE_NORMALMAP)
+	if (u_AoParams.y > 0.0 && u_EnableTextures.x > 0.5)
+	{
+      #if defined(USE_PARALLAXMAP)
+		float aoHeight = 1.0 - SampleDepth(u_NormalMap, texCoords);
+		aoDetail = mix(1.0, smoothstep(0.0, 0.5, aoHeight) * 0.5 + 0.5, u_AoParams.y);
+      #else
+		// only faces clearly turned away: the walls of a joint, the edge of
+		// a rivet; the grain of a flat face keeps its full light
+		float aoTilt = clamp(dot(N, surfNormal), 0.0, 1.0);
+		aoDetail = mix(1.0, smoothstep(0.5, 0.93, aoTilt) * 0.5 + 0.5, u_AoParams.y);
+      #endif
+	}
+    #endif
+  #endif
+
   #if defined(USE_SHADOWMAP) 
 	vec2 shadowTex = gl_FragCoord.xy * r_FBufScale;
 	float shadowValue = texture2D(u_ShadowMap, shadowTex).r;
@@ -340,6 +386,20 @@ void main()
 	ambientColor = max(ambientColor - lightColor * surfNL, vec3(0.0));
   #else
 	ambientColor = var_ColorAmbient.rgb;
+  #endif
+
+  #if defined(USE_AO)
+	// baked light only: the lightmap or the light grid, split in its
+	// directed and ambient shares, and the cube map reflection.  The sun of
+	// r_sunlightMode 2 and the dynamic lights stay as they are.
+	vec3 occlusion = AmbientOcclusion(diffuse.rgb, aoDetail);
+    #if defined(USE_SHADOWMAP) && defined(SHADOWMAP_MODULATE)
+	// here the lightmap was scaled by the sun's shadow: occlude what is left
+	// of the ambient share as much, the sunlit share only by the detail
+	occlusion = mix(occlusion, vec3(aoDetail), shadowValue * (1.0 - u_PrimaryLightAmbient.r));
+    #endif
+	lightColor *= occlusion;
+	ambientColor *= occlusion;
   #endif
 
 	NL = clamp(dot(N, L), 0.0, 1.0);
@@ -410,6 +470,10 @@ void main()
 	cubeLightColor *= cubeLightColor;
     #endif
 
+    #if defined(USE_AO)
+	cubeLightColor *= occlusion;
+    #endif
+
 	gl_FragColor.rgb += cubeLightColor * reflectance;
   #endif
 
@@ -451,12 +515,26 @@ void main()
 
 #else
 
+  #if defined(USE_AO) && defined(USE_LIGHT)
+	vec3 occlusion = AmbientOcclusion(diffuse.rgb, 1.0);
+  #endif
+
   #if defined(USE_SHADOWMAP) && defined(SHADOWMAP_MODULATE)
 	// The fast path has no normals, so the sun's shadow simply scales the
 	// baked light: full where the sun reaches, the ambient share in shade.
 	float shadowValue = texture2D(u_ShadowMap, gl_FragCoord.xy * r_FBufScale).r;
 
+    #if defined(USE_AO) && defined(USE_LIGHT)
+	// the occlusion takes only the ambient share, not the sun
+	lightColor *= shadowValue * (1.0 - u_PrimaryLightAmbient.r) + u_PrimaryLightAmbient.r * occlusion;
+	occlusion = vec3(1.0);
+    #else
 	lightColor *= shadowValue * (1.0 - u_PrimaryLightAmbient.r) + u_PrimaryLightAmbient.r;
+    #endif
+  #endif
+
+  #if defined(USE_AO) && defined(USE_LIGHT)
+	lightColor *= occlusion;
   #endif
 
 	gl_FragColor.rgb = diffuse.rgb * lightColor;
