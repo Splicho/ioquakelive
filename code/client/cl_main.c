@@ -779,6 +779,12 @@ static int		demoLastSnap = -1;
 static int		demoSeekTarget = -1;
 static int		demoSeekStretch;
 static qboolean	demoSeekRestart;
+// Missile smoke prewarm (r_smokePrewarm): a seek lands that much earlier
+// and the demo then walks to the target in short steps of game time, so
+// the smoke of the last seconds is there when it arrives.
+#define DEMO_PREWARM_STEP	50
+static int		demoPrewarmEnd = -1;
+static int		demoPrewarmStretch;
 
 typedef struct {
 	qboolean		valid;
@@ -1230,6 +1236,24 @@ static qboolean CL_DemoRewind(int pos) {
 	return qtrue;
 }
 
+static void CL_DemoSetPrewarming(qboolean on) {
+	static qboolean was;
+
+	if (on != was) {
+		was = on;
+		Cvar_Set("cl_demoPrewarming", on ? "1" : "0");
+	}
+}
+
+// How long a seek prewarms the missile smoke: only with cg_smoke on and a
+// renderer that draws it.
+static int CL_DemoPrewarmMsec(void) {
+	if (Cvar_VariableIntegerValue("cg_smoke") <= 0 || Cvar_VariableIntegerValue("r_smokeCaps") <= 0) {
+		return 0;
+	}
+	return (int)(Cvar_VariableValue("r_smokePrewarm") * 1000.0f);
+}
+
 static void CL_DemoSeek(int pos) {
 	int n;
 
@@ -1245,6 +1269,21 @@ static void CL_DemoSeek(int pos) {
 	}
 	while (n > 0 && demoStretchAt[n] > pos) {
 		n--;
+	}
+
+	demoPrewarmEnd = -1;
+	if (CL_DemoPrewarmMsec() > 0 && clc.state == CA_ACTIVE) {
+		int prewarm = CL_DemoPrewarmMsec();
+		int cur = CL_DemoPos();
+
+		demoPrewarmStretch = n;
+		demoPrewarmEnd = demoStretchStart[n] + pos - demoStretchAt[n];
+		CL_DemoSetPrewarming(qtrue);
+		// a short way ahead: just walk there
+		if (n == demoStretch && pos >= cur && pos - cur <= prewarm) {
+			return;
+		}
+		pos = MAX(demoStretchAt[n], pos - prewarm);
 	}
 
 	demoSeekStretch = n;
@@ -1291,7 +1330,18 @@ void CL_DemoSeekApply(void) {
 			cl.serverTime += ahead;
 			cl.oldServerTime = cl.serverTime;
 		}
+	} else if (demoPrewarmEnd >= 0) {
+		// prewarm: on to the seek target in short steps, frozen or not
+		if (demoStretch != demoPrewarmStretch || cl.serverTime >= demoPrewarmEnd) {
+			demoPrewarmEnd = -1;
+		} else {
+			ahead = MIN(DEMO_PREWARM_STEP, demoPrewarmEnd - cl.serverTime);
+			cl.serverTimeDelta += ahead;
+			cl.serverTime += ahead;
+			cl.oldServerTime = cl.serverTime;
+		}
 	}
+	CL_DemoSetPrewarming(demoPrewarmEnd >= 0);
 	Cvar_Set("cl_demoPos", va("%d", CL_DemoPos()));
 }
 
@@ -1434,6 +1484,7 @@ void CL_PlayDemo_f(void) {
     seekRestart = demoSeekRestart;
     if (!demoSeekRestart) {
         demoSeekTarget = -1;
+        demoPrewarmEnd = -1;
         Cvar_Set("cg_drawDemoHUD", "1");
     }
     demoSeekRestart = qfalse;
@@ -3100,6 +3151,12 @@ void CL_Frame(int msec) {
         }
     }
 
+    // While `video` records, every frame advances 1000 / (cl_videoFrameRate *
+    // timescale) ms of game time (as in ioq3): timescale 2 records at half
+    // speed and 0.5 at double speed, the opposite of playback.  Slow motion
+    // by a factor s: cl_videoFrameRate 60 / s^2 with timescale s (960 for
+    // 0.25), then retime the file to 60 fps.  The missile smoke follows game
+    // time and is the same at any of these.
     if (CL_VideoRecording() && cl_videoFrameRate->integer && msec) {
         if (clc.state == CA_ACTIVE || cl_forceavidemo->integer) {
             float fps = MIN(cl_videoFrameRate->value * com_timescale->value, 1000.0f);
@@ -3765,6 +3822,7 @@ void CL_Init(void) {
     cl_autoRecordDemo = Cvar_Get("cl_autoRecordDemo", "0", CVAR_ARCHIVE);
     cl_matchAlerts = Cvar_Get("cl_matchAlerts", "7", CVAR_ARCHIVE);
     cl_videoFrameRate = Cvar_Get("cl_videoFrameRate", "60", CVAR_ARCHIVE);
+    Cvar_SetDescription(cl_videoFrameRate, "Frame rate of `video` captures. Each frame advances 1000 / (cl_videoFrameRate * timescale) ms of game time, so with `video` timescale 2 gives half speed and 0.5 double speed.\nSlow motion by s: cl_videoFrameRate 60/s^2 and timescale s (960 and 0.25 for quarter speed), then retime the file to 60 fps.");
     cl_videoCrf = Cvar_Get("cl_videoCrf", "16", CVAR_ARCHIVE);
     Cvar_Get("cl_videoRecording", "0", CVAR_ROM);
     cl_aviMotionJpeg = Cvar_Get("cl_aviMotionJpeg", "1", CVAR_ARCHIVE);
@@ -3901,6 +3959,7 @@ void CL_Init(void) {
     Cmd_AddCommand("fragback", CL_FragBack_f);
     Cvar_Get("cl_demoLength", "0", CVAR_ROM);
     Cvar_Get("cl_demoPos", "0", CVAR_ROM);
+    Cvar_Get("cl_demoPrewarming", "0", CVAR_ROM | CVAR_TEMP);
     Cvar_Get("cl_demoMarks", "", CVAR_ROM);
     Cvar_Get("cl_demoFrags", "", CVAR_ROM);
     Cvar_Get("cl_demoPauses", "", CVAR_ROM);
