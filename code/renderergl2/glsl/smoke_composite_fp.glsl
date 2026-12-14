@@ -133,10 +133,16 @@ void main()
 	float tolerance = z * 0.04 + 6.0;
 
 	// away from depth edges the plain filtered value is the answer
-	vec4 d4 = vec4(texelFetch(u_Info, clamp(base, lo, hi), 0).x,
-	               texelFetch(u_Info, clamp(base + ivec2(1, 0), lo, hi), 0).x,
-	               texelFetch(u_Info, clamp(base + ivec2(0, 1), lo, hi), 0).x,
-	               texelFetch(u_Info, clamp(base + ivec2(1, 1), lo, hi), 0).x);
+	// the four scene depths in one fetch (gather order: (0,1) (1,1) (1,0) (0,0));
+	// at the edge of the smoke viewport the texels are clamped as below
+	vec4 d4;
+	if (all(greaterThanEqual(base, lo)) && all(lessThan(base, hi)))
+		d4 = textureGather(u_Info, (vec2(base) + 1.0) / size, 0).wzxy;
+	else
+		d4 = vec4(texelFetch(u_Info, clamp(base, lo, hi), 0).x,
+		          texelFetch(u_Info, clamp(base + ivec2(1, 0), lo, hi), 0).x,
+		          texelFetch(u_Info, clamp(base + ivec2(0, 1), lo, hi), 0).x,
+		          texelFetch(u_Info, clamp(base + ivec2(1, 1), lo, hi), 0).x);
 	vec4 dz = abs(d4 - z);
 	if (max(max(dz.x, dz.y), max(dz.z, dz.w)) < tolerance * 0.5)
 	{
