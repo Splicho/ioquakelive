@@ -446,6 +446,7 @@ static struct {
     vec3_t frameGridMin;
     float frameStepTime;   // seconds of the first step, wrapped
     qboolean framePending;
+    qboolean midScene;     // drawing between the opaque and the blended surfaces
     vec4_t frameHeads[SMOKE_MAX_HEADS];   // missiles in flight: xyz, radius
     int frameNumHeads;
     int frameBoxMin[3], frameBoxMax[3];   // voxels that can hold smoke
@@ -1214,7 +1215,7 @@ static const void* Smoke_Lump(const byte* data, int size, const dheader_t* h, in
     int len = LittleLong(h->lumps[lump].filelen);
 
     *count = 0;
-    if (ofs < 0 || len < 0 || ofs + len > size || len % elemSize)
+    if (ofs < 0 || len < 0 || ofs > size || len > size - ofs || len % elemSize)
         return NULL;
     *count = len / elemSize;
     return data + ofs;
@@ -1275,17 +1276,23 @@ static qboolean Smoke_LoadBsp(void) {
     b->nodes = ri.Malloc(sizeof(int) * 3 * b->numNodes);
     for (i = 0; i < b->numNodes; i++) {
         b->nodes[i * 3 + 0] = LittleLong(nodes[i].planeNum);
-        b->nodes[i * 3 + 1] = LittleLong(nodes[i].children[0]);
-        b->nodes[i * 3 + 2] = LittleLong(nodes[i].children[1]);
         if ((unsigned)b->nodes[i * 3] >= (unsigned)b->numPlanes)
             b->nodes[i * 3] = 0;
+        for (j = 1; j <= 2; j++) {
+            int child = LittleLong(nodes[i].children[j - 1]);
+            // a tree only points down: anything else (a damaged map) ends
+            // in a leaf that does not exist, so walks always finish
+            if (child >= 0 ? (child <= i || child >= b->numNodes) : (child < -b->numLeafs))
+                child = -1 - b->numLeafs;
+            b->nodes[i * 3 + j] = child;
+        }
     }
 
     b->leafs = ri.Malloc(sizeof(int) * 2 * b->numLeafs);
     for (i = 0; i < b->numLeafs; i++) {
         int first = LittleLong(leafs[i].firstLeafBrush);
         int num = LittleLong(leafs[i].numLeafBrushes);
-        if (first < 0 || num < 0 || first + num > b->numLeafBrushes)
+        if (first < 0 || num < 0 || first > b->numLeafBrushes || num > b->numLeafBrushes - first)
             first = num = 0;
         b->leafs[i * 2 + 0] = first;
         b->leafs[i * 2 + 1] = num;
@@ -1313,7 +1320,7 @@ static qboolean Smoke_LoadBsp(void) {
         if (shader < 0 || shader >= numShaders || !(LittleLong(shaders[shader].contentFlags) & CONTENTS_SOLID))
             continue;
         // the first six sides of a brush are its axial bounds
-        if (first < 0 || num < 6 || first + num > b->numSides)
+        if (first < 0 || num < 6 || first > b->numSides || num > b->numSides - first)
             continue;
         br->firstSide = first;
         br->numSides = num;
@@ -2356,7 +2363,7 @@ static void Smoke_DrawParticles(FBO_t* fbo, ivec4_t box) {
     Smoke_SetVec4(p, SU_SMOKECOLOR, 0.78f, 0.77f, 0.75f, Com_Clamp(0.0f, 4.0f, r_smokeOpacity->value));
 
     Smoke_SetDlights(p);
-    Smoke_SetInt(p, SU_NUMHEADS, smoke.frameNumHeads);
+    Smoke_SetInt(p, SU_NUMHEADS, smoke.midScene ? 0 : smoke.frameNumHeads);
     Smoke_SetVec4Array(p, SU_HEADS, smoke.frameHeads, smoke.frameNumHeads);
 
     Smoke_BindTexture(STMU_DATA, GL_TEXTURE_2D, smoke.dataTex);
@@ -2562,7 +2569,7 @@ static void Smoke_DrawVolume(FBO_t* fbo, ivec4_t box) {
     Smoke_SetVec4(p, SU_MARCHPARAMS, (float)sq->steps, 0.032f * Com_Clamp(0.0f, 4.0f, r_smokeOpacity->value),
                   (float)(backEnd.refdef.time % 997), 0.6f);
     Smoke_SetVec4(p, SU_SMOKECOLOR, 0.72f, 0.71f, 0.69f, 0.6f);
-    Smoke_SetInt(p, SU_NUMHEADS, smoke.frameNumHeads);
+    Smoke_SetInt(p, SU_NUMHEADS, smoke.midScene ? 0 : smoke.frameNumHeads);
     Smoke_SetVec4Array(p, SU_HEADS, smoke.frameHeads, smoke.frameNumHeads);
 
     Smoke_BindTexture(STMU_SCALAR, GL_TEXTURE_3D, smoke.scalarTex[smoke.current]);
@@ -2624,9 +2631,69 @@ static void Smoke_PrintStats(int mode) {
 }
 
 /*
-Draws this frame's smoke into the scene.  Called from RB_PostProcess with the
-HDR scene still bound, before haze, tone mapping and the film passes.
+Draws this frame's smoke into the scene.  Normally called from RB_DrawSurfs
+between the opaque surfaces and the blended ones (explosions, sprites,
+missile glows, rails), so those stay in front of it; when that did not
+happen, from RB_PostProcess with the HDR scene still bound, before haze,
+tone mapping and the film passes.
 */
+static qboolean Smoke_MainView(void) {
+    return smoke.framePending && smoke.frameMode > 0 && tr.world && !(backEnd.refdef.rdflags & RDF_NOWORLDMODEL) &&
+           !(backEnd.viewParms.flags & VPF_DEPTHSHADOW) && !backEnd.viewParms.isPortal && !backEnd.viewParms.targetFbo &&
+           glState.currentFBO && tr.renderDepthImage;
+}
+
+/*
+How many of this view's surfaces come before the smoke: everything up to the
+first blended sort.  Decals, see through and water surfaces stay under it.
+-1 when this view gets no smoke.
+*/
+int RB_SmokeOpaqueSurfs(const drawSurf_t* drawSurfs, int numDrawSurfs) {
+    int lo = 0, hi = numDrawSurfs;
+
+    if (!Smoke_MainView())
+        return -1;
+
+    // sorted by shader sort first: find the first blended one
+    while (lo < hi) {
+        int mid = (lo + hi) / 2, entityNum, fogNum, dlighted, pshadowed;
+        shader_t* shader;
+
+        R_DecomposeSort(drawSurfs[mid].sort, &entityNum, &shader, &fogNum, &dlighted, &pshadowed);
+        if (shader->sort < SS_BLEND0)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo;
+}
+
+void RB_SmokeMidScene(void) {
+    FBO_t* fbo = glState.currentFBO;
+    ivec4_t box;
+
+    if (!Smoke_MainView())
+        return;
+
+    // the opaque depth the smoke stops at: with multisampling and no depth
+    // prepass it has not been resolved yet
+    if (tr.msaaResolveFbo && !R_DEPTH_PREPASS())
+        FBO_FastBlit(fbo, NULL, tr.msaaResolveFbo, NULL, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+
+    box[0] = backEnd.viewParms.viewportX;
+    box[1] = backEnd.viewParms.viewportY;
+    box[2] = backEnd.viewParms.viewportWidth;
+    box[3] = backEnd.viewParms.viewportHeight;
+
+    smoke.midScene = qtrue;
+    RB_Smoke(fbo, box);
+    smoke.midScene = qfalse;
+    smoke.framePending = qfalse;
+
+    FBO_Bind(fbo);
+    GL_State(GLS_DEFAULT);
+}
+
 void RB_Smoke(FBO_t* fbo, ivec4_t box) {
     int mode = smoke.frameMode;
     qboolean timing;
