@@ -1989,6 +1989,8 @@ void R_GridInsertColumn(srfBspSurface_t* grid, int column, int row, vec3_t point
 void R_GridInsertRow(srfBspSurface_t* grid, int row, int column, vec3_t point, float loderror);
 
 int R_MarkFragments(int numPoints, const vec3_t* points, const vec3_t projection, int maxPoints, vec3_t pointBuffer, int maxFragments, markFragment_t* fragmentBuffer);
+void R_MarkInit(void);
+void R_MarkShutdown(void);
 
 void R_VaoPackTangent(int16_t* out, vec4_t v);
 void R_VaoPackNormal(int16_t* out, vec3_t v);

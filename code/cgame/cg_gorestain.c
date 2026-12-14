@@ -1,0 +1,825 @@
+/*
+===========================================================================
+Copyright (C) 2026 ioquakelive contributors
+
+This file is part of ioquakelive source code.
+
+ioquakelive source code is free software; you can redistribute it
+and/or modify it under the terms of the GNU General Public License as
+published by the Free Software Foundation; either version 2 of the License,
+or (at your option) any later version.
+
+ioquakelive source code is distributed in the hope that it will be
+useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with ioquakelive source code; if not, write to the Free Software
+Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+===========================================================================
+*/
+#include "cg_local.h"
+
+/*
+=============================================================================
+
+BLOOD STAINS, RUNS AND BLOOD IN WATER (FX-16)
+
+Built on cg_gore (cg_effects.c); nothing here runs without cg_gore >= 1 and
+cg_blood. Every option is a cvar and the defaults keep the FX-07 marks.
+
+cg_goreMask 1 (default)
+    Blood never paints over the see-through part of a surface. Marks ask the
+    renderer (MARKF_OPAQUE, when r_markCaps has it) to drop blended surfaces
+    (glass, water, energy) and to keep only the opaque texels of alpha tested
+    ones (grates, fences). A droplet that hits a grate asks the renderer what
+    is under it (MARKF_PROBE): through a hole it flies on and stains what is
+    behind; on glass it stops without a mark.
+
+cg_goreMarkTime <ms>
+    0 keeps the stock marks (cg_impactMarkTime). Otherwise blood marks live in
+    their own pool for this long: splats spread out a little when they land
+    and darken and brown as they dry.
+
+cg_goreRun 1
+    Walls: runs that crawl down for 1-3 s, longer the more blood arrives, wide
+    at the top and thin below with a drop at the head; they stop at corners,
+    ledges and edges (traced down the wall first). Floors: a pool that grows
+    under chunks and bodies. Ceilings: drops fall from the stain for a few
+    seconds. Uses the pool above (cg_impactMarkTime if cg_goreMarkTime is 0).
+    The pool draws organic splats (gore/splat1-4, random shape, size and
+    rotation) over the runs, beads and pools: those have lower shader sorts,
+    so a splat always lies on top and runs start from under its edge.
+
+cg_goreWater 1
+    Blood that reaches water (drops, chunks, bodies blown up under water)
+    becomes dark red clouds that spread, thin out and sink for 10-20 s, and a
+    film on the surface that spreads and fades. Soft sprites, cheap.
+
+Everything is a function of cg.time, so slow motion and demos replay it; time
+going back (a seek) clears it.
+
+=============================================================================
+*/
+
+#define STAIN_MAX 512
+#define STAIN_VERTS 16
+#define DRIP_MAX 32
+#define DYE_MAX 192
+#define FILM_MAX 32
+
+#define STAIN_FADE_TIME 1000
+#define STAIN_DRY_DELAY 1500
+#define STAIN_DRY_TAU 12000.0f
+
+typedef enum {
+    STAIN_SPLAT,
+    STAIN_RUN,
+    STAIN_BEAD  // the drop at the head of a run: same quad, a fixed size texture that follows the head
+} stainKind_t;
+
+typedef struct {
+    int time;  // shows from here
+    int life;
+    stainKind_t kind;
+    qhandle_t shader;
+    float light;
+    float grow0;   // splat: texture scale grows from grow0 to 1 ... (bead: its radius over the run's half width)
+    int growTime;  // ... in this long
+    float width;   // run: half width
+    float len;     // run: full length ...
+    int runTime;   // ... reached in this long
+    int numVerts;
+    vec3_t xyz[STAIN_VERTS];
+    float lu[STAIN_VERTS], lv[STAIN_VERTS];  // splat: -1..1 both; run: across -1..1, along in units
+} goreStain_t;
+
+typedef struct {
+    vec3_t origin, normal;
+    float radius, light;
+    int next, end;
+} goreDrip_t;
+
+typedef struct {
+    vec3_t origin, vel;
+    int time, life;
+    float r0, r1, alpha, rotation, light;
+    float top, floor;
+} goreDye_t;
+
+typedef struct {
+    vec3_t origin;
+    int time, life;
+    float r0, r1, alpha, rotation, light;
+} goreFilm_t;
+
+static struct {
+    qhandle_t splat[4], streak[3], bead, puddle[2], dyeShader, film;
+    goreStain_t stains[STAIN_MAX];
+    int stainHead, stainCount;
+    goreDrip_t drips[DRIP_MAX];
+    goreDye_t dye[DYE_MAX];
+    int dyeNext;
+    goreFilm_t films[FILM_MAX];
+    int filmNext;
+    int lastTime;
+    int capsTime, caps;
+} gs;
+
+void CG_GoreStainRegister(void) {
+    int i;
+
+    for (i = 0; i < 4; i++) {
+        gs.splat[i] = trap_R_RegisterShader(va("gore/splat%d", i + 1));
+    }
+    for (i = 0; i < 3; i++) {
+        gs.streak[i] = trap_R_RegisterShader(va("gore/streak%d", i + 1));
+    }
+    gs.bead = trap_R_RegisterShader("gore/bead");
+    for (i = 0; i < 2; i++) {
+        gs.puddle[i] = trap_R_RegisterShader(va("gore/puddle%d", i + 1));
+    }
+    gs.dyeShader = trap_R_RegisterShader("gore/dye");
+    gs.film = trap_R_RegisterShader("gore/film");
+}
+
+void CG_GoreStainClear(void) {
+    gs.stainHead = gs.stainCount = 0;
+    memset(gs.drips, 0, sizeof(gs.drips));
+    memset(gs.dye, 0, sizeof(gs.dye));
+    memset(gs.films, 0, sizeof(gs.films));
+    gs.dyeNext = gs.filmNext = 0;
+    gs.lastTime = 0;
+}
+
+/* MARKF_OPAQUE when cg_goreMask is on and the renderer can do it. */
+int CG_GoreMarkFlags(void) {
+    if (!cg_goreMask.integer) {
+        return 0;
+    }
+    if (gs.capsTime != cg.time || !gs.capsTime) {
+        gs.capsTime = cg.time;
+        gs.caps = (int)trap_Cvar_VariableValue("r_markCaps");
+    }
+    return (gs.caps & 1) ? MARKF_OPAQUE : 0;
+}
+
+static qboolean CG_GoreStainsOn(void) {
+    return (qboolean)(cg_goreMarkTime.integer > 0 || cg_goreRun.integer);
+}
+
+static int CG_GoreStainLife(void) {
+    return cg_goreMarkTime.integer > 0 ? cg_goreMarkTime.integer : cg_impactMarkTime.integer;
+}
+
+/* What stops a drop at a trace hit: MARKPROBE_*, or -1 when it is not asked. */
+int CG_GoreSurfaceAt(const vec3_t point, const vec3_t normal) {
+    vec3_t a1, a2, pts[4], proj, buf[16];
+    markFragment_t frags[2];
+    int i;
+
+    if (!CG_GoreMarkFlags()) {
+        return -1;
+    }
+    // the winding CG_ImpactMark uses: a1 = normal x a2
+    PerpendicularVector(a1, normal);
+    CrossProduct(a1, normal, a2);
+    for (i = 0; i < 3; i++) {
+        pts[0][i] = point[i] + normal[i] - 0.75f * a1[i] - 0.75f * a2[i];
+        pts[1][i] = point[i] + normal[i] + 0.75f * a1[i] - 0.75f * a2[i];
+        pts[2][i] = point[i] + normal[i] + 0.75f * a1[i] + 0.75f * a2[i];
+        pts[3][i] = point[i] + normal[i] - 0.75f * a1[i] + 0.75f * a2[i];
+    }
+    VectorScale(normal, -5.0f, proj);
+    return trap_CM_MarkFragments(4 | MARKF_PROBE, (void*)pts, proj, 16, buf[0], 2, frags);
+}
+
+/*
+A droplet hit the hole of a grate: carry it on from the far side of the
+brush with its velocity. qfalse when there is no way through.
+*/
+qboolean CG_GorePassThrough(localEntity_t* le, const trace_t* trace, const vec3_t from, const vec3_t to) {
+    vec3_t dir, p, vel;
+    int k;
+
+    VectorSubtract(to, from, dir);
+    if (VectorNormalize(dir) < 0.001f) {
+        return qfalse;
+    }
+    for (k = 1; k <= 24; k++) {
+        VectorMA(trace->endpos, (float)k, dir, p);
+        if (!(CG_PointContents(p, 0) & CONTENTS_SOLID)) {
+            BG_EvaluateTrajectoryDelta(&le->pos, cg.time, vel);
+            VectorCopy(p, le->pos.trBase);
+            VectorCopy(vel, le->pos.trDelta);
+            le->pos.trTime = cg.time;
+            VectorCopy(p, le->refEntity.origin);
+            return qtrue;
+        }
+    }
+    return qfalse;
+}
+
+static goreStain_t* CG_GoreAllocStain(void) {
+    goreStain_t* s;
+
+    if (gs.stainCount == STAIN_MAX) {
+        s = &gs.stains[gs.stainHead];
+        gs.stainHead = (gs.stainHead + 1) % STAIN_MAX;
+    } else {
+        s = &gs.stains[(gs.stainHead + gs.stainCount) % STAIN_MAX];
+        gs.stainCount++;
+    }
+    memset(s, 0, sizeof(*s));
+    return s;
+}
+
+/*
+Project a quad (origin + u*[u0,u1] + v*[v0,v1]) onto the world like
+CG_ImpactMark and keep each fragment as a stain like `tmpl`, with its local
+coordinates (divided by uScale, vScale).
+*/
+static void CG_GoreProject(const goreStain_t* tmpl, const vec3_t origin, const vec3_t normal, const vec3_t u,
+                           const vec3_t v, float u0, float u1, float v0, float v1, float uScale, float vScale,
+                           float depth) {
+    vec3_t pts[4], proj, markPoints[384];
+    markFragment_t frags[128], *mf;
+    goreStain_t* s;
+    int i, j, n, life;
+
+    life = CG_GoreStainLife();
+    if (!cg_addMarks.integer || life <= 0 || !tmpl->shader) {
+        return;
+    }
+    for (i = 0; i < 3; i++) {
+        pts[0][i] = origin[i] + u0 * u[i] + v0 * v[i];
+        pts[1][i] = origin[i] + u1 * u[i] + v0 * v[i];
+        pts[2][i] = origin[i] + u1 * u[i] + v1 * v[i];
+        pts[3][i] = origin[i] + u0 * u[i] + v1 * v[i];
+    }
+    VectorScale(normal, -depth, proj);
+    n = trap_CM_MarkFragments(4 | CG_GoreMarkFlags(), (void*)pts, proj, 384, markPoints[0], 128, frags);
+
+    for (i = 0, mf = frags; i < n; i++, mf++) {
+        if (mf->numPoints < 3 || mf->numPoints > STAIN_VERTS) {
+            continue;
+        }
+        s = CG_GoreAllocStain();
+        *s = *tmpl;
+        s->life = life;
+        s->numVerts = mf->numPoints;
+        for (j = 0; j < mf->numPoints; j++) {
+            vec3_t d;
+
+            VectorCopy(markPoints[mf->firstPoint + j], s->xyz[j]);
+            VectorSubtract(s->xyz[j], origin, d);
+            s->lu[j] = DotProduct(d, u) / uScale;
+            s->lv[j] = DotProduct(d, v) / vScale;
+        }
+    }
+}
+
+static void CG_GoreSplat(qhandle_t shader, const vec3_t origin, const vec3_t normal, float orientation, float radius,
+                         float light, float grow0, int growTime, int delay) {
+    vec3_t axis[3];
+    goreStain_t tmpl;
+
+    VectorNormalize2(normal, axis[0]);
+    PerpendicularVector(axis[1], axis[0]);
+    RotatePointAroundVector(axis[2], axis[0], axis[1], orientation);
+    CrossProduct(axis[0], axis[2], axis[1]);
+
+    memset(&tmpl, 0, sizeof(tmpl));
+    tmpl.kind = STAIN_SPLAT;
+    tmpl.shader = shader;
+    tmpl.time = cg.time + delay;
+    tmpl.light = light;
+    tmpl.grow0 = grow0;
+    tmpl.growTime = growTime;
+    CG_GoreProject(&tmpl, origin, normal, axis[1], axis[2], -radius, radius, -radius, radius, radius, radius, 20.0f);
+}
+
+/*
+How far blood can run from `start` down the wall: it stops where the wall
+ends (an edge or an opening), turns (a corner) or something is in the way.
+*/
+static float CG_GoreRunLength(const vec3_t start, const vec3_t normal, const vec3_t down, float want) {
+    vec3_t prev, p, a, b;
+    trace_t tr;
+    float s;
+
+    VectorMA(start, 1.0f, normal, prev);
+    for (s = 4.0f; s <= want; s += 4.0f) {
+        VectorMA(start, s, down, p);
+        VectorMA(p, 1.0f, normal, a);
+        CG_Trace(&tr, prev, NULL, NULL, a, -1, CONTENTS_SOLID);
+        if (tr.fraction < 1.0f || tr.startsolid) {
+            return s - 4.0f;  // floor, ledge or corner
+        }
+        VectorMA(p, 3.0f, normal, a);
+        VectorMA(p, -3.0f, normal, b);
+        CG_Trace(&tr, a, NULL, NULL, b, -1, CONTENTS_SOLID);
+        if (tr.fraction == 1.0f || tr.startsolid || DotProduct(tr.plane.normal, normal) < 0.9f) {
+            return s - 4.0f;  // the wall ends or bends
+        }
+        VectorMA(p, 1.0f, normal, prev);
+    }
+    return want;
+}
+
+static void CG_GoreRuns(const vec3_t origin, const vec3_t normal, float radius, float light, int kind) {
+    vec3_t down, across, start;
+    float len, want, width, off, bead;
+    int i, n, runTime;
+    goreStain_t tmpl;
+
+    // gravity along the wall
+    VectorSet(down, 0, 0, -1);
+    VectorMA(down, normal[2], normal, down);
+    if (VectorNormalize(down) < 0.3f) {
+        return;
+    }
+    CrossProduct(normal, down, across);
+
+    if (kind == GORE_STAIN_DROP) {
+        if (radius < 6.0f || random() > 0.25f) {
+            return;
+        }
+        n = 1;
+    } else {
+        n = 1 + (int)(radius / 8.0f) + (rand() & 1);
+        if (n > 4) {
+            n = 4;
+        }
+    }
+
+    for (i = 0; i < n; i++) {
+        off = crandom() * radius * 0.55f;
+        VectorMA(origin, off, across, start);
+        VectorMA(start, radius * (0.1f + 0.25f * random()), down, start);
+        want = (kind == GORE_STAIN_DROP ? 10.0f : 18.0f) + radius * (1.2f + 1.8f * random());
+        if (want > 96.0f) {
+            want = 96.0f;
+        }
+        len = CG_GoreRunLength(start, normal, down, want);
+        if (len < 6.0f) {
+            continue;
+        }
+        width = 1.0f + radius * (0.08f + 0.07f * random());
+        if (width > 3.5f) {
+            width = 3.5f;
+        }
+        // drips slow down: about 30 units a second at first
+        runTime = (int)(len * 35.0f * (0.8f + 0.5f * random()));
+        if (runTime < 1000) {
+            runTime = 1000;
+        } else if (runTime > 3000) {
+            runTime = 3000;
+        }
+        memset(&tmpl, 0, sizeof(tmpl));
+        tmpl.kind = STAIN_RUN;
+        tmpl.shader = gs.streak[rand() % 3];
+        tmpl.time = cg.time + 80 + (rand() & 255);
+        tmpl.light = light;
+        tmpl.len = len;
+        tmpl.width = width;
+        tmpl.runTime = runTime;
+        // the quad reaches a bead past the end, the body texture is clear there
+        bead = 1.5f + 0.4f * random();
+        CG_GoreProject(&tmpl, start, normal, across, down, -width * bead, width * bead, 0.0f, len + width * bead,
+                       width, 1.0f, 8.0f);
+        if (gs.bead) {
+            tmpl.kind = STAIN_BEAD;
+            tmpl.shader = gs.bead;
+            tmpl.grow0 = bead;
+            CG_GoreProject(&tmpl, start, normal, across, down, -width * bead, width * bead, 0.0f, len + width * bead,
+                           width, 1.0f, 8.0f);
+        }
+    }
+}
+
+static void CG_GoreAddDrip(const vec3_t origin, const vec3_t normal, float radius, float light) {
+    int i, oldest;
+
+    oldest = 0;
+    for (i = 0; i < DRIP_MAX; i++) {
+        if (gs.drips[i].end <= cg.time) {
+            break;
+        }
+        if (gs.drips[i].end < gs.drips[oldest].end) {
+            oldest = i;
+        }
+    }
+    if (i == DRIP_MAX) {
+        i = oldest;
+    }
+    VectorCopy(origin, gs.drips[i].origin);
+    VectorCopy(normal, gs.drips[i].normal);
+    gs.drips[i].radius = radius;
+    gs.drips[i].light = light;
+    gs.drips[i].next = cg.time + 300 + (rand() & 511);
+    gs.drips[i].end = cg.time + 2000 + (int)(radius * 150.0f) + (rand() & 1023);
+}
+
+/*
+A blood mark from cg_gore: a drop (kind GORE_STAIN_DROP), a chunk or the
+pool under a body. With the FX-16 cvars at their defaults this is the FX-07
+mark through CG_ImpactMark, only kept off see-through surfaces (cg_goreMask).
+*/
+void CG_GoreStainMark(qhandle_t shader, const vec3_t origin, const vec3_t normal, float radius, float light, int kind) {
+    float orientation = random() * 360.0f;
+    vec3_t off;
+
+    // under water blood does not stain: it dissolves
+    VectorMA(origin, 2.0f, normal, off);
+    if (CG_GoreUnderWater(off)) {
+        CG_GoreWaterPuff(off, normal, kind == GORE_STAIN_DROP ? 0.6f : 2.0f, light);
+        return;
+    }
+
+    if (!CG_GoreStainsOn()) {
+        CG_ImpactMarkEx(shader, origin, normal, orientation, light, light, light, 1, qtrue, radius, qfalse,
+                        CG_GoreMarkFlags());
+        return;
+    }
+    if (!cg_addMarks.integer) {
+        return;
+    }
+
+    // organic splats in several shapes and sizes
+    if (gs.splat[0]) {
+        shader = gs.splat[rand() & 3];
+        radius *= 1.1f + 0.5f * random();  // their body is smaller than the stock marks'
+    }
+    switch (kind) {
+        case GORE_STAIN_DROP: CG_GoreSplat(shader, origin, normal, orientation, radius, light, 0.7f, 120, 0); break;
+        case GORE_STAIN_CHUNK: CG_GoreSplat(shader, origin, normal, orientation, radius, light, 0.55f, 250, 0); break;
+        default: CG_GoreSplat(shader, origin, normal, orientation, radius, light, 0.3f, 900, 0); break;
+    }
+
+    if (!cg_goreRun.integer) {
+        return;
+    }
+    if (normal[2] > 0.7f) {
+        if (kind != GORE_STAIN_DROP && gs.puddle[0]) {
+            float r = radius * (kind == GORE_STAIN_POOL ? 1.1f : 0.75f);
+
+            CG_GoreSplat(gs.puddle[rand() & 1], origin, normal, random() * 360.0f, r, light, 0.15f,
+                         kind == GORE_STAIN_POOL ? 4500 : 2500, 150);
+        }
+    } else if (normal[2] > -0.7f) {
+        if (gs.streak[0]) {
+            CG_GoreRuns(origin, normal, radius, light, kind);
+        }
+    } else if (kind != GORE_STAIN_DROP || random() < 0.3f) {
+        CG_GoreAddDrip(origin, normal, radius, light);
+    }
+}
+
+/*
+=============================================================================
+
+BLOOD IN WATER
+
+=============================================================================
+*/
+
+qboolean CG_GoreWaterOn(void) {
+    return (qboolean)(cg_goreWater.integer && gs.dyeShader && CG_GoreActive());
+}
+
+static qboolean CG_GoreInWater(const vec3_t p) {
+    int c = CG_PointContents(p, 0);
+
+    return (qboolean)((c & CONTENTS_WATER) && !(c & CONTENTS_SOLID));
+}
+
+/* The height of the water surface above p (p under water). */
+static float CG_GoreWaterTop(const vec3_t p) {
+    vec3_t q;
+    float lo, hi, mid;
+    int i;
+
+    VectorCopy(p, q);
+    lo = p[2];
+    for (hi = p[2] + 8.0f; hi < p[2] + 512.0f; hi += 8.0f) {
+        q[2] = hi;
+        if (!CG_GoreInWater(q)) {
+            break;
+        }
+        lo = hi;
+    }
+    for (i = 0; i < 4; i++) {
+        mid = 0.5f * (lo + hi);
+        q[2] = mid;
+        if (CG_GoreInWater(q)) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+static void CG_GoreAddDye(const vec3_t origin, const vec3_t vel, float r0, float r1, float alpha, float light, float top) {
+    goreDye_t* d;
+    vec3_t end;
+    trace_t tr;
+
+    d = &gs.dye[gs.dyeNext];
+    gs.dyeNext = (gs.dyeNext + 1) % DYE_MAX;
+    VectorCopy(origin, d->origin);
+    VectorCopy(vel, d->vel);
+    d->time = cg.time;
+    d->life = 10000 + (rand() % 10000);
+    d->r0 = r0;
+    d->r1 = r1;
+    d->alpha = alpha;
+    d->rotation = random() * 360.0f;
+    d->light = light;
+    d->top = top;
+    VectorCopy(origin, end);
+    end[2] -= 512.0f;
+    CG_Trace(&tr, origin, NULL, NULL, end, -1, CONTENTS_SOLID);
+    d->floor = tr.endpos[2];
+}
+
+static void CG_GoreAddFilm(const vec3_t origin, float r0, float r1, float alpha, float light) {
+    goreFilm_t* f = &gs.films[gs.filmNext];
+
+    gs.filmNext = (gs.filmNext + 1) % FILM_MAX;
+    VectorCopy(origin, f->origin);
+    f->time = cg.time;
+    f->life = 12000 + (rand() % 6000);
+    f->r0 = r0;
+    f->r1 = r1;
+    f->alpha = alpha;
+    f->rotation = random() * 360.0f;
+    f->light = light;
+}
+
+/*
+Blood reaching the water at `surface` with velocity `vel`: a film on top and
+`amount` (about 1 for a drop, 4 for a chunk, 10 for a body) of clouds below.
+*/
+void CG_GoreWaterBurst(const vec3_t surface, const vec3_t vel, float amount, float light) {
+    vec3_t p, v;
+    float top;
+    int i, n;
+
+    if (!CG_GoreWaterOn()) {
+        return;
+    }
+    top = surface[2];
+    light *= 0.8f;
+    if (amount >= 2.0f || random() < 0.35f) {
+        CG_GoreAddFilm(surface, 4.0f + 3.0f * amount, 14.0f + 9.0f * amount, amount >= 2.0f ? 0.8f : 0.5f, light);
+    }
+    n = (int)(1.5f * amount + random());
+    for (i = 0; i < n; i++) {
+        VectorCopy(surface, p);
+        p[0] += crandom() * 2.0f * amount;
+        p[1] += crandom() * 2.0f * amount;
+        p[2] -= 3.0f + random() * 4.0f * amount;
+        VectorScale(vel, 0.04f, v);
+        v[0] += crandom() * 6.0f;
+        v[1] += crandom() * 6.0f;
+        v[2] = v[2] * 0.5f - 4.0f * random();
+        CG_GoreAddDye(p, v, 3.0f + amount, 10.0f + 6.0f * amount, 0.7f, light, top);
+    }
+}
+
+/* One cloud left by blood already under water at p (a sinking chunk, a drop). */
+void CG_GoreWaterPuff(const vec3_t p, const vec3_t vel, float amount, float light) {
+    vec3_t v;
+
+    if (!CG_GoreWaterOn() || !CG_GoreInWater(p)) {
+        return;
+    }
+    VectorScale(vel, 0.05f, v);
+    v[0] += crandom() * 5.0f;
+    v[1] += crandom() * 5.0f;
+    v[2] += crandom() * 3.0f;
+    CG_GoreAddDye(p, v, 2.0f + 2.0f * amount, 8.0f + 7.0f * amount, 0.6f + 0.05f * amount, light * 0.8f,
+                  CG_GoreWaterTop(p));
+}
+
+/* Did blood moving from `from` to `to` cross into water? Returns the entry point. */
+qboolean CG_GoreWaterEntry(const vec3_t from, const vec3_t to, vec3_t surface) {
+    trace_t tr;
+
+    if (!CG_GoreWaterOn() || CG_GoreInWater(from) || !CG_GoreInWater(to)) {
+        return qfalse;
+    }
+    CG_Trace(&tr, from, NULL, NULL, to, -1, CONTENTS_WATER);
+    VectorCopy(tr.fraction < 1.0f ? tr.endpos : to, surface);
+    return qtrue;
+}
+
+qboolean CG_GoreUnderWater(const vec3_t p) {
+    return (qboolean)(CG_GoreWaterOn() && CG_GoreInWater(p));
+}
+
+/*
+=============================================================================
+
+PER FRAME
+
+=============================================================================
+*/
+
+static void CG_GoreDrawStains(void) {
+    polyVert_t verts[STAIN_VERTS];
+    int i, j, age, fade;
+    float dry, k, g, h, x, rgb[3];
+
+    // expired stains leave from the oldest end
+    while (gs.stainCount) {
+        goreStain_t* s = &gs.stains[gs.stainHead];
+
+        if (cg.time < s->time + s->life) {
+            break;
+        }
+        gs.stainHead = (gs.stainHead + 1) % STAIN_MAX;
+        gs.stainCount--;
+    }
+
+    for (i = 0; i < gs.stainCount; i++) {
+        goreStain_t* s = &gs.stains[(gs.stainHead + i) % STAIN_MAX];
+
+        age = cg.time - s->time;
+        if (age < 0 || age >= s->life) {
+            continue;
+        }
+        // fresh red to dark, brownish dried blood
+        dry = age < STAIN_DRY_DELAY ? 0.0f : 1.0f - (float)exp(-(age - STAIN_DRY_DELAY) / STAIN_DRY_TAU);
+        rgb[0] = s->light * (1.0f - 0.45f * dry);
+        rgb[1] = s->light * (1.0f - 0.55f * dry);
+        rgb[2] = s->light * (1.0f - 0.58f * dry);
+        fade = 255;
+        if (s->life - age < STAIN_FADE_TIME) {
+            fade = 255 * (s->life - age) / STAIN_FADE_TIME;
+        }
+
+        if (s->kind != STAIN_SPLAT) {
+            x = (float)age / s->runTime;
+            if (x > 1.0f) {
+                x = 1.0f;
+            }
+            // it crawls, pausing now and then (still monotonic), and slows down
+            x += 0.045f * (float)sin(6.0f * M_PI * x + (s->time & 255) * 0.0245f) * (1.0f - x);
+            h = s->len * (1.0f - (float)pow(1.0f - x, 2.2f));
+            if (h < 0.75f) {
+                h = 0.75f;
+            }
+            g = 1.0f;
+        } else {
+            h = 1.0f;
+            g = 1.0f;
+            if (age < s->growTime) {
+                k = (float)age / s->growTime;
+                g = s->grow0 + (1.0f - s->grow0) * (1.0f - (1.0f - k) * (1.0f - k));
+            }
+        }
+
+        for (j = 0; j < s->numVerts; j++) {
+            VectorCopy(s->xyz[j], verts[j].xyz);
+            if (s->kind == STAIN_RUN) {
+                verts[j].st[0] = 0.5f + 0.5f * s->lu[j];
+                verts[j].st[1] = s->lv[j] / h;
+            } else if (s->kind == STAIN_BEAD) {
+                // lu is in half widths, lv in units; the bead is grow0 half widths across, centred a bit above the head
+                float r = s->grow0, ru = s->grow0 * s->width;
+
+                verts[j].st[0] = 0.5f + 0.5f * s->lu[j] / r;
+                verts[j].st[1] = 0.5f + (s->lv[j] - (h - 0.35f * ru)) * 0.5f / ru;
+            } else {
+                verts[j].st[0] = 0.5f + 0.5f * s->lu[j] / g;
+                verts[j].st[1] = 0.5f + 0.5f * s->lv[j] / g;
+            }
+            verts[j].modulate[0] = (byte)(255.0f * rgb[0]);
+            verts[j].modulate[1] = (byte)(255.0f * rgb[1]);
+            verts[j].modulate[2] = (byte)(255.0f * rgb[2]);
+            verts[j].modulate[3] = (byte)fade;
+        }
+        trap_R_AddPolyToScene(s->shader, s->numVerts, verts);
+    }
+}
+
+static void CG_GoreRunDrips(void) {
+    vec3_t a1, a2, p, vel;
+    int i;
+
+    for (i = 0; i < DRIP_MAX; i++) {
+        goreDrip_t* d = &gs.drips[i];
+
+        if (d->end <= cg.time) {
+            continue;
+        }
+        while (d->next <= cg.time && d->next < d->end) {
+            PerpendicularVector(a1, d->normal);
+            CrossProduct(d->normal, a1, a2);
+            VectorMA(d->origin, 1.5f, d->normal, p);
+            VectorMA(p, crandom() * d->radius * 0.45f, a1, p);
+            VectorMA(p, crandom() * d->radius * 0.45f, a2, p);
+            VectorSet(vel, 0, 0, -10.0f);
+            CG_GoreDrop(p, vel, 1.0f + random() * 0.8f, d->light, d->next);
+            d->next += 250 + (rand() & 511);
+        }
+    }
+}
+
+static void CG_GoreDrawDye(void) {
+    refEntity_t re;
+    float t, tau, r, a, life, f;
+    int i;
+
+    memset(&re, 0, sizeof(re));
+    re.reType = RT_SPRITE;
+    re.customShader = gs.dyeShader;
+    AxisClear(re.axis);
+
+    for (i = 0; i < DYE_MAX; i++) {
+        goreDye_t* d = &gs.dye[i];
+
+        if (!d->time || cg.time >= d->time + d->life || cg.time < d->time) {
+            continue;
+        }
+        t = (cg.time - d->time) * 0.001f;
+        life = d->life * 0.001f;
+        tau = 1.2f;
+        f = tau * (1.0f - (float)exp(-t / tau));
+        r = d->r0 + (d->r1 - d->r0) * (1.0f - (float)exp(-t / 3.0f));
+        VectorMA(d->origin, f, d->vel, re.origin);
+        re.origin[2] -= 4.0f * t;  // sinks, slowly
+        if (re.origin[2] > d->top - 0.4f * r) {
+            re.origin[2] = d->top - 0.4f * r;
+        }
+        if (re.origin[2] < d->floor + 0.5f * r) {
+            re.origin[2] = d->floor + 0.5f * r;
+        }
+        // thins out as it spreads, then dissolves
+        a = d->alpha * (t < 0.3f ? t / 0.3f : 1.0f) * (float)pow(1.0f - t / life, 1.1f) * (float)pow(d->r0 / r, 0.35f);
+        re.radius = r;
+        re.rotation = d->rotation + 6.0f * t;
+        re.shaderRGBA[0] = re.shaderRGBA[1] = re.shaderRGBA[2] = (byte)(255.0f * d->light);
+        re.shaderRGBA[3] = (byte)(255.0f * (a < 0.0f ? 0.0f : a > 1.0f ? 1.0f : a));
+        VectorCopy(re.origin, re.oldorigin);
+        trap_R_AddRefEntityToScene(&re);
+    }
+}
+
+static void CG_GoreDrawFilms(void) {
+    polyVert_t v[4];
+    float t, life, r, a, s, c, ang;
+    byte rgb;
+    int i, j;
+
+    for (i = 0; i < FILM_MAX; i++) {
+        goreFilm_t* f = &gs.films[i];
+
+        if (!f->time || cg.time >= f->time + f->life || cg.time < f->time) {
+            continue;
+        }
+        t = (cg.time - f->time) * 0.001f;
+        life = f->life * 0.001f;
+        r = f->r0 + (f->r1 - f->r0) * (1.0f - (float)exp(-t / 4.0f));
+        a = f->alpha * (t < 0.2f ? t / 0.2f : 1.0f) * (float)pow(1.0f - t / life, 1.2f);
+        ang = DEG2RAD(f->rotation + 2.0f * t);
+        s = (float)sin(ang) * r;
+        c = (float)cos(ang) * r;
+        rgb = (byte)(255.0f * f->light);
+        for (j = 0; j < 4; j++) {
+            float cx = (j == 0 || j == 3) ? -1.0f : 1.0f;
+            float cy = (j < 2) ? -1.0f : 1.0f;
+
+            v[j].xyz[0] = f->origin[0] + cx * c - cy * s;
+            v[j].xyz[1] = f->origin[1] + cx * s + cy * c;
+            v[j].xyz[2] = f->origin[2] + 0.4f;
+            v[j].st[0] = 0.5f + 0.5f * cx;
+            v[j].st[1] = 0.5f + 0.5f * cy;
+            v[j].modulate[0] = v[j].modulate[1] = v[j].modulate[2] = rgb;
+            v[j].modulate[3] = (byte)(255.0f * (a < 0.0f ? 0.0f : a));
+        }
+        trap_R_AddPolyToScene(gs.film, 4, v);
+    }
+}
+
+void CG_AddGoreStains(void) {
+    if (cg.time < gs.lastTime) {
+        CG_GoreStainClear();  // demo seek
+    }
+    gs.lastTime = cg.time;
+
+    if (gs.stainCount) {
+        if (cg_addMarks.integer) {
+            CG_GoreDrawStains();
+        }
+    }
+    CG_GoreRunDrips();
+    if (gs.dyeShader) {
+        CG_GoreDrawDye();
+        CG_GoreDrawFilms();
+    }
+}
