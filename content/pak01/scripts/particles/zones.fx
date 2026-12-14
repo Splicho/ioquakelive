@@ -296,7 +296,7 @@ ambient/outdoor/dust {
 		twinkle 1
 		twinkleFreq 1 + 2*rand
 		lit 1
-		rate 0.02
+		rate 0.01
 		minPixels 1.2
 		minPixelsDim 2
 	}

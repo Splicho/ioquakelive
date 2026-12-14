@@ -200,6 +200,7 @@ typedef struct {
     const void* variantSrc[AMB_HOOK_VARIANTS]; // the trigger it came from
     int numVariants, nextVariant;
     unsigned int births;
+    unsigned int spawned; // particles born since the scripts were loaded
 } ambHook_t;
 
 // What a dust mote keeps of its script.
@@ -655,6 +656,7 @@ void CG_AmbientParticle(const fxParticleDef_t* def) {
         *v = *def;
         VectorSubtract(def->origin, runOrigin, v->origin); // keep the offset from the birth spot
         h->variantSrc[h->nextVariant] = runSrc;
+        h->spawned++;
         h->nextVariant = (h->nextVariant + 1) % AMB_HOOK_VARIANTS;
         if (h->numVariants < AMB_HOOK_VARIANTS) {
             h->numVariants++;
@@ -1525,6 +1527,7 @@ static void Amb_Birth(int hook, const vec3_t p, const vec3_t dir, float now, con
         // A trigger's particles fly its own way: only its own results do.
         if (!src || hk->variantSrc[v] == src) {
             fxParticleDef_t def = hk->variants[v];
+            hk->spawned++;
             VectorAdd(def.origin, p, def.origin);
             Amb_AddParticle(&def, now, qtrue, src ? src->center : p);
             return;
@@ -2003,17 +2006,37 @@ static void Amb_DrawParticles(const ambView_t* v, float now) {
     float sizeScale = cg_ambientParticleSize.value;
     float bright = cg_ambientParticleBrightness.value;
 
+    static short order[AMB_MAX_PARTICLES];
+    int start[AMB_MAX_SHADERS + 1], k;
+
     statParts = 0;
     if (sizeScale <= 0 || bright <= 0) {
         return;
     }
+    // Group the particles by shader once (counting sort), instead of
+    // walking all of them for every shader.
+    memset(start, 0, sizeof(start));
+    for (i = 0; i < numParts; i++) {
+        start[parts[i].shader + 1]++;
+    }
+    for (s = 0; s < numShaders; s++) {
+        start[s + 1] += start[s];
+    }
+    for (i = 0; i < numParts; i++) {
+        order[start[parts[i].shader]++] = (short)i;
+    }
+    // start[s] is now the end of shader s; rebuild the beginnings.
+    for (s = numShaders; s > 0; s--) {
+        start[s] = start[s - 1];
+    }
+    start[0] = 0;
     for (s = 0; s < numShaders; s++) {
         if (!shaderHandles[s]) {
             continue;
         }
         n = 0;
-        for (i = 0; i < numParts; i++) {
-            const ambParticle_t* p = &parts[i];
+        for (k = start[s]; k < start[s + 1]; k++) {
+            const ambParticle_t* p = &parts[order[k]];
             float dist, size, a, f, len, vlen, glow;
             vec3_t vd, vp, ax, ay, c, col;
             byte rgba[4];
@@ -2246,8 +2269,8 @@ void CG_AmbientList(void) {
 
     for (i = 0; i < numHooks; i++) {
         const ambHook_t* h = &hooks[i];
-        CG_Printf("%-40s %-6s rate %s\n", h->name, h->empty ? "empty" : h->broken ? "^1error^7" : "ok",
-                  h->rate < 0 ? "-" : va("%.3g", h->rate));
+        CG_Printf("%-40s %-6s rate %-8s %u born\n", h->name, h->empty ? "empty" : h->broken ? "^1error^7" : "ok",
+                  h->rate < 0 ? "-" : va("%.3g", h->rate), h->spawned);
     }
     CG_Printf("%i particles alive, %i motes, %i shaders\n", numParts, numMotes, numShaders);
 }
