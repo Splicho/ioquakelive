@@ -1,0 +1,754 @@
+/*
+===========================================================================
+Copyright (C) 2026 ioquakelive contributors
+
+This file is part of ioquakelive source code.
+
+ioquakelive source code is free software; you can redistribute it
+and/or modify it under the terms of the GNU General Public License as
+published by the Free Software Foundation; either version 2 of the License,
+or (at your option) any later version.
+
+ioquakelive source code is distributed in the hope that it will be
+useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with ioquakelive source code; if not, write to the Free Software
+Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+===========================================================================
+*/
+
+// Coloured, equalised dynamic light (cg_lightFx).
+//
+// Explosions: each weapon has its own light with a short, hot flash and a
+// smooth fade that cools in colour (white-hot -> orange -> ember for rockets,
+// cyan for plasma, the shooter's colour for rails, green for the BFG).  The
+// stock explosion light (a flat colour held for half the explosion, then cut
+// linearly) is switched off while this one runs, so they never stack.
+//
+// Players: a faint emissive light just above each visible player, in the
+// colour the viewer sees them in (the forced enemy outline colour when
+// cg_enemyOutline is on, otherwise their forced/team/rail colour).  It can
+// stay on, or only pulse when they fire or take damage.
+//
+// Everything is timed by cg.time, so it follows timescale, pauses and slow
+// motion in demos.  The light goes to the renderer as ordinary dynamic lights
+// (trap_R_AddLightToScene): with r_hdr on the colour may go above 1, so the
+// flash reads as a peak and the tone mapper rolls it off instead of clipping;
+// without r_hdr each colour is scaled down to fit, keeping its hue.
+//
+// cg_lightFx 0 (the default) leaves every light exactly as stock.
+
+#include "cg_local.h"
+
+#define LFX_MAX_LIGHTS 64
+
+typedef struct {
+    float radius;    // full radius of the body of the light
+    float core;      // radius of the hot core light near the blast
+    int life;        // ms, before cg_lightFxDuration
+    float flashMs;   // decay constant of the hot flash
+    float flash;     // flash level over the body
+    float body;      // body level
+    vec3_t hot;      // flash colour
+    vec3_t mid;      // body colour at the start
+    vec3_t cool;     // body colour at the end
+} lfxProfile_t;
+
+typedef struct {
+    qboolean active;
+    vec3_t origin;
+    int startTime;
+    float scale; // per-type cvar product, taken at spawn
+    qboolean hold; // lightfxtest: loop forever
+    int age;       // this frame
+    float life;    // this frame, after cg_lightFxDuration
+    lfxProfile_t p;
+} lfxLight_t;
+
+typedef struct {
+    vec3_t origin;
+    vec3_t color;
+    float level;
+    float dist;
+} lfxHalo_t;
+
+// A light ready for the renderer, ranked against the others of the frame.
+typedef struct {
+    vec3_t origin;
+    vec3_t color;
+    float radius;
+    float score;
+} lfxOut_t;
+
+#define LFX_MAX_OUT (LFX_MAX_LIGHTS * 2 + MAX_CLIENTS + 64)
+
+static lfxLight_t lfx_lights[LFX_MAX_LIGHTS];
+static lfxHalo_t lfx_halos[MAX_CLIENTS];
+static lfxOut_t lfx_out[LFX_MAX_OUT];
+static int lfx_numOut;
+static int lfx_numHalos;
+static int lfx_haloFrame = -1;
+
+static vmCvar_t cg_lightFx;
+static vmCvar_t cg_lightFxIntensity;
+static vmCvar_t cg_lightFxExplosion;
+static vmCvar_t cg_lightFxRocket;
+static vmCvar_t cg_lightFxGrenade;
+static vmCvar_t cg_lightFxPlasma;
+static vmCvar_t cg_lightFxRail;
+static vmCvar_t cg_lightFxBFG;
+static vmCvar_t cg_lightFxDuration;
+static vmCvar_t cg_lightFxHdr;
+static vmCvar_t cg_lightFxPlayer;
+static vmCvar_t cg_lightFxPlayerMode;
+static vmCvar_t cg_lightFxPlayerMax;
+static vmCvar_t cg_lightFxPlayerRadius;
+static vmCvar_t cg_lightFxMax;
+static vmCvar_t cg_lightFxMuzzle;
+static vmCvar_t cg_lightFxMissile;
+static qboolean lfx_registered;
+static int lfx_updateFrame = -1;
+static qboolean lfx_hdr;
+
+// Frame timing for lightfxstats.
+static int lfx_lastMs;
+static float lfx_frameMs;
+static unsigned short lfx_frames[512]; // real frame times in 0.1 ms
+static int lfx_numFrames;
+static int lfx_lastCount;
+
+/*
+Profiles.  Colours of the body are around 1 so cg_lightFxIntensity 1 sits
+near the stock brightness; the flash adds a short peak on top of it.
+*/
+static const lfxProfile_t lfx_rocket = {
+    330.0f, 150.0f, 1000, 70.0f, 1.6f, 0.8f,
+    {1.0f, 0.90f, 0.72f}, {1.0f, 0.50f, 0.17f}, {0.75f, 0.20f, 0.05f}};
+static const lfxProfile_t lfx_grenade = {
+    320.0f, 150.0f, 900, 70.0f, 1.5f, 0.8f,
+    {1.0f, 0.92f, 0.70f}, {1.0f, 0.58f, 0.22f}, {0.75f, 0.24f, 0.06f}};
+static const lfxProfile_t lfx_plasma = {
+    150.0f, 70.0f, 320, 45.0f, 1.2f, 0.85f,
+    {0.75f, 0.92f, 1.0f}, {0.24f, 0.62f, 1.0f}, {0.12f, 0.30f, 0.85f}};
+static const lfxProfile_t lfx_rail = {
+    180.0f, 80.0f, 420, 50.0f, 1.3f, 0.85f,
+    {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f}, {0.6f, 0.6f, 0.6f}};
+static const lfxProfile_t lfx_bfg = {
+    420.0f, 190.0f, 1000, 90.0f, 1.5f, 1.0f,
+    {0.85f, 1.0f, 0.85f}, {0.30f, 1.0f, 0.36f}, {0.10f, 0.60f, 0.16f}};
+
+static void CG_LightFxUpdateCvars(void) {
+    if (lfx_updateFrame == cg.clientFrame && lfx_registered) {
+        return;
+    }
+    if (!lfx_registered) {
+        trap_Cvar_Register(&cg_lightFx, "cg_lightFx", "0", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_lightFxIntensity, "cg_lightFxIntensity", "1", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_lightFxExplosion, "cg_lightFxExplosion", "1", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_lightFxRocket, "cg_lightFxRocket", "1", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_lightFxGrenade, "cg_lightFxGrenade", "1", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_lightFxPlasma, "cg_lightFxPlasma", "1", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_lightFxRail, "cg_lightFxRail", "1", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_lightFxBFG, "cg_lightFxBFG", "1", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_lightFxDuration, "cg_lightFxDuration", "1", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_lightFxHdr, "cg_lightFxHdr", "1", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_lightFxPlayer, "cg_lightFxPlayer", "1", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_lightFxPlayerMode, "cg_lightFxPlayerMode", "0", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_lightFxPlayerMax, "cg_lightFxPlayerMax", "8", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_lightFxPlayerRadius, "cg_lightFxPlayerRadius", "120", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_lightFxMax, "cg_lightFxMax", "16", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_lightFxMuzzle, "cg_lightFxMuzzle", "1", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_lightFxMissile, "cg_lightFxMissile", "1", CVAR_ARCHIVE);
+        lfx_registered = qtrue;
+    }
+    trap_Cvar_Update(&cg_lightFx);
+    trap_Cvar_Update(&cg_lightFxIntensity);
+    trap_Cvar_Update(&cg_lightFxExplosion);
+    trap_Cvar_Update(&cg_lightFxRocket);
+    trap_Cvar_Update(&cg_lightFxGrenade);
+    trap_Cvar_Update(&cg_lightFxPlasma);
+    trap_Cvar_Update(&cg_lightFxRail);
+    trap_Cvar_Update(&cg_lightFxBFG);
+    trap_Cvar_Update(&cg_lightFxDuration);
+    trap_Cvar_Update(&cg_lightFxHdr);
+    trap_Cvar_Update(&cg_lightFxPlayer);
+    trap_Cvar_Update(&cg_lightFxPlayerMode);
+    trap_Cvar_Update(&cg_lightFxPlayerMax);
+    trap_Cvar_Update(&cg_lightFxPlayerRadius);
+    trap_Cvar_Update(&cg_lightFxMax);
+    trap_Cvar_Update(&cg_lightFxMuzzle);
+    trap_Cvar_Update(&cg_lightFxMissile);
+    // Peaks above 1 only make sense on a float framebuffer.
+    lfx_hdr = cg_lightFxHdr.integer && trap_Cvar_VariableValue("r_hdr") != 0.0f;
+    {
+        char renderer[16];
+        trap_Cvar_VariableStringBuffer("cl_renderer", renderer, sizeof(renderer));
+        if (Q_stricmp(renderer, "opengl2")) {
+            lfx_hdr = qfalse;
+        }
+    }
+    lfx_updateFrame = cg.clientFrame;
+}
+
+static qboolean CG_LightFxOn(void) {
+    CG_LightFxUpdateCvars();
+    return cg_lightFx.integer && cg_lightFxIntensity.value > 0.0f && r_dynamicLight.integer != 2;
+}
+
+/*
+Queues one light for this frame.  rank weighs it against the others: the
+renderer takes MAX_DLIGHTS in all (stock lights included), so the lights that
+matter most to this view go first and the rest are left out.
+*/
+static void CG_LightFxEmit(const vec3_t origin, float radius, vec3_t color, float rank) {
+    lfxOut_t* o;
+    float m, d;
+
+    if (radius <= 1.0f) {
+        return;
+    }
+    m = color[0];
+    if (color[1] > m) {
+        m = color[1];
+    }
+    if (color[2] > m) {
+        m = color[2];
+    }
+    if (m <= 0.002f) {
+        return;
+    }
+    if (lfx_numOut >= LFX_MAX_OUT) {
+        return;
+    }
+    if (!lfx_hdr && m > 1.0f) {
+        VectorScale(color, 1.0f / m, color);
+        m = 1.0f;
+    } else if (m > 8.0f) {
+        VectorScale(color, 8.0f / m, color);
+        m = 8.0f;
+    }
+    o = &lfx_out[lfx_numOut++];
+    VectorCopy(origin, o->origin);
+    VectorCopy(color, o->color);
+    o->radius = radius;
+    // Full while the view is inside it, then falling off with distance.
+    d = Distance(origin, cg.refdef.vieworg) - radius;
+    o->score = rank * m * radius / (radius + (d > 0.0f ? d : 0.0f));
+}
+
+static int QDECL CG_LightFxOutCmp(const void* a, const void* b) {
+    float d = ((const lfxOut_t*)b)->score - ((const lfxOut_t*)a)->score;
+    return d < 0 ? -1 : d > 0 ? 1 : 0;
+}
+
+static void CG_LightFxFlush(void) {
+    int i, n;
+
+    n = lfx_numOut;
+    if (n > 1) {
+        qsort(lfx_out, n, sizeof(lfx_out[0]), CG_LightFxOutCmp);
+    }
+    if (n > cg_lightFxMax.integer) {
+        n = cg_lightFxMax.integer;
+    }
+    for (i = 0; i < n; i++) {
+        lfxOut_t* o = &lfx_out[i];
+        trap_R_AddLightToScene(o->origin, o->radius, o->color[0], o->color[1], o->color[2]);
+    }
+    lfx_lastCount = n;
+    lfx_numOut = 0;
+}
+
+/*
+Stock weapon colours are pure primaries (yellow 1 1 0, orange 1 0.75 0): a
+quarter of white takes the synthetic edge off and keeps the hue.
+*/
+static void CG_LightFxSoften(const float* in, vec3_t out) {
+    float m = in[0];
+    int i;
+
+    if (in[1] > m) {
+        m = in[1];
+    }
+    if (in[2] > m) {
+        m = in[2];
+    }
+    for (i = 0; i < 3; i++) {
+        out[i] = m > 0.0f ? 0.75f * in[i] / m + 0.25f : 0.0f;
+    }
+}
+
+/*
+The light of a muzzle flash (stock: 300 units of the weapon's flash colour,
+added from CG_AddPlayerWeapon).  Returns qtrue when it sent it.  It goes out
+at once instead of through the frame's ranking: the view weapon is added
+after CG_AddLightFx.
+*/
+qboolean CG_LightFxFlash(const vec3_t origin, float radius, const float* color) {
+    vec3_t c;
+
+    if (!CG_LightFxOn()) {
+        return qfalse;
+    }
+    if (cg_lightFxMuzzle.value <= 0.0f) {
+        return qtrue;
+    }
+    CG_LightFxSoften(color, c);
+    // A short, hot flash: smaller and dimmer than stock, which floods a
+    // wall next to the shooter with flat colour.
+    VectorScale(c, 0.6f * cg_lightFxMuzzle.value * cg_lightFxIntensity.value, c);
+    if (!lfx_hdr) {
+        float m = c[0] > c[1] ? (c[0] > c[2] ? c[0] : c[2]) : (c[1] > c[2] ? c[1] : c[2]);
+        if (m > 1.0f) {
+            VectorScale(c, 1.0f / m, c);
+        }
+    }
+    trap_R_AddLightToScene(origin, radius * 0.8f, c[0], c[1], c[2]);
+    return qtrue;
+}
+
+/*
+The light a flying missile carries (stock: rockets, 200 units).  Queued with
+the frame's other lights.  Returns qtrue when it took it.
+*/
+qboolean CG_LightFxMissile(const vec3_t origin, float radius, const float* color) {
+    vec3_t c;
+
+    if (!CG_LightFxOn()) {
+        return qfalse;
+    }
+    if (cg_lightFxMissile.value <= 0.0f) {
+        return qtrue;
+    }
+    CG_LightFxSoften(color, c);
+    VectorScale(c, 0.7f * cg_lightFxMissile.value * cg_lightFxIntensity.value, c);
+    CG_LightFxEmit(origin, radius, c, 1.5f);
+    return qtrue;
+}
+
+static lfxLight_t* CG_LightFxAlloc(void) {
+    int i, oldest = 0;
+
+    for (i = 0; i < LFX_MAX_LIGHTS; i++) {
+        if (!lfx_lights[i].active) {
+            return &lfx_lights[i];
+        }
+        if (lfx_lights[i].startTime < lfx_lights[oldest].startTime) {
+            oldest = i;
+        }
+    }
+    return &lfx_lights[oldest];
+}
+
+static void CG_LightFxSpawn(const lfxProfile_t* p, const vec3_t origin, float scale) {
+    lfxLight_t* l;
+
+    if (scale <= 0.0f) {
+        return;
+    }
+    l = CG_LightFxAlloc();
+    memset(l, 0, sizeof(*l));
+    l->active = qtrue;
+    l->p = *p;
+    l->scale = scale;
+    l->startTime = cg.time;
+    VectorCopy(origin, l->origin);
+}
+
+/*
+Called from CG_MissileHitWall (and for plasma on players).  Returns qtrue
+when it made the light, so the caller leaves the stock one out.
+railColor: the colour of the shooter's rail, or NULL.
+*/
+qboolean CG_LightFxImpact(int weapon, const vec3_t origin, const vec3_t dir, const float* railColor) {
+    const lfxProfile_t* p;
+    lfxProfile_t custom;
+    float typeScale;
+    vec3_t org;
+
+    if (!CG_LightFxOn()) {
+        return qfalse;
+    }
+    switch (weapon) {
+        case WP_ROCKET_LAUNCHER:
+            p = &lfx_rocket;
+            typeScale = cg_lightFxRocket.value;
+            break;
+        case WP_GRENADE_LAUNCHER:
+        case WP_PROX_LAUNCHER:
+            p = &lfx_grenade;
+            typeScale = cg_lightFxGrenade.value;
+            break;
+        case WP_PLASMAGUN:
+            p = &lfx_plasma;
+            typeScale = cg_lightFxPlasma.value;
+            break;
+        case WP_RAILGUN:
+            custom = lfx_rail;
+            if (railColor) {
+                float m = railColor[0];
+                int i;
+                if (railColor[1] > m) {
+                    m = railColor[1];
+                }
+                if (railColor[2] > m) {
+                    m = railColor[2];
+                }
+                if (m > 0.01f) {
+                    for (i = 0; i < 3; i++) {
+                        float c = railColor[i] / m;
+                        custom.mid[i] = c;
+                        custom.hot[i] = 0.45f * c + 0.55f;
+                        custom.cool[i] = 0.6f * c;
+                    }
+                }
+            }
+            p = &custom;
+            typeScale = cg_lightFxRail.value;
+            break;
+        case WP_BFG:
+            p = &lfx_bfg;
+            typeScale = cg_lightFxBFG.value;
+            break;
+        default:
+            return qfalse;
+    }
+    // Lift it off the wall so the light falls on it instead of grazing.
+    VectorMA(origin, 14.0f, dir, org);
+    CG_LightFxSpawn(p, org, typeScale * cg_lightFxExplosion.value);
+    return qtrue;
+}
+
+/*
+The light of one explosion at its age: a wide body that fades and cools, and
+a small hot core near the blast for the flash (two lights, so it pools close
+to the blast instead of lighting the room evenly).
+*/
+static void CG_LightFxShade(const lfxLight_t* l, int age, float life, float scale) {
+    const lfxProfile_t* p = &l->p;
+    float u, body, flash, attack, nb, nf, k;
+    vec3_t c, bodyC, coreC;
+    qboolean withCore;
+    int i;
+
+    u = age / life;
+    if (u > 1.0f) {
+        u = 1.0f;
+    }
+    // Smooth fall from 1 to 0, flat at both ends.
+    body = (1.0f - u) * (1.0f - u) * (1.0f + 2.0f * u) * p->body;
+    flash = (float)exp(-age / p->flashMs) * p->flash;
+    // An explosion is bright at once, but not in a single frame.
+    attack = age < 24 ? 0.55f + 0.45f * (age / 24.0f) : 1.0f;
+    nb = p->body > 0.0f ? body / p->body : 0.0f;
+    nf = p->flash > 0.0f ? flash / p->flash : 0.0f;
+
+    // The core is a second dynamic light, and each one costs a pass over
+    // every surface it reaches: keep it only while the flash lasts.
+    // Its share of the body hands over to the body light in the last
+    // flash period, so nothing pops when it goes.
+    withCore = p->core > 0.0f && age < 4.0f * p->flashMs;
+    k = withCore ? (4.0f * p->flashMs - age) / p->flashMs : 0.0f;
+    if (k > 1.0f) {
+        k = 1.0f;
+    }
+    for (i = 0; i < 3; i++) {
+        c[i] = p->mid[i] + (p->cool[i] - p->mid[i]) * u;
+        bodyC[i] = (c[i] * body * (1.0f + 0.3f * (1.0f - k)) + p->hot[i] * flash * 0.3f) * attack * scale;
+        coreC[i] = (p->hot[i] * flash + c[i] * body * 0.3f * k) * attack * scale;
+    }
+    // The body is wide while it burns and shrinks as it dies.
+    CG_LightFxEmit(l->origin, p->radius * (0.62f + 0.38f * (float)sqrt(nb)) * (1.0f + 0.1f * nf), bodyC, 2.0f);
+    if (withCore) {
+        CG_LightFxEmit(l->origin, p->core * (0.7f + 0.3f * nf + 0.2f * nb), coreC, 2.5f);
+    }
+}
+
+/*
+Called from CG_Player for every drawn player.  `enemy` is what
+CG_PlayerTeamSkins decided, `tint` the torso's colour after it.
+*/
+void CG_LightFxPlayer(centity_t* cent, qboolean enemy, const byte* tint) {
+    clientInfo_t* ci;
+    lfxHalo_t* h;
+    vec3_t color;
+    float base, pulse, level, m;
+    int age, mode;
+
+    if (!CG_LightFxOn() || cg_lightFxPlayer.value <= 0.0f) {
+        return;
+    }
+    if (lfx_haloFrame != cg.clientFrame) {
+        lfx_haloFrame = cg.clientFrame;
+        lfx_numHalos = 0;
+    }
+    if (lfx_numHalos >= MAX_CLIENTS) {
+        return;
+    }
+    if ((cent->currentState.eFlags & EF_DEAD) || (cent->currentState.powerups & (1 << PW_INVIS))) {
+        return;
+    }
+    ci = &cgs.clientinfo[cent->currentState.clientNum];
+
+    // The colour the viewer sees this player in.
+    if (enemy && cg_enemyOutline.integer) {
+        int packed = cg_enemyOutlineColor.integer;
+        color[0] = ((packed >> 24) & 0xff) / 255.0f;
+        color[1] = ((packed >> 16) & 0xff) / 255.0f;
+        color[2] = ((packed >> 8) & 0xff) / 255.0f;
+    } else if (tint && !(tint[0] == 255 && tint[1] == 255 && tint[2] == 255)) {
+        color[0] = tint[0] / 255.0f;
+        color[1] = tint[1] / 255.0f;
+        color[2] = tint[2] / 255.0f;
+    } else if (ci->team == TEAM_RED) {
+        VectorSet(color, 1.0f, 0.25f, 0.2f);
+    } else if (ci->team == TEAM_BLUE) {
+        VectorSet(color, 0.25f, 0.4f, 1.0f);
+    } else {
+        VectorCopy(ci->color1, color);
+    }
+    m = color[0];
+    if (color[1] > m) {
+        m = color[1];
+    }
+    if (color[2] > m) {
+        m = color[2];
+    }
+    if (m < 0.05f) {
+        return;
+    }
+    VectorScale(color, 1.0f / m, color);
+
+    // Fire and pain pulses.
+    pulse = 0.0f;
+    age = cg.time - cent->muzzleFlashTime;
+    if (cent->muzzleFlashTime && age >= 0 && age < 400) {
+        pulse = (float)exp(-age / 90.0f);
+    }
+    age = cg.time - cent->pe.painTime;
+    if (cent->pe.painTime && age >= 0 && age < 500) {
+        float p = 0.8f * (float)exp(-age / 140.0f);
+        if (p > pulse) {
+            pulse = p;
+        }
+    }
+
+    base = 0.3f * cg_lightFxPlayer.value;
+    mode = cg_lightFxPlayerMode.integer;
+    if (mode == 1) {
+        level = base * 4.0f * pulse;
+    } else if (mode == 2) {
+        level = base * (1.0f + 3.0f * pulse);
+    } else {
+        level = base;
+    }
+    if (level <= 0.002f) {
+        return;
+    }
+
+    h = &lfx_halos[lfx_numHalos++];
+    // Just above the head: it lights the floor and walls around the player
+    // without flooding the player's own model (the renderer adds every
+    // dynamic light to a model's lighting by 1 / distance squared).
+    VectorCopy(cent->lerpOrigin, h->origin);
+    h->origin[2] += 40.0f;
+    VectorCopy(color, h->color);
+    h->level = level;
+    h->dist = Distance(h->origin, cg.refdef.vieworg);
+}
+
+static int QDECL CG_LightFxHaloCmp(const void* a, const void* b) {
+    float d = ((const lfxHalo_t*)a)->dist - ((const lfxHalo_t*)b)->dist;
+    return d < 0 ? -1 : d > 0 ? 1 : 0;
+}
+
+/* Every frame after the local entities: explosions first, then halos. */
+void CG_AddLightFx(void) {
+    int i, n, now;
+    float life, scale;
+    vec3_t color;
+
+    now = trap_Milliseconds();
+    if (lfx_lastMs) {
+        int d = now - lfx_lastMs;
+        if (d >= 0 && d < 1000) {
+            lfx_frameMs = lfx_frameMs ? lfx_frameMs * 0.97f + d * 0.03f : (float)d;
+            lfx_frames[lfx_numFrames++ & 511] = (unsigned short)d;
+        }
+    }
+    lfx_lastMs = now;
+    lfx_lastCount = 0;
+
+    if (!CG_LightFxOn()) {
+        lfx_numHalos = 0;
+        return;
+    }
+    scale = cg_lightFxIntensity.value;
+
+    for (i = 0; i < LFX_MAX_LIGHTS; i++) {
+        lfxLight_t* l = &lfx_lights[i];
+        int age;
+
+        if (!l->active) {
+            continue;
+        }
+        life = l->p.life * (cg_lightFxDuration.value > 0.05f ? cg_lightFxDuration.value : 0.05f);
+        age = cg.time - l->startTime;
+        if (l->hold) {
+            // lightfxtest: loop through the bright first third of the life
+            age = (int)(age % (int)(life * 0.33f));
+            if (age < 0) {
+                age += (int)(life * 0.33f);
+            }
+        } else if (age < 0 || age >= life) {
+            // Done, or a seek back in a demo.
+            l->active = qfalse;
+            continue;
+        }
+        l->age = age;
+        l->life = life;
+    }
+
+    for (i = 0; i < LFX_MAX_LIGHTS; i++) {
+        lfxLight_t* l = &lfx_lights[i];
+        float crowd;
+        int j;
+
+        if (!l->active) {
+            continue;
+        }
+        /*
+        Equaliser: blasts on top of each other (rocket spam) share their
+        light instead of stacking into a flat, clipped wall of colour.  Each
+        neighbour counts by how close it is and how much life it has left.
+        */
+        crowd = 1.0f;
+        for (j = 0; !l->hold && j < LFX_MAX_LIGHTS; j++) {
+            lfxLight_t* o = &lfx_lights[j];
+            float d, w;
+
+            if (j == i || !o->active) {
+                continue;
+            }
+            d = Distance(l->origin, o->origin);
+            if (d >= l->p.radius) {
+                continue;
+            }
+            w = (1.0f - d / l->p.radius) * (1.0f - o->age / o->life);
+            crowd += w > 0.0f ? w : 0.0f;
+        }
+        CG_LightFxShade(l, l->age, l->life, scale * l->scale / (float)sqrt(crowd));
+    }
+
+    if (lfx_haloFrame == cg.clientFrame && lfx_numHalos > 0) {
+        n = lfx_numHalos;
+        qsort(lfx_halos, n, sizeof(lfx_halos[0]), CG_LightFxHaloCmp);
+        if (n > cg_lightFxPlayerMax.integer) {
+            n = cg_lightFxPlayerMax.integer;
+        }
+        for (i = 0; i < n; i++) {
+            lfxHalo_t* h = &lfx_halos[i];
+            if (h->dist > 3000.0f) {
+                break;
+            }
+            VectorScale(h->color, h->level * scale, color);
+            CG_LightFxEmit(h->origin, cg_lightFxPlayerRadius.value, color, 1.0f);
+        }
+    }
+    lfx_numHalos = 0;
+    CG_LightFxFlush();
+}
+
+/*
+lightfxtest [count] [weapon]: puts count looping explosion lights in a ring
+where the view looks, to judge them and measure their cost (0 clears).
+weapon: rocket (default), grenade, plasma, rail, bfg.
+*/
+void CG_LightFxTest_f(void) {
+    int i, n;
+    const lfxProfile_t* p = &lfx_rocket;
+    char arg[32];
+    trace_t tr;
+    vec3_t end, center, org;
+
+    trap_Argv(1, arg, sizeof(arg));
+    n = arg[0] ? atoi(arg) : 1;
+    trap_Argv(2, arg, sizeof(arg));
+    if (!Q_stricmp(arg, "grenade")) {
+        p = &lfx_grenade;
+    } else if (!Q_stricmp(arg, "plasma")) {
+        p = &lfx_plasma;
+    } else if (!Q_stricmp(arg, "rail")) {
+        p = &lfx_rail;
+    } else if (!Q_stricmp(arg, "bfg")) {
+        p = &lfx_bfg;
+    }
+    for (i = 0; i < LFX_MAX_LIGHTS; i++) {
+        if (lfx_lights[i].hold) {
+            lfx_lights[i].active = qfalse;
+            lfx_lights[i].hold = qfalse;
+        }
+    }
+    if (n <= 0) {
+        CG_Printf("lightfxtest: cleared\n");
+        return;
+    }
+    if (n > LFX_MAX_LIGHTS) {
+        n = LFX_MAX_LIGHTS;
+    }
+    VectorMA(cg.refdef.vieworg, 4096.0f, cg.refdef.viewaxis[0], end);
+    CG_Trace(&tr, cg.refdef.vieworg, NULL, NULL, end, cg.snap ? cg.snap->ps.clientNum : -1, MASK_SOLID);
+    VectorMA(tr.endpos, 24.0f, tr.plane.normal, center);
+    for (i = 0; i < n; i++) {
+        float a = (float)i / n * 2.0f * M_PI;
+        float r = n > 1 ? 200.0f : 0.0f; // same spread for any count: cost per light
+        lfxLight_t* l;
+
+        VectorMA(center, r * (float)cos(a), cg.refdef.viewaxis[1], org);
+        VectorMA(org, r * (float)sin(a) * 0.5f, cg.refdef.viewaxis[2], org);
+        l = CG_LightFxAlloc();
+        memset(l, 0, sizeof(*l));
+        l->active = qtrue;
+        l->hold = qtrue;
+        l->p = *p;
+        l->scale = 1.0f;
+        l->startTime = cg.time - (int)(i * 61 % (p->life / 3));
+        VectorCopy(org, l->origin);
+    }
+    CG_Printf("lightfxtest: %i lights (cg_lightFx %i)\n", n, cg_lightFx.integer);
+}
+
+static int QDECL CG_LightFxShortCmp(const void* a, const void* b) {
+    return *(const unsigned short*)a - *(const unsigned short*)b;
+}
+
+/*
+lightfxstats [reset]: real frame time (running average; and the mean of the
+fastest half and the median of the last 512 frames since a reset, which see
+less of whatever else the machine is doing) and the lights sent last frame.
+*/
+void CG_LightFxStats_f(void) {
+    static unsigned short sorted[512];
+    char arg[16];
+    float fast = 0.0f;
+    int i, n;
+
+    trap_Argv(1, arg, sizeof(arg));
+    if (!Q_stricmp(arg, "reset")) {
+        lfx_numFrames = 0;
+        return;
+    }
+    n = lfx_numFrames < 512 ? lfx_numFrames : 512;
+    memcpy(sorted, lfx_frames, n * sizeof(sorted[0]));
+    qsort(sorted, n, sizeof(sorted[0]), CG_LightFxShortCmp);
+    for (i = 0; i < n / 2; i++) {
+        fast += sorted[i];
+    }
+    CG_Printf("lightfx: frame %.2f ms (%.0f fps), fastest half %.2f ms, median %i ms over %i frames, "
+              "%i lights sent, hdr peaks %s\n",
+              lfx_frameMs, lfx_frameMs > 0 ? 1000.0f / lfx_frameMs : 0.0f, n > 1 ? fast / (n / 2) : 0.0f,
+              n ? sorted[n / 2] : 0, n, lfx_lastCount, lfx_hdr ? "on" : "off");
+}
