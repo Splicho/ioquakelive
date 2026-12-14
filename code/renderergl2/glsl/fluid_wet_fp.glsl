@@ -8,6 +8,9 @@
 // * thickness, z dryness * thickness.  Overlapping stains become one pool
 // with a single outline; the stain composite (fluid_stain_fp) shades it
 // once, so they read as one continuous liquid with no steps where they meet.
+// The last texel of the data: thickness and a code, 0 for a stain, 1 + how
+// far a run has drained, -(1 + it) for a wall splat draining into its runs,
+// 0.5 for a stretch of a blob's trail.
 
 uniform sampler2D u_Mask;
 
@@ -39,6 +42,21 @@ void main()
 	float t = dot(dp, d2.xyz) / var_Len2.y;
 	if (abs(s) > 1.0 || abs(t) > 1.0)
 		discard;
+	// FX-27: a stretch of a trail (code 0.5) is a band round at both ends:
+	// the shape's ends at the band's, its middle row stretched between them,
+	// swelling and narrowing along it like the drops it is made of (by the
+	// distance from where it began, which stays put while it grows)
+	if (d4.w > 0.25 && d4.w < 0.75)
+	{
+		float hu = sqrt(var_Len2.x), hv = sqrt(var_Len2.y), h = max(hv - hu, 0.0);
+		float y = t * hv;
+		vec3 start = d0.xyz - d2.xyz * (h / hv);
+		float k = (y + h) / hu * 0.8 + fract(dot(start, vec3(0.0137, 0.0731, 0.0379))) * 17.0;
+		float i = floor(k), f = fract(k);
+		float n = mix(fract(sin(i * 12.9898) * 43758.5453), fract(sin((i + 1.0) * 12.9898) * 43758.5453), f * f * (3.0 - 2.0 * f));
+		s /= 0.65 + 0.4 * n;
+		t = sign(y) * max(abs(y) - h, 0.0) / hu;
+	}
 	vec2 st = vec2(d1.w, d2.w) + vec2(s, t) * d4.xy;
 	if (st.x < 0.0 || st.y < 0.0 || st.x > 1.0 || st.y > 1.0)
 		discard;

@@ -1753,6 +1753,7 @@ extern vmCvar_t cg_goreWater;
 extern vmCvar_t cg_goreQuality;
 extern vmCvar_t cg_goreMaxDrops;
 extern vmCvar_t cg_goreMaxStains;
+extern vmCvar_t cg_goreStainLayer;
 extern vmCvar_t cg_goreDropLife;
 extern vmCvar_t cg_goreAmount;
 extern vmCvar_t cg_goreLodNear;
@@ -2304,6 +2305,7 @@ int CG_GoreNextBit(const unsigned int* bits, int words, int i);
 
 // cg_gorefluid.c
 qboolean CG_GoreFluidOn(void);
+qboolean CG_GoreStainLayerOn(void);
 void CG_GoreFluidClear(void);
 double CG_GoreMicroseconds(void);
 qboolean CG_GoreFluidMistAllowed(const vec3_t origin);
@@ -2318,6 +2320,7 @@ void CG_GoreFluidWet(int slot, qhandle_t shader, const vec3_t origin, const vec3
                      const float* uvOffset, const float* uvScale, const byte* bytes, float drain);
 void CG_GoreFluidWetScene(qboolean clear);
 void CG_GoreSoak(const vec3_t origin, const vec3_t normal, float radius, float light, int growTime);
+void CG_GoreTrail(int* slot, int* serial, const vec3_t pos, const vec3_t normal, float radius, float light);
 
 // cg_shockwave.c
 void CG_ShockwaveImpact(int weapon, const vec3_t origin, const vec3_t dir);

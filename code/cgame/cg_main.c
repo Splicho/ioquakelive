@@ -256,6 +256,7 @@ vmCvar_t cg_goreWater;
 vmCvar_t cg_goreQuality;
 vmCvar_t cg_goreMaxDrops;
 vmCvar_t cg_goreMaxStains;
+vmCvar_t cg_goreStainLayer;
 vmCvar_t cg_goreDropLife;
 vmCvar_t cg_goreAmount;
 vmCvar_t cg_goreLodNear;
@@ -671,6 +672,7 @@ static cvarTable_t cvarTable[] = {
     {&cg_goreQuality, "cg_goreQuality", "1", CVAR_ARCHIVE},
     {&cg_goreMaxDrops, "cg_goreMaxDrops", "0", CVAR_ARCHIVE},
     {&cg_goreMaxStains, "cg_goreMaxStains", "0", CVAR_ARCHIVE},
+    {&cg_goreStainLayer, "cg_goreStainLayer", "1", CVAR_ARCHIVE},
     {&cg_goreDropLife, "cg_goreDropLife", "1", CVAR_ARCHIVE},
     {&cg_goreAmount, "cg_goreAmount", "1", CVAR_ARCHIVE},
     {&cg_goreLodNear, "cg_goreLodNear", "600", CVAR_ARCHIVE},

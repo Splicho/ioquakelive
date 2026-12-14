@@ -22,7 +22,8 @@ into content/pak01 so it ends up in pak01.pk3:
   shapes (mark, splat, streak, bead, puddle) store in rgb how much of the
   surface one layer takes away, premultiplied by their alpha: the shaders
   multiply the surface, so cg_goreQuality 0 stains are lit by it; the liquid
-  gore reads only their alpha)
+  gore reads only their alpha. FX-27: so do the mist and the drop, which
+  multiply what is behind them)
   gfx/gore/mist.png            soft blood mist puff
   gfx/gore/drop.png            blood droplet
   gfx/gore/mark1.png           blood splats for floors and walls
@@ -524,7 +525,7 @@ def make_mist(path):
     a = np.clip(1 - rr, 0, 1) ** 1.5 * (0.55 + 0.9 * n)
     a = np.clip(a, 0, 1) * 255
     col = np.stack([np.full_like(a, 110), np.full_like(a, 30), np.full_like(a, 28), a], axis=-1)
-    save_rgba(path, col)
+    save_rgba(path, _absorb(col))
 
 
 def make_drop(path):
@@ -537,7 +538,7 @@ def make_drop(path):
     r = 96 + 110 * hl
     g = 24 + 90 * hl
     b = 22 + 90 * hl
-    save_rgba(path, np.stack([r, g, b, a], axis=-1))
+    save_rgba(path, _absorb(np.stack([r, g, b, a], axis=-1)))
 
 
 def make_mark(path, seed):

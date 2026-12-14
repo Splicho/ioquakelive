@@ -53,9 +53,12 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 //
 // cg_goreQuality (read here) 1: drops at half resolution, one smoothing
 // iteration; 2: full resolution, two wider iterations, screen space
-// reflections, noisy mist.  r_fluidCaps (read only) tells the cgame this
-// renderer takes RT_FLUID (1) and keeps the wet films (2); other renderers
-// never set it.
+// reflections, noisy mist; 0 (FX-27): only the stains come (the cgame's
+// cg_goreStainLayer), merged in the stain layer like the others and shaded
+// matte: the scene is multiplied by what the blood lets through, so it is
+// lit by the surface and overlaps do not darken twice.  r_fluidCaps (read
+// only) tells the cgame this renderer takes RT_FLUID (1) and keeps the wet
+// films (2); other renderers never set it.
 
 #include <SDL3/SDL.h>
 
@@ -143,7 +146,7 @@ static cvar_t* cg_goreQuality;
 #define FLUID_WET_TEXELS 5
 #define FLUID_MAX_DLIGHTS 16
 #define FLUID_TIMERS 4
-#define FLUID_PASSES 4
+#define FLUID_PASSES 5  // copy, stain layer, stain shading, drops, mist
 #define FLUID_NOISE_SIZE 64     // the mist's noise texture, texels a side
 
 // texture units: 7 and up are private to the effects that use them
@@ -235,6 +238,7 @@ enum {
     FP_MIST_COMPOSITE,
     FP_WET,
     FP_STAIN,
+    FP_STAIN_MATTE,
     FP_COUNT
 };
 
@@ -294,10 +298,11 @@ static struct {
     // the stain layer, full resolution
     fluidTarget_t stain;
 
-    // r_fluidStats: one query per pass (copy, stains, drops, mist) a frame
+    // r_fluidStats: one query per pass (copy, stain layer, stain shading,
+    // drops, mist) a frame
     GLuint timer[FLUID_TIMERS][FLUID_PASSES];
     int timerFrame;
-    qboolean timerRunning;
+    qboolean timerRunning, timing;
     double statSum, statMax, statPass[FLUID_PASSES];
     int statFrames, statLast, statDrops, statMist, statWet;
     // and the CPU time the stains take here a frame (front and back end),
@@ -327,7 +332,7 @@ void R_FluidInit(void) {
     r_fluidStats = ri.Cvar_Get("r_fluidStats", "0", CVAR_TEMP);
     ri.Cvar_SetDescription(r_fluidStats, "1: print the GPU time of the liquid gore passes (cg_goreQuality) and the CPU time the stains take in the renderer once a second, 2: also every frame.");
     r_fluidSkip = ri.Cvar_Get("r_fluidSkip", "0", CVAR_TEMP);
-    ri.Cvar_SetDescription(r_fluidSkip, "Debugging the liquid gore: leave out the stains (1), the drops (2), the mist (4), or a sum of them.");
+    ri.Cvar_SetDescription(r_fluidSkip, "Debugging the liquid gore: leave out the stains (1), the drops (2), the mist (4), shade the stains' gloss to the last drop (8, as before FX-27), or a sum of them.");
     cg_goreQuality = ri.Cvar_Get("cg_goreQuality", "1", CVAR_ARCHIVE);
 
     Com_Memset(&fluid, 0, sizeof(fluid));
@@ -609,6 +614,7 @@ static qboolean Fluid_InitGL(void) {
         {FP_MIST_COMPOSITE, "fluid_mist_composite", "#define MIST_COMPOSITE", &fallbackShader_smoke_fullscreen_vp, &fallbackShader_fluid_smooth_fp},
         {FP_WET, "fluid_wet", "", &fallbackShader_fluid_wet_vp, &fallbackShader_fluid_wet_fp},
         {FP_STAIN, "fluid_stain", "", &fallbackShader_smoke_fullscreen_vp, &fallbackShader_fluid_stain_fp},
+        {FP_STAIN_MATTE, "fluid_stain_matte", "#define FLUID_MATTE", &fallbackShader_smoke_fullscreen_vp, &fallbackShader_fluid_stain_fp},
     };
     int i;
 
@@ -890,7 +896,8 @@ void R_FluidBeginScene(const trRefdef_t* refdef) {
         return;
     }
 
-    fluid.frameQuality = cg_goreQuality ? (cg_goreQuality->integer >= 2 ? 2 : 1) : 1;
+    // 0: the stains of cg_goreQuality 0 alone (the cgame's cg_goreStainLayer), matte
+    fluid.frameQuality = cg_goreQuality ? (cg_goreQuality->integer >= 2 ? 2 : cg_goreQuality->integer < 1 ? 0 : 1) : 1;
     fluid.frameDrops = fluid.numDrops;
     fluid.frameMist = fluid.numMist;
     fluid.frameWet = numWet;
@@ -1255,6 +1262,18 @@ static void Fluid_Light(const fluidProgram_t* p, const fluidPass_t* pass) {
     }
 }
 
+/* r_fluidStats: the GPU time from here on goes to `pass` (FLUID_PASSES). */
+static void Fluid_Timer(int pass) {
+    if (!fluid.timing)
+        return;
+    if (pass)
+        qglEndQuery(GL_TIME_ELAPSED);
+    if (pass < FLUID_PASSES)
+        qglBeginQuery(GL_TIME_ELAPSED, fluid.timer[fluid.timerFrame % FLUID_TIMERS][pass]);
+    else
+        fluid.timerFrame++;
+}
+
 static void Fluid_Draw(int vertices) {
     R_BindNullVao();
     qglBindVertexArray(fluid.vao);
@@ -1273,8 +1292,10 @@ static void Fluid_DrawWet(FBO_t* fbo, const ivec4_t box, const mat4_t mvp, const
     const int* r = pass->r;
     int i;
 
-    if (!pass->on)
+    if (!pass->on) {
+        Fluid_Timer(2);
         return;
+    }
 
     GL_UseProgram(p->program);
     Fluid_View(p, box, mvp);
@@ -1303,6 +1324,20 @@ static void Fluid_DrawWet(FBO_t* fbo, const ivec4_t box, const mat4_t mvp, const
     fBlendEquation(GL_FUNC_ADD);
 
     // shade the layer over the scene
+    Fluid_Timer(2);
+    if (!fluid.frameQuality) {
+        // FX-27: cg_goreQuality 0, matte: it multiplies the scene, lit by it
+        p = &fluid.programs[FP_STAIN_MATTE];
+        GL_UseProgram(p->program);
+        Fluid_View(p, box, mvp);
+        Fluid_Bind(FTMU_THICK, GL_TEXTURE_2D, fluid.stain.tex);
+        FBO_Bind(fbo);
+        qglViewport(box[0], box[1], box[2], box[3]);
+        qglScissor(r[0], r[1], r[2], r[3]);
+        GL_State(GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_ZERO | GLS_DSTBLEND_SRC_COLOR);
+        Fluid_Draw(3);
+        return;
+    }
     p = &fluid.programs[FP_STAIN];
     GL_UseProgram(p->program);
     Fluid_View(p, box, mvp);
@@ -1312,6 +1347,9 @@ static void Fluid_DrawWet(FBO_t* fbo, const ivec4_t box, const mat4_t mvp, const
     Fluid_Bind(FTMU_SCENE, GL_TEXTURE_2D, fluid.copyColor);
     // taps stay inside what was cleared this frame
     Fluid_Vec4(p, FU_CLAMP, r[0], r[1], r[0] + r[2] - 1, r[1] + r[3] - 1);
+    // FX-27: the last few percent of the gloss show nothing; from there on
+    // a stain is shaded matte, its colour only (r_fluidSkip 8: never)
+    Fluid_Vec4(p, FU_PARAMS, (r_fluidSkip->integer & 8) ? 0.0f : 0.03f, 0.0f, 0.0f, 0.0f);
     FBO_Bind(fbo);
     qglViewport(box[0], box[1], box[2], box[3]);
     qglScissor(r[0], r[1], r[2], r[3]);
@@ -1476,8 +1514,8 @@ static void Fluid_Stats(void) {
                 fluid.statMax = total;
             fluid.statFrames++;
             if (r_fluidStats->integer >= 2)
-                ri.Printf(PRINT_ALL, "fluidf: %.3f ms GPU: copy %.3f stains %.3f drops %.3f mist %.3f\n", total, pass[0],
-                          pass[1], pass[2], pass[3]);
+                ri.Printf(PRINT_ALL, "fluidf: %.3f ms GPU: copy %.3f stains %.3f (layer %.3f shade %.3f) drops %.3f mist %.3f\n",
+                          total, pass[0], pass[1] + pass[2], pass[1], pass[2], pass[3], pass[4]);
         }
     }
     fluid.statDrops += fluid.frameDrops;
@@ -1502,11 +1540,12 @@ static void Fluid_Stats(void) {
         fluid.statLast = now;
     } else if (now - fluid.statLast >= 1000 && fluid.statFrames) {
         ri.Printf(PRINT_ALL,
-                  "fluid: %.3f ms GPU (max %.3f; copy %.3f stains %.3f drops %.3f mist %.3f), quality %d, per frame %d drops %d "
-                  "mist %d wet (%d frames)\n",
+                  "fluid: %.3f ms GPU (max %.3f; copy %.3f stains %.3f (layer %.3f shade %.3f) drops %.3f mist %.3f), quality %d, "
+                  "per frame %d drops %d mist %d wet (%d frames)\n",
                   fluid.statSum / fluid.statFrames, fluid.statMax, fluid.statPass[0] / fluid.statFrames,
-                  fluid.statPass[1] / fluid.statFrames, fluid.statPass[2] / fluid.statFrames,
-                  fluid.statPass[3] / fluid.statFrames, fluid.frameQuality, fluid.statDrops / fluid.statFrames,
+                  (fluid.statPass[1] + fluid.statPass[2]) / fluid.statFrames, fluid.statPass[1] / fluid.statFrames,
+                  fluid.statPass[2] / fluid.statFrames, fluid.statPass[3] / fluid.statFrames,
+                  fluid.statPass[4] / fluid.statFrames, fluid.frameQuality, fluid.statDrops / fluid.statFrames,
                   fluid.statMist / fluid.statFrames, fluid.statWet / fluid.statFrames, fluid.statFrames);
         fluid.statSum = fluid.statMax = 0.0;
         Com_Memset(fluid.statPass, 0, sizeof(fluid.statPass));
@@ -1526,7 +1565,6 @@ void RB_FluidMidScene(void) {
     FBO_t* fbo = glState.currentFBO;
     ivec4_t box;
     mat4_t mvp;
-    qboolean timing;
     fluidPass_t wet, drops, mist;
     double t0;
 
@@ -1540,10 +1578,8 @@ void RB_FluidMidScene(void) {
 
     if (r_fluidStats->integer)
         Fluid_Stats();
-    timing = r_fluidStats->integer && fluid.timer[0][0];
-    if (timing) {
-        qglBeginQuery(GL_TIME_ELAPSED, fluid.timer[fluid.timerFrame % FLUID_TIMERS][0]);
-    }
+    fluid.timing = r_fluidStats->integer && fluid.timer[0][0];
+    Fluid_Timer(0);
 
     box[0] = backEnd.viewParms.viewportX;
     box[1] = backEnd.viewParms.viewportY;
@@ -1562,31 +1598,18 @@ void RB_FluidMidScene(void) {
     // and drops), depth to read while drawing into the scene's own (all);
     // whole, as reflections march across the screen; none when no blood
     // is on screen
-    if (wet.on || drops.on)
+    if ((wet.on && fluid.frameQuality) || drops.on)
         FBO_FastBlit(fbo, NULL, &fluid.copyFbo, NULL, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     if (wet.on || drops.on || mist.on)
         FBO_FastBlit(fbo, NULL, &fluid.copyFbo, NULL, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
 
-    if (timing) {
-        qglEndQuery(GL_TIME_ELAPSED);
-        qglBeginQuery(GL_TIME_ELAPSED, fluid.timer[fluid.timerFrame % FLUID_TIMERS][1]);
-    }
-    Fluid_DrawWet(fbo, box, mvp, &wet);
-    if (timing) {
-        qglEndQuery(GL_TIME_ELAPSED);
-        qglBeginQuery(GL_TIME_ELAPSED, fluid.timer[fluid.timerFrame % FLUID_TIMERS][2]);
-    }
+    Fluid_Timer(1);
+    Fluid_DrawWet(fbo, box, mvp, &wet);  // the timer goes to 2 inside
+    Fluid_Timer(3);
     Fluid_DrawDrops(fbo, box, mvp, &drops);
-    if (timing) {
-        qglEndQuery(GL_TIME_ELAPSED);
-        qglBeginQuery(GL_TIME_ELAPSED, fluid.timer[fluid.timerFrame % FLUID_TIMERS][3]);
-    }
+    Fluid_Timer(4);
     Fluid_DrawMist(fbo, box, mvp, &mist);
-
-    if (timing) {
-        qglEndQuery(GL_TIME_ELAPSED);
-        fluid.timerFrame++;
-    }
+    Fluid_Timer(FLUID_PASSES);
 
     FBO_Bind(fbo);
     GL_UseProgram(0);
