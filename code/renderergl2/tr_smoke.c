@@ -527,6 +527,8 @@ static struct {
     smokeBox_t boxes[SMOKE_BOXES];
     vec3_t frameVolMin, frameVolMax;
     qboolean frameVolEmpty;
+    vec3_t frameParticleMin, frameParticleMax;   // the puffs drawn this frame
+    qboolean frameParticleEmpty;
     int frameKeepMin[3], frameKeepMax[3];   // voxels still in a box SMOKE_BOX_FADE from now
     int quality;         // index into smokeQualities, -1 none
 
@@ -2152,6 +2154,7 @@ static void Smoke_BuildParticles(const trRefdef_t* refdef) {
         }
     }
 
+    ClearBounds(smoke.frameParticleMin, smoke.frameParticleMax);
     for (i = 0; i < smoke.numParticles; i++) {
         int idx = (first + i) % SMOKE_MAX_PARTICLES;
         const smokeParticle_t* p = &smoke.particles[idx];
@@ -2189,7 +2192,15 @@ static void Smoke_BuildParticles(const trRefdef_t* refdef) {
             continue;   // behind the camera
         dr->idx = idx;
         n++;
+        {
+            vec3_t lo, hi;
+            VectorSet(lo, dr->pos[0] - dr->radius, dr->pos[1] - dr->radius, dr->pos[2] - dr->radius);
+            VectorSet(hi, dr->pos[0] + dr->radius, dr->pos[1] + dr->radius, dr->pos[2] + dr->radius);
+            AddPointToBounds(lo, smoke.frameParticleMin, smoke.frameParticleMax);
+            AddPointToBounds(hi, smoke.frameParticleMin, smoke.frameParticleMax);
+        }
     }
+    smoke.frameParticleEmpty = n == 0;
 
     // back to front
     qsort(drawn, n, sizeof(drawn[0]), Smoke_SortDrawn);
@@ -2748,15 +2759,65 @@ static void Smoke_Composite(FBO_t* fbo, ivec4_t box, ivec4_t small, const smokeS
     Smoke_Mark(ST_UPSAMPLE);
 }
 
-static void Smoke_SetDlights(const smokeProgram_t* p) {
+/*
+The dynamic lights the smoke takes, SMOKE_MAX_DLIGHTS at most.  The scene can
+hold more (a rail beam alone is a row of up to eight), so they are ranked by
+what they give the smoke: brightness, and how far their sphere reaches into
+the box that holds it (mins/maxs; empty: any box).  The ones that cannot reach
+it are left out, which also spares the shaders' loop.  Near the cap the last
+ones fade with their rank's margin over the first one left out, the same soft
+knee as cg_lightFx, so a light crossing the cap does not pop in the smoke.
+*/
+static void Smoke_SetDlights(const smokeProgram_t* p, const vec3_t mins, const vec3_t maxs, qboolean bounded) {
     vec4_t dl[SMOKE_MAX_DLIGHTS], dc[SMOKE_MAX_DLIGHTS];
-    int i, numDl = 0;
+    float score[MAX_DLIGHTS];
+    int order[MAX_DLIGHTS];
+    int i, j, n = 0, numDl = 0;
+    float cut;
 
-    for (i = 0; i < backEnd.refdef.num_dlights && numDl < SMOKE_MAX_DLIGHTS; i++) {
+    for (i = 0; i < backEnd.refdef.num_dlights && i < MAX_DLIGHTS; i++) {
         const dlight_t* d = &backEnd.refdef.dlights[i];
+        float lum = MAX(d->color[0], MAX(d->color[1], d->color[2]));
+        float dist2 = 0.0f, r = d->radius * 1.2f;   // the shaders fade out by 1.1-1.2 r
+        float s;
+
+        if (lum <= 0.0f || d->radius <= 0.0f)
+            continue;
+        if (bounded) {
+            for (j = 0; j < 3; j++) {
+                float e = d->origin[j] < mins[j] ? mins[j] - d->origin[j] : d->origin[j] > maxs[j] ? d->origin[j] - maxs[j] : 0.0f;
+                dist2 += e * e;
+            }
+            if (dist2 >= r * r)
+                continue;
+        }
+        // light at the nearest smoke, as the shaders fall off (r^2 / d^2,
+        // flat inside 64 units), and how much of its sphere is left there
+        s = lum * d->radius * d->radius / MAX(dist2, 64.0f * 64.0f) * (1.0f - sqrt(dist2) / r);
+        // insertion by score, highest first
+        for (j = n; j > 0 && score[j - 1] < s; j--) {
+            score[j] = score[j - 1];
+            order[j] = order[j - 1];
+        }
+        score[j] = s;
+        order[j] = i;
+        n++;
+    }
+
+    cut = n > SMOKE_MAX_DLIGHTS ? score[SMOKE_MAX_DLIGHTS] : 0.0f;
+    for (i = 0; i < n && numDl < SMOKE_MAX_DLIGHTS; i++) {
+        const dlight_t* d = &backEnd.refdef.dlights[order[i]];
+        float f = 1.0f;
+
+        if (cut > 0.0f) {
+            f = Com_Clamp(0.0f, 1.0f, (score[i] / cut - 1.0f) / 0.6f);
+            f = f * f * (3.0f - 2.0f * f);
+            if (f <= 0.0f)
+                continue;
+        }
         VectorCopy(d->origin, dl[numDl]);
         dl[numDl][3] = d->radius;
-        VectorCopy(d->color, dc[numDl]);
+        VectorScale(d->color, f, dc[numDl]);
         dc[numDl][3] = 0.0f;
         numDl++;
     }
@@ -2905,7 +2966,7 @@ static void Smoke_DrawParticles(FBO_t* fbo, ivec4_t box) {
     Smoke_SetVec4(p, SU_DEPTHRECT, (float)divisor / glConfig.vidWidth, (float)divisor / glConfig.vidHeight, 0.0f, 0.0f);
     Smoke_SetVec4(p, SU_SMOKECOLOR, 0.78f, 0.77f, 0.75f, Com_Clamp(0.0f, 4.0f, r_smokeOpacity->value));
 
-    Smoke_SetDlights(p);
+    Smoke_SetDlights(p, smoke.frameParticleMin, smoke.frameParticleMax, !smoke.frameParticleEmpty);
     Smoke_SetInt(p, SU_NUMHEADS, smoke.midScene ? 0 : smoke.frameNumHeads);
     Smoke_SetVec4Array(p, SU_HEADS, smoke.frameHeads, smoke.frameNumHeads);
 
@@ -3150,7 +3211,7 @@ static void Smoke_LightVolume(const smokeLight_t* light) {
     Smoke_ApplyLight(p, light);
     Smoke_SetVec3(p, SU_VIEWORIGIN, backEnd.viewParms.or.origin);
     Smoke_SetVec4(p, SU_MARCHPARAMS, (float)sq->steps, 0.032f * Com_Clamp(0.0f, 4.0f, r_smokeOpacity->value), 0.0f, 0.0f);
-    Smoke_SetDlights(p);
+    Smoke_SetDlights(p, smoke.frameVolMin, smoke.frameVolMax, !smoke.frameVolEmpty);
     Smoke_SetInt(p, SU_NUMHEADS, smoke.frameNumHeads);
     Smoke_SetVec4Array(p, SU_HEADS, smoke.frameHeads, smoke.frameNumHeads);
     Smoke_BindTexture(STMU_SCALAR, GL_TEXTURE_3D, smoke.scalarTex[smoke.current]);

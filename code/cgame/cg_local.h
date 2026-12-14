@@ -2300,6 +2300,7 @@ void CG_LightFxPlayer(centity_t* cent, qboolean enemy, const byte* tint);
 void CG_AddLightFx(void);
 qboolean CG_LightFxFlash(const vec3_t origin, float radius, const float* color);
 qboolean CG_LightFxMissile(const vec3_t origin, float radius, const float* color);
+void CG_LightFxRailBeam(const vec3_t start, const vec3_t end, const float* railColor);
 void CG_LightFxTest_f(void);
 void CG_LightFxStats_f(void);
 

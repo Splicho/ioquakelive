@@ -39,6 +39,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // flash reads as a peak and the tone mapper rolls it off instead of clipping;
 // without r_hdr each colour is scaled down to fit, keeping its hue.
 //
+// Rail beams (cg_lightFxRailBeam): a row of point lights along the beam in
+// the shooter's rail colour, bright when it fires and fading with the beam
+// over cg_railTrailTime.
+//
 // cg_lightFx 0 (the default) leaves every light exactly as stock.
 
 #include "cg_local.h"
@@ -83,9 +87,37 @@ typedef struct {
     float score;
 } lfxOut_t;
 
-#define LFX_MAX_OUT (LFX_MAX_LIGHTS * 2 + MAX_CLIENTS + 64)
+/*
+A rail beam's light.  Dynamic lights are points, so the beam is a row of them
+at fixed places along it, close enough that their pools merge into an even
+band on the walls and floor beside it.  The places are set when it fires and
+never move, so nothing swims; the frame's ranking takes the ones nearest the
+view first when the budget is short.
+*/
+#define LFX_MAX_BEAMS 16
+#define LFX_BEAM_SAMPLES 8      // most lights for one beam
+#define LFX_BEAM_SPACING 224.0f // target distance between them
+
+typedef struct {
+    qboolean active;
+    qboolean hold; // lightfxtest: loop forever
+    int startTime;
+    float life;  // ms: the beam's visible life
+    float scale; // cvar product, taken when it fired
+    vec3_t start, dir;
+    float length;
+    int numSamples;
+    float radius;
+    vec3_t color; // rail colour, brightest channel 1
+    vec3_t hot;   // the colour of its first flash
+} lfxBeam_t;
+
+#define LFX_MAX_OUT (LFX_MAX_LIGHTS * 2 + MAX_CLIENTS + LFX_MAX_BEAMS * LFX_BEAM_SAMPLES + 64)
 
 static lfxLight_t lfx_lights[LFX_MAX_LIGHTS];
+static lfxBeam_t lfx_beams[LFX_MAX_BEAMS];
+static float lfx_cut;      // score of the budget's edge, eased (CG_LightFxFlush)
+static int lfx_cutTime;
 static lfxHalo_t lfx_halos[MAX_CLIENTS];
 static lfxOut_t lfx_out[LFX_MAX_OUT];
 static int lfx_numOut;
@@ -109,6 +141,7 @@ static vmCvar_t cg_lightFxPlayerRadius;
 static vmCvar_t cg_lightFxMax;
 static vmCvar_t cg_lightFxMuzzle;
 static vmCvar_t cg_lightFxMissile;
+static vmCvar_t cg_lightFxRailBeam;
 static qboolean lfx_registered;
 static int lfx_updateFrame = -1;
 static qboolean lfx_hdr;
@@ -162,6 +195,7 @@ static void CG_LightFxUpdateCvars(void) {
         trap_Cvar_Register(&cg_lightFxMax, "cg_lightFxMax", "16", CVAR_ARCHIVE);
         trap_Cvar_Register(&cg_lightFxMuzzle, "cg_lightFxMuzzle", "1", CVAR_ARCHIVE);
         trap_Cvar_Register(&cg_lightFxMissile, "cg_lightFxMissile", "1", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_lightFxRailBeam, "cg_lightFxRailBeam", "0", CVAR_ARCHIVE);
         lfx_registered = qtrue;
     }
     trap_Cvar_Update(&cg_lightFx);
@@ -181,6 +215,7 @@ static void CG_LightFxUpdateCvars(void) {
     trap_Cvar_Update(&cg_lightFxMax);
     trap_Cvar_Update(&cg_lightFxMuzzle);
     trap_Cvar_Update(&cg_lightFxMissile);
+    trap_Cvar_Update(&cg_lightFxRailBeam);
     // Peaks above 1 only make sense on a float framebuffer.
     lfx_hdr = cg_lightFxHdr.integer && trap_Cvar_VariableValue("r_hdr") != 0.0f;
     {
@@ -244,18 +279,51 @@ static int QDECL CG_LightFxOutCmp(const void* a, const void* b) {
     return d < 0 ? -1 : d > 0 ? 1 : 0;
 }
 
+/*
+Sends the best cg_lightFxMax lights of the frame.  A hard cut would pop: a
+light that slips under the edge goes from full to nothing in one frame, and
+two of about the same weight can swap every frame.  So the lights near the
+edge fade with how far they are above it (a soft knee), which reaches zero
+just where a light leaves, and the edge itself rises at once but falls back
+slowly when lights go, so the ones that were held down brighten smoothly.
+*/
+#define LFX_KNEE 0.6f     // lights 1.6 times the edge and above are full
+#define LFX_CUT_EASE 150.0f // ms
+
 static void CG_LightFxFlush(void) {
-    int i, n;
+    int i, n, max, dt;
+    float target;
 
     n = lfx_numOut;
+    max = cg_lightFxMax.integer > 0 ? cg_lightFxMax.integer : 0;
     if (n > 1) {
         qsort(lfx_out, n, sizeof(lfx_out[0]), CG_LightFxOutCmp);
     }
-    if (n > cg_lightFxMax.integer) {
-        n = cg_lightFxMax.integer;
+    target = n > max ? lfx_out[max].score : 0.0f;
+    dt = cg.time - lfx_cutTime;
+    lfx_cutTime = cg.time;
+    if (target >= lfx_cut || dt < 0 || dt > 1000) {
+        lfx_cut = target;
+    } else if (dt > 0) {
+        lfx_cut = target + (lfx_cut - target) * (float)exp(-dt / LFX_CUT_EASE);
+    }
+    if (n > max) {
+        n = max;
     }
     for (i = 0; i < n; i++) {
         lfxOut_t* o = &lfx_out[i];
+        float f = 1.0f;
+
+        if (lfx_cut > 0.0f) {
+            f = (o->score / lfx_cut - 1.0f) / LFX_KNEE;
+            if (f <= 0.0f) {
+                continue;
+            }
+            if (f < 1.0f) {
+                f = f * f * (3.0f - 2.0f * f);
+                VectorScale(o->color, f, o->color);
+            }
+        }
         trap_R_AddLightToScene(o->origin, o->radius, o->color[0], o->color[1], o->color[2]);
     }
     lfx_lastCount = n;
@@ -420,6 +488,158 @@ qboolean CG_LightFxImpact(int weapon, const vec3_t origin, const vec3_t dir, con
     VectorMA(origin, 14.0f, dir, org);
     CG_LightFxSpawn(p, org, typeScale * cg_lightFxExplosion.value);
     return qtrue;
+}
+
+static lfxBeam_t* CG_LightFxBeamAlloc(void) {
+    int i, oldest = 0;
+
+    for (i = 0; i < LFX_MAX_BEAMS; i++) {
+        if (!lfx_beams[i].active) {
+            return &lfx_beams[i];
+        }
+        if (lfx_beams[i].startTime < lfx_beams[oldest].startTime) {
+            oldest = i;
+        }
+    }
+    return &lfx_beams[oldest];
+}
+
+static void CG_LightFxBeamSet(lfxBeam_t* b, const vec3_t start, const vec3_t end, const float* railColor) {
+    float m, spacing;
+    int i;
+
+    VectorCopy(start, b->start);
+    VectorSubtract(end, start, b->dir);
+    b->length = VectorNormalize(b->dir);
+    b->numSamples = (int)ceil(b->length / LFX_BEAM_SPACING);
+    if (b->numSamples < 1) {
+        b->numSamples = 1;
+    } else if (b->numSamples > LFX_BEAM_SAMPLES) {
+        b->numSamples = LFX_BEAM_SAMPLES;
+    }
+    spacing = b->length / b->numSamples;
+    // Wide enough for the pools to overlap into one band, no wider: each
+    // dynamic light costs a pass over every surface it reaches.
+    b->radius = spacing * 1.3f;
+    if (b->radius < 150.0f) {
+        b->radius = 150.0f;
+    } else if (b->radius > 400.0f) {
+        b->radius = 400.0f;
+    }
+
+    VectorSet(b->color, 1.0f, 1.0f, 1.0f);
+    if (railColor) {
+        m = railColor[0];
+        if (railColor[1] > m) {
+            m = railColor[1];
+        }
+        if (railColor[2] > m) {
+            m = railColor[2];
+        }
+        if (m > 0.01f) {
+            VectorScale(railColor, 1.0f / m, b->color);
+        }
+    }
+    for (i = 0; i < 3; i++) {
+        b->hot[i] = 0.45f * b->color[i] + 0.55f;
+    }
+}
+
+/*
+Called from CG_RailTrail when a beam is drawn: start at the muzzle, end at
+the impact.  The impact keeps its own flash (CG_LightFxImpact).
+*/
+void CG_LightFxRailBeam(const vec3_t start, const vec3_t end, const float* railColor) {
+    lfxBeam_t* b;
+    float scale;
+
+    if (!CG_LightFxOn() || cg_lightFxRailBeam.value <= 0.0f) {
+        return;
+    }
+    scale = cg_lightFxRailBeam.value;
+    b = CG_LightFxBeamAlloc();
+    memset(b, 0, sizeof(*b));
+    b->active = qtrue;
+    b->startTime = cg.time;
+    // The beam's own life: LE_FADE_RGB over cg_railTrailTime.
+    b->life = cg_railTrailTime.value > 50.0f ? cg_railTrailTime.value : 50.0f;
+    b->scale = scale;
+    CG_LightFxBeamSet(b, start, end, railColor);
+}
+
+// distance from p to the segment of beam b
+static float CG_LightFxBeamDist(const lfxBeam_t* b, const vec3_t p) {
+    vec3_t d, q;
+    float t;
+
+    VectorSubtract(p, b->start, d);
+    t = DotProduct(d, b->dir);
+    if (t < 0.0f) {
+        t = 0.0f;
+    } else if (t > b->length) {
+        t = b->length;
+    }
+    VectorMA(b->start, t, b->dir, q);
+    return Distance(p, q);
+}
+
+/*
+A beam at its age: a hot flash as it fires that settles in a few frames to
+the body, which falls smoothly to nothing as the beam fades out (flat at the
+end, so the light goes with the beam instead of before or after it).
+*/
+static void CG_LightFxBeamShade(int index, float scale) {
+    const lfxBeam_t* b = &lfx_beams[index];
+    float u, body, flash, attack, level, radius;
+    vec3_t c, org;
+    int age, i, j, k;
+
+    age = cg.time - b->startTime;
+    if (b->hold) {
+        age = (int)(age % (int)b->life);
+        if (age < 0) {
+            age += (int)b->life;
+        }
+    }
+    u = age / b->life;
+    if (u > 1.0f) {
+        u = 1.0f;
+    }
+    body = (1.0f - u) * (1.0f - u) * (1.0f + 2.0f * u);
+    flash = (float)exp(-age / 45.0f);
+    attack = age < 16 ? 0.6f + 0.4f * (age / 16.0f) : 1.0f;
+    level = 0.55f * scale * b->scale * attack;
+    for (i = 0; i < 3; i++) {
+        c[i] = (b->color[i] * body * (1.0f - 0.5f * flash) + b->hot[i] * flash) * level;
+    }
+    // A touch wider while it flashes.
+    radius = b->radius * (0.8f + 0.2f * body + 0.15f * flash);
+
+    for (k = 0; k < b->numSamples; k++) {
+        vec3_t sc;
+        float crowd = 1.0f;
+
+        VectorMA(b->start, b->length * (k + 0.5f) / b->numSamples, b->dir, org);
+        // Equaliser: beams fired along the same path in quick succession
+        // share their light instead of stacking.
+        for (j = 0; !b->hold && j < LFX_MAX_BEAMS; j++) {
+            const lfxBeam_t* o = &lfx_beams[j];
+            float d, w, ou;
+
+            if (j == index || !o->active) {
+                continue;
+            }
+            d = CG_LightFxBeamDist(o, org);
+            if (d >= b->radius) {
+                continue;
+            }
+            ou = (cg.time - o->startTime) / o->life;
+            w = (1.0f - d / b->radius) * (1.0f - (ou < 1.0f ? ou : 1.0f));
+            crowd += w > 0.0f ? w : 0.0f;
+        }
+        VectorScale(c, 1.0f / (float)sqrt(crowd), sc);
+        CG_LightFxEmit(org, radius, sc, 1.8f);
+    }
 }
 
 /*
@@ -643,6 +863,25 @@ void CG_AddLightFx(void) {
         CG_LightFxShade(l, l->age, l->life, scale * l->scale / (float)sqrt(crowd));
     }
 
+    for (i = 0; i < LFX_MAX_BEAMS; i++) {
+        lfxBeam_t* b = &lfx_beams[i];
+        int age;
+
+        if (!b->active) {
+            continue;
+        }
+        age = cg.time - b->startTime;
+        if (!b->hold && (age < 0 || age >= b->life)) {
+            // Done, or a seek back in a demo.
+            b->active = qfalse;
+        }
+    }
+    for (i = 0; i < LFX_MAX_BEAMS; i++) {
+        if (lfx_beams[i].active) {
+            CG_LightFxBeamShade(i, scale);
+        }
+    }
+
     if (lfx_haloFrame == cg.clientFrame && lfx_numHalos > 0) {
         n = lfx_numHalos;
         qsort(lfx_halos, n, sizeof(lfx_halos[0]), CG_LightFxHaloCmp);
@@ -665,7 +904,9 @@ void CG_AddLightFx(void) {
 /*
 lightfxtest [count] [weapon]: puts count looping explosion lights in a ring
 where the view looks, to judge them and measure their cost (0 clears).
-weapon: rocket (default), grenade, plasma, rail, bfg.
+weapon: rocket (default), grenade, plasma, rail, bfg, or beam: count rail
+beams side by side from the view to where it looks, looping through their
+life with staggered phases (cg_lightFxRailBeam sets their level).
 */
 void CG_LightFxTest_f(void) {
     int i, n;
@@ -685,6 +926,8 @@ void CG_LightFxTest_f(void) {
         p = &lfx_rail;
     } else if (!Q_stricmp(arg, "bfg")) {
         p = &lfx_bfg;
+    } else if (!Q_stricmp(arg, "beam")) {
+        p = NULL;
     }
     for (i = 0; i < LFX_MAX_LIGHTS; i++) {
         if (lfx_lights[i].hold) {
@@ -692,8 +935,42 @@ void CG_LightFxTest_f(void) {
             lfx_lights[i].hold = qfalse;
         }
     }
+    for (i = 0; i < LFX_MAX_BEAMS; i++) {
+        if (lfx_beams[i].hold) {
+            lfx_beams[i].active = qfalse;
+            lfx_beams[i].hold = qfalse;
+        }
+    }
     if (n <= 0) {
         CG_Printf("lightfxtest: cleared\n");
+        return;
+    }
+    if (!p) {
+        static const float white[3] = {1.0f, 1.0f, 1.0f};
+        float life = cg_railTrailTime.value > 50.0f ? cg_railTrailTime.value : 50.0f;
+        const float* color = cg.snap ? cgs.clientinfo[cg.snap->ps.clientNum].color1 : white;
+
+        if (n > LFX_MAX_BEAMS) {
+            n = LFX_MAX_BEAMS;
+        }
+        for (i = 0; i < n; i++) {
+            lfxBeam_t* b = &lfx_beams[i];
+            vec3_t s;
+            float off = (i - (n - 1) * 0.5f) * 48.0f;
+
+            VectorMA(cg.refdef.vieworg, off, cg.refdef.viewaxis[1], s);
+            VectorMA(s, -8.0f, cg.refdef.viewaxis[2], s);
+            VectorMA(s, 4096.0f, cg.refdef.viewaxis[0], end);
+            CG_Trace(&tr, s, NULL, NULL, end, cg.snap ? cg.snap->ps.clientNum : -1, MASK_SOLID);
+            memset(b, 0, sizeof(*b));
+            b->active = qtrue;
+            b->hold = qtrue;
+            b->life = life;
+            b->scale = cg_lightFxRailBeam.value > 0.0f ? cg_lightFxRailBeam.value : 1.0f;
+            b->startTime = cg.time - (int)(i * life / n);
+            CG_LightFxBeamSet(b, s, tr.endpos, color);
+        }
+        CG_Printf("lightfxtest: %i rail beams (cg_lightFx %i)\n", n, cg_lightFx.integer);
         return;
     }
     if (n > LFX_MAX_LIGHTS) {
