@@ -49,6 +49,7 @@ static cgShockwave_t cg_waves[MAX_CG_SHOCKWAVES];
 
 static vmCvar_t cg_shockwave;
 static vmCvar_t cg_explosionShake;
+static vmCvar_t cg_explosionShakeMode;
 static qboolean cg_shockwaveRegistered;
 
 // The camera shake of a close blast (cg_explosionShake).
@@ -63,22 +64,36 @@ static void CG_ShockwaveRegister(void) {
     if (!cg_shockwaveRegistered) {
         trap_Cvar_Register(&cg_shockwave, "cg_shockwave", "1", CVAR_ARCHIVE);
         trap_Cvar_Register(&cg_explosionShake, "cg_explosionShake", "0", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_explosionShakeMode, "cg_explosionShakeMode", "2", CVAR_ARCHIVE);
         cg_shockwaveRegistered = qtrue;
     }
     trap_Cvar_Update(&cg_shockwave);
     trap_Cvar_Update(&cg_explosionShake);
+    trap_Cvar_Update(&cg_explosionShakeMode);
+}
+
+/*
+cg_explosionShake is the amount (degrees); cg_explosionShakeMode says where
+it applies, like the other effects: 0 nowhere, 1 always, 2 only while a demo
+plays.
+*/
+static qboolean CG_ExplosionShakeOn(void) {
+    if (cg_explosionShake.value <= 0.0f) {
+        return qfalse;
+    }
+    return (qboolean)(cg_explosionShakeMode.integer == 1 || (cg_explosionShakeMode.integer == 2 && cg.demoPlayback));
 }
 
 /*
 A blast close to the view shakes it a little: up to cg_explosionShake
-degrees right on top of it, nothing past 384 units.  Independent of
-r_shockwave.
+degrees right on top of it, nothing past 384 units, where
+cg_explosionShakeMode allows it.  Independent of r_shockwave.
 */
 static void CG_ShakeFromBlast(const vec3_t origin, float power) {
     float dist, f, amount;
     int age;
 
-    if (cg_explosionShake.value <= 0.0f) {
+    if (!CG_ExplosionShakeOn()) {
         return;
     }
     dist = Distance(origin, cg.refdef.vieworg);
@@ -107,7 +122,7 @@ void CG_ShockwaveShakeView(vec3_t angles) {
     float t, a, w;
     int age;
 
-    if (!cg_shake.duration || cg_explosionShake.value <= 0.0f) {
+    if (!cg_shake.duration || !CG_ExplosionShakeOn()) {
         return;
     }
     age = cg.time - cg_shake.startTime;

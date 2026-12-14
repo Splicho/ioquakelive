@@ -41,7 +41,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 //
 // Rail beams (cg_lightFxRailBeam): a row of point lights along the beam in
 // the shooter's rail colour, bright when it fires and fading with the beam
-// over cg_railTrailTime.
+// over cg_railTrailTime, or with the spiral's rings (cg_railStyle 2), which
+// last longer the farther they are from the muzzle.
 //
 // cg_lightFx 0 (the default) leaves every light exactly as stock.
 
@@ -102,7 +103,8 @@ typedef struct {
     qboolean active;
     qboolean hold; // lightfxtest: loop forever
     int startTime;
-    float life;  // ms: the beam's visible life
+    float life;  // ms: the beam's visible life (its core)
+    float ringNear, ringFar; // ms: life of the spiral's rings at the muzzle and at the end, 0 without them
     float scale; // lightfxtest level (live beams follow cg_lightFxRailBeam)
     vec3_t start, dir;
     float length;
@@ -439,30 +441,125 @@ static void CG_LightFxSoften(const float* in, vec3_t out) {
 
 /*
 The light of a muzzle flash (stock: 300 units of the weapon's flash colour,
-added from CG_AddPlayerWeapon).  Returns qtrue when it sent it.  It goes out
-at once instead of through the frame's ranking: the view weapon is added
-after CG_AddLightFx.
+added from CG_AddPlayerWeapon for the MUZZLE_FLASH_TIME the flash model
+shows, so it pops on and off; a red spike of a frame or two at full
+strength in slow motion).  Here it rises over a few ms, holds while the
+flash shows and then falls smoothly over LFX_MUZZLE_FALL, one per client.
+The flash's light goes out at once instead of through the frame's ranking:
+the view weapon is added after CG_AddLightFx.
 */
-qboolean CG_LightFxFlash(const vec3_t origin, float radius, const float* color) {
+#define LFX_MUZZLE_RISE 16.0f // ms from 30% to full
+#define LFX_MUZZLE_FALL 90.0f // ms from where the flash ends to nothing
+
+typedef struct {
+    qboolean active; // lit, or fading
+    qboolean on;     // the flash showed at the last call
+    int lastCall;    // cg.time of the last call
+    int onSince;     // cg.time the flash began
+    int offTime;     // cg.time of the last frame it showed
+    float floor;     // a new flash over a fading one starts from its level
+    float level;     // at the last call
+    float radius;    // taken while it shows
+    vec3_t color;    // the weapon's flash colour, taken while it shows
+} lfxMuzzle_t;
+
+static lfxMuzzle_t lfx_muzzles[MAX_CLIENTS];
+
+/*
+Whether a client's muzzle light is still fading after its flash: the
+weapon code keeps calling CG_LightFxMuzzle while it does.
+*/
+qboolean CG_LightFxMuzzleLive(int clientNum) {
+    const lfxMuzzle_t* m;
+    int age;
+
+    if (clientNum < 0 || clientNum >= MAX_CLIENTS || !CG_LightFxOn()) {
+        return qfalse;
+    }
+    m = &lfx_muzzles[clientNum];
+    if (!m->active) {
+        return qfalse;
+    }
+    if (m->on) {
+        return qtrue;
+    }
+    age = cg.time - m->offTime;
+    return (qboolean)(age >= 0 && age < LFX_MUZZLE_FALL);
+}
+
+/*
+on: the flash shows this frame (stock adds its light only then); off, the
+light fades, with the colour and radius it had then.  Returns qtrue when
+the stock light is not wanted.
+*/
+qboolean CG_LightFxMuzzle(int clientNum, const vec3_t origin, float radius, const float* color, qboolean on) {
+    lfxMuzzle_t* m;
+    float level, u;
     vec3_t c;
 
     if (!CG_LightFxOn()) {
         return qfalse;
     }
+    if (clientNum < 0 || clientNum >= MAX_CLIENTS) {
+        return qfalse;
+    }
+    m = &lfx_muzzles[clientNum];
     if (cg_lightFxMuzzle.value <= 0.0f) {
+        m->active = qfalse;
         return qtrue;
     }
-    CG_LightFxSoften(color, c);
+    if (m->active && cg.time < m->lastCall) {
+        // a seek back in a demo
+        m->active = qfalse;
+    }
+    if (on) {
+        if (!m->active || !m->on) {
+            m->floor = m->active ? m->level : 0.0f;
+            m->onSince = cg.time;
+        }
+        m->active = qtrue;
+        m->on = qtrue;
+        VectorCopy(color, m->color);
+        m->radius = radius;
+        u = (cg.time - m->onSince) / LFX_MUZZLE_RISE;
+        level = u >= 1.0f ? 1.0f : 0.3f + 0.7f * u;
+        if (level < m->floor) {
+            level = m->floor;
+        }
+    } else {
+        if (!m->active) {
+            return qtrue;
+        }
+        if (m->on) {
+            m->on = qfalse;
+            m->offTime = m->lastCall;
+        }
+        u = (cg.time - m->offTime) / LFX_MUZZLE_FALL;
+        if (u >= 1.0f) {
+            m->active = qfalse;
+            return qtrue;
+        }
+        // m->level is still the level of the last frame it showed
+        level = m->level * (1.0f - u) * (1.0f - u) * (1.0f + 2.0f * u);
+    }
+    m->lastCall = cg.time;
+    if (on) {
+        m->level = level;
+    }
+    if (level <= 0.0f) {
+        return qtrue;
+    }
+    CG_LightFxSoften(m->color, c);
     // A short, hot flash: smaller and dimmer than stock, which floods a
     // wall next to the shooter with flat colour.
-    VectorScale(c, 0.6f * cg_lightFxMuzzle.value * cg_lightFxIntensity.value, c);
+    VectorScale(c, 0.6f * cg_lightFxMuzzle.value * cg_lightFxIntensity.value * level, c);
     if (!lfx_hdr) {
-        float m = c[0] > c[1] ? (c[0] > c[2] ? c[0] : c[2]) : (c[1] > c[2] ? c[1] : c[2]);
-        if (m > 1.0f) {
-            VectorScale(c, 1.0f / m, c);
+        float mx = c[0] > c[1] ? (c[0] > c[2] ? c[0] : c[2]) : (c[1] > c[2] ? c[1] : c[2]);
+        if (mx > 1.0f) {
+            VectorScale(c, 1.0f / mx, c);
         }
     }
-    trap_R_AddLightToScene(origin, radius * 0.8f, c[0], c[1], c[2]);
+    trap_R_AddLightToScene(origin, m->radius * 0.8f * (0.7f + 0.3f * level), c[0], c[1], c[2]);
     return qtrue;
 }
 
@@ -650,10 +747,21 @@ static void CG_LightFxBeamSet(lfxBeam_t* b, const vec3_t start, const vec3_t end
 }
 
 /*
-Called from CG_RailTrail when a beam is drawn: start at the muzzle, end at
-the impact.  The impact keeps its own flash (CG_LightFxImpact).
+How long the beam shows at frac (0 at the muzzle, 1 at the end): its core,
+or the spiral's rings there when they outlast it.  frac 1 is the longest.
 */
-void CG_LightFxRailBeam(const vec3_t start, const vec3_t end, const float* railColor) {
+static float CG_LightFxBeamLife(const lfxBeam_t* b, float frac) {
+    float r = b->ringNear + (b->ringFar - b->ringNear) * frac;
+
+    return r > b->life ? r : b->life;
+}
+
+/*
+Called from CG_RailTrail when a beam is drawn: start at the muzzle, end at
+the impact.  The impact keeps its own flash (CG_LightFxImpact).  spiral:
+the trail also draws cg_railStyle 2 rings, which the light follows.
+*/
+void CG_LightFxRailBeam(const vec3_t start, const vec3_t end, const float* railColor, qboolean spiral) {
     lfxBeam_t* b;
 
     // kept even while cg_lightFxRailBeam is 0, so turning it on lights the
@@ -673,6 +781,13 @@ void CG_LightFxRailBeam(const vec3_t start, const vec3_t end, const float* railC
     b->life = cg_railTrailTime.value > 50.0f ? cg_railTrailTime.value : 50.0f;
     b->scale = 1.0f;
     CG_LightFxBeamSet(b, start, end, railColor);
+    if (spiral) {
+        // CG_RailTrail's rings: (i >> 1) + 600 ms, i counted from 20 units
+        // past the muzzle; they fade linearly, so the light's smooth fall
+        // over the same time ends with them.
+        b->ringNear = 600.0f;
+        b->ringFar = 600.0f + (b->length > 20.0f ? (b->length - 20.0f) * 0.5f : 0.0f);
+    }
 }
 
 // distance from p to the segment of beam b
@@ -698,36 +813,43 @@ end, so the light goes with the beam instead of before or after it).
 */
 static void CG_LightFxBeamShade(int index, float scale) {
     const lfxBeam_t* b = &lfx_beams[index];
-    float u, body, flash, attack, level, radius;
+    float u, body, flash, attack, level, radius, frac;
     vec3_t c, org;
-    int age, i, j, k;
+    int age, i, j, k, total;
 
     age = cg.time - b->startTime;
     if (b->hold) {
-        age = (int)(age % (int)b->life);
+        total = (int)CG_LightFxBeamLife(b, 1.0f);
+        age = (int)(age % total);
         if (age < 0) {
-            age += (int)b->life;
+            age += total;
         }
     }
-    u = age / b->life;
-    if (u > 1.0f) {
-        u = 1.0f;
-    }
-    body = (1.0f - u) * (1.0f - u) * (1.0f + 2.0f * u);
     flash = (float)exp(-age / 45.0f);
     attack = age < 16 ? 0.6f + 0.4f * (age / 16.0f) : 1.0f;
     level = 0.55f * scale * (b->hold ? b->scale : cg_lightFxRailBeam.value) * attack;
-    for (i = 0; i < 3; i++) {
-        c[i] = (b->color[i] * body * (1.0f - 0.5f * flash) + b->hot[i] * flash) * level;
-    }
-    // A touch wider while it flashes.
-    radius = b->radius * (0.8f + 0.2f * body + 0.15f * flash);
 
     for (k = 0; k < b->numSamples; k++) {
         vec3_t sc;
         float crowd = 1.0f;
 
-        VectorMA(b->start, b->length * (k + 0.5f) / b->numSamples, b->dir, org);
+        frac = (k + 0.5f) / b->numSamples;
+        // Each light fades with the part of the beam it sits on.
+        u = age / CG_LightFxBeamLife(b, frac);
+        if (u > 1.0f) {
+            u = 1.0f;
+        }
+        body = (1.0f - u) * (1.0f - u) * (1.0f + 2.0f * u);
+        if (body <= 0.0f && flash < 0.01f) {
+            continue;
+        }
+        for (i = 0; i < 3; i++) {
+            c[i] = (b->color[i] * body * (1.0f - 0.5f * flash) + b->hot[i] * flash) * level;
+        }
+        // A touch wider while it flashes.
+        radius = b->radius * (0.8f + 0.2f * body + 0.15f * flash);
+
+        VectorMA(b->start, b->length * frac, b->dir, org);
         // Equaliser: beams fired along the same path in quick succession
         // share their light instead of stacking.
         for (j = 0; !b->hold && j < LFX_MAX_BEAMS; j++) {
@@ -741,7 +863,7 @@ static void CG_LightFxBeamShade(int index, float scale) {
             if (d >= b->radius) {
                 continue;
             }
-            ou = (cg.time - o->startTime) / o->life;
+            ou = (cg.time - o->startTime) / CG_LightFxBeamLife(o, 1.0f);
             w = (1.0f - d / b->radius) * (1.0f - (ou < 1.0f ? ou : 1.0f));
             crowd += w > 0.0f ? w : 0.0f;
         }
@@ -979,7 +1101,7 @@ void CG_AddLightFx(void) {
             continue;
         }
         age = cg.time - b->startTime;
-        if (!b->hold && (age < 0 || age >= b->life)) {
+        if (!b->hold && (age < 0 || age >= CG_LightFxBeamLife(b, 1.0f))) {
             // Done, or a seek back in a demo.
             b->active = qfalse;
         }
