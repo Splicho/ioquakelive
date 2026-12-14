@@ -112,12 +112,17 @@ void CG_MakeLowPriorityEntity(localEntity_t* le) {
     le->lowPriority = qtrue;
 }
 
+extern localEntity_t* cg_fxUpdatingEntity;
+
 void CG_AddRefEntityFX(const refEntity_t* re) {
     if (cg_fxDebug.integer >= 4) {
         CG_FX_Log("FX: addRef type=%d model=%d shader=%d radius=%.1f origin=(%.1f %.1f %.1f) old=(%.1f %.1f %.1f)\n",
                    (int)re->reType, re->hModel, re->customShader, re->radius,
                    re->origin[0], re->origin[1], re->origin[2],
                    re->oldorigin[0], re->oldorigin[1], re->oldorigin[2]);
+    }
+    if (cg_fxUpdatingEntity && CG_EventFxOwnsScript(cg_fxUpdatingEntity->emitterScript) && CG_EventFxDrawRef(re)) {
+        return;
     }
     trap_R_AddRefEntityToScene(re);
 }
