@@ -22,7 +22,11 @@
 //   ambient/water/drip         born on the ceiling above water, dir down;
 //                              only where there is a roof within 640 units
 //   ambient/water/insect       born just above water
+//   ambient/water/ripple       born just above water: a drop that falls in
+//                              and leaves a ring (its /splash)
 //   ambient/slime              born just above slime
+//   ambient/slime/<colour>     instead, for slime whose shader name has
+//                              blue, red, yellow, purple or orange in it
 //      rate: per 64x64 units of surface
 //   ambient/underwater/bubble  born anywhere in the water around the camera
 //   ambient/underwater/speck
@@ -37,6 +41,10 @@
 //                              them). The sprite has the head to the right
 //                              and four frames of the swim cycle stacked.
 //                              rate: schools per 64x64x64 units of water
+//                              Fish flee from missiles in the water too, and
+//                              dash away from explosions in or on it
+//   ambient/underwater/blast   once where a missile explodes or a bullet
+//                              hits in the water (a burst of bubbles)
 //   ambient/outdoor/dust       born in the open air around the camera,
 //   ambient/outdoor/leaf       where the sky is straight above (not on maps
 //   ambient/outdoor/smoke      with a space sky)
@@ -52,7 +60,11 @@
 //      rate: per trigger
 //   ambient/hurt               born just above a trigger_hurt
 //   ambient/hurt/fog           instead, when the top of the trigger is in a
-//                              fog volume, where dark flies are lost
+//                              fog volume, where dark flies are lost; born
+//                              up to the top of the fog, most of them
+//                              around the camera, where fog lets them be seen
+//   ambient/hurt/dark          instead, when the top of the trigger is dark
+//                              (light grid): flies whose wings glint
 //      rate: per 64x64 of its footprint, counted from 64x64 up to 256x256
 //
 // cg_ambientWater, cg_ambientUnderwater, cg_ambientJumppads,
@@ -101,9 +113,22 @@ ambient/water/drip {
 		glow 0.6
 		fadeIn 0.2
 		lit 0.8
-		rate 0.05
+		rate 0.1
 		minPixels 1.2
 		minPixelsDim 0.5
+	}
+}
+
+// Now and then something touches the water: an unseen drop falls in from
+// just above it and leaves a ring (ambient/water/ripple/splash).
+ambient/water/ripple {
+	alpha 0
+	velocity2 -40
+	particle {
+		life 1
+		collide 1
+		rate 0.3
+		minPixels 0
 	}
 }
 
@@ -156,6 +181,95 @@ ambient/slime {
 		breeze 1
 		rate 0.3
 		minPixels 0
+	}
+}
+
+// Blue slime (troubledwaters' channels look like glowing water): a cold
+// blue haze over it, and a sparkle now and then.
+ambient/slime/blue {
+	shader ioqlZoneWisp
+	size 5 + 4*rand
+	color 0.3 0.5 1
+	alpha 0.1 + 0.05*rand
+	velocity0 3*crand
+	velocity1 3*crand
+	velocity2 6 + 6*rand
+	particle {
+		life 3 + 2*rand
+		endSize 16 + 10*rand
+		endColor 0.15 0.25 0.7
+		endAlpha 0
+		glow 0.85
+		endGlow 0.4
+		fadeIn 0.8
+		gravity -2
+		drag 0.4
+		turbulence 5
+		turbulenceFreq 0.6
+		breeze 1
+		rate 0.25
+		minPixels 0
+	}
+	shader ioqlZoneSpark
+	size 0.5 + 0.5*rand
+	color 0.55 0.75 1
+	alpha 1.5
+	velocity2 4 + 6*rand
+	particle {
+		life 1 + rand
+		endAlpha 0
+		glow 1
+		twinkle 0.8
+		twinkleFreq 8
+		gravity -4
+		fadeIn 0.2
+		rate 0.25
+		minPixels 1.4
+		minPixelsDim 0.5
+	}
+}
+
+// Red slime: a dark red glow rising off it.
+ambient/slime/red {
+	shader ioqlZoneWisp
+	size 5 + 4*rand
+	color 1 0.22 0.12
+	alpha 0.1 + 0.05*rand
+	velocity0 3*crand
+	velocity1 3*crand
+	velocity2 6 + 6*rand
+	particle {
+		life 3 + 2*rand
+		endSize 16 + 10*rand
+		endColor 0.5 0.06 0.03
+		endAlpha 0
+		glow 0.85
+		endGlow 0.4
+		fadeIn 0.8
+		gravity -2
+		drag 0.4
+		turbulence 5
+		turbulenceFreq 0.6
+		breeze 1
+		rate 0.25
+		minPixels 0
+	}
+	shader ioqlZoneSpark
+	size 0.5 + 0.5*rand
+	color 1 0.45 0.25
+	alpha 1.5
+	velocity2 4 + 6*rand
+	particle {
+		life 1 + rand
+		endAlpha 0
+		glow 1
+		twinkle 0.8
+		twinkleFreq 8
+		gravity -4
+		fadeIn 0.2
+		rate 0.25
+		minPixels 1.4
+		minPixelsDim 0.5
 	}
 }
 
@@ -229,6 +343,70 @@ ambient/underwater/bubble/splash {
 	particle {
 		life 1
 		endSize 7
+		endAlpha 0
+		alphaCurve 0.7
+		flat 1
+		glow 0.7
+		lit 0.8
+		collide 0
+		minPixels 0
+	}
+}
+
+// The ring an unseen drop leaves (ambient/water/ripple).
+ambient/water/ripple/splash {
+	shader ioqlZoneRipple
+	size 1
+	color 0.75 0.85 0.95
+	alpha 0.6
+	particle {
+		life 1.4
+		endSize 14
+		endAlpha 0
+		alphaCurve 0.7
+		flat 1
+		glow 0.7
+		lit 0.8
+		collide 0
+		minPixels 0
+	}
+}
+
+// Something exploded in the water: a burst of bubbles that rise to the
+// surface (and leave rings there).
+ambient/underwater/blast {
+	shader ioqlZoneBubble
+	color 0.85 0.95 1
+	alpha 1.2
+	repeat 28 {
+		size 0.6 + 2.2*rand*rand
+		velocity0 110*crand
+		velocity1 110*crand
+		velocity2 30 + 90*rand
+		particle {
+			life 4 + 2*rand
+			gravity -30
+			drag 2
+			drift 5
+			driftFreq 2 + rand
+			glow 0.7
+			lit 0.7
+			fadeIn 0.05
+			collide 2
+			minPixels 1
+			minPixelsDim 1
+		}
+	}
+}
+
+ambient/underwater/blast/splash {
+	shader ioqlZoneRipple
+	size 0.8
+	color 0.8 0.9 1
+	alpha 0.6
+	particle {
+		life 1
+		endSize 9
 		endAlpha 0
 		alphaCurve 0.7
 		flat 1
@@ -354,12 +532,13 @@ ambient/teleporter/exit {
 	}
 }
 
-// Flies buzzing over pits and spikes. Not quite black, so that the wings
-// catch some light, and kept a little bigger far away to stay readable.
+// Flies buzzing over pits and spikes: dark bodies, and wings that catch
+// the light of the place and glint as they turn, which is what makes them
+// out against a dark floor; kept a little bigger far away.
 ambient/hurt {
-	shader ioqlZoneFly
-	size 0.55 + 0.25*rand
-	color 0.12 0.11 0.09
+	shader ioqlZoneFlyGlint
+	size 0.6 + 0.3*rand
+	color 0.3 0.28 0.24
 	alpha 1
 	velocity0 30*crand
 	velocity1 30*crand
@@ -374,26 +553,59 @@ ambient/hurt {
 		turbulenceZ 0.6
 		drag 3
 		spin 4*crand
+		twinkle 0.8
+		twinkleFreq 6 + 6*rand
 		lit 1
-		rate 0.5
-		minPixels 2
+		rate 1.5
+		minPixels 2.5
+		minPixelsDim 0.3
+	}
+}
+
+// Over a dark pit the same flies are lost in the dark: here their wings
+// catch what light there is and glint as they turn.
+ambient/hurt/dark {
+	shader ioqlZoneFlyGlint
+	size 0.6 + 0.3*rand
+	color 0.75 0.8 0.9
+	alpha 1
+	velocity0 30*crand
+	velocity1 30*crand
+	velocity2 15*crand
+	particle {
+		life 3 + 4*rand
+		glow 0
+		fadeIn 0.4
+		fadeOut 0.6
+		turbulence 520
+		turbulenceFreq 3 + 3*rand
+		turbulenceZ 0.6
+		drag 3
+		spin 4*crand
+		twinkle 1
+		twinkleFreq 6 + 6*rand
+		lit 0.25
+		rate 1.5
+		minPixels 3
 		minPixelsDim 0.3
 	}
 }
 
 // Over a pit filled with fog, where flies would be lost: embers rising out
-// of the glow.
+// of the glow, big and bright enough to show through it, born up through
+// the fog and mostly around the camera.
 ambient/hurt/fog {
-	size 0.9 + 0.9*rand
-	color 1 0.55 0.15
-	alpha 2.5
+	size 1.4 + 1.2*rand
+	color 1 0.62 0.2
+	alpha 4
 	velocity0 10*crand
 	velocity1 10*crand
 	velocity2 20 + 30*rand
 	particle {
-		life 2.5 + 2.5*rand
-		endColor 0.9 0.15 0.02
+		life 3 + 3*rand
+		endColor 1 0.2 0.04
 		endAlpha 0
+		alphaCurve 0.6
 		glow 1
 		flicker 0.3
 		flickerFreq 15
@@ -404,9 +616,9 @@ ambient/hurt/fog {
 		turbulenceZ 0.5
 		stretch 0.015
 		fadeIn 0.2
-		rate 1.2
-		minPixels 2.5
-		minPixelsDim 0.5
+		rate 2
+		minPixels 3.5
+		minPixelsDim 0.3
 	}
 }
 
