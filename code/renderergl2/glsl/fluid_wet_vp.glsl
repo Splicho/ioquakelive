@@ -5,7 +5,13 @@
 uniform sampler2D u_Data;   // 5 texels per film, see R_FluidAddEntity
 uniform int u_First;
 
-flat out int var_Id;
+// the film's data, read here once instead of in every fragment
+flat out vec4 var_Center;   // centre, dryness
+flat out vec4 var_U;        // u half extent, uv offset u
+flat out vec4 var_V;        // v half extent, uv offset v
+flat out vec4 var_Normal;   // normal, wetness
+flat out vec4 var_Tex;      // uv scale, thickness, run drain
+flat out vec2 var_Len2;     // squared lengths of u and v
 
 void main()
 {
@@ -26,7 +32,20 @@ void main()
 	else if (corner == 4) c = vec2( 1.0,  1.0);
 	else                  c = vec2(-1.0,  1.0);
 
+	var_Center = d0;
+	var_U = d1;
+	var_V = d2;
+	var_Normal = d3;
+	var_Tex = d4;
+	var_Len2 = vec2(dot(d1.xyz, d1.xyz), dot(d2.xyz, d2.xyz));
+
 	vec3 world = d0.xyz + c.x * d1.xyz * 1.04 + c.y * d2.xyz * 1.04 + d3.xyz * 2.5;
-	var_Id = id;
 	gl_Position = u_MVP * vec4(world, 1.0);
+
+	// a stain less than about 1.5 pixels across adds nothing that shows:
+	// its quad goes off screen, no fragment runs
+	float r = sqrt(var_Len2.x + var_Len2.y);
+	float w = dot(d0.xyz - u_ViewOrigin, u_ViewForward);
+	if (w > r + 4.0 && 2.0 * r * u_Rect.w * 0.5 / (w * u_Tan.y) < 1.5)
+		gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }
