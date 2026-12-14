@@ -4164,6 +4164,7 @@ void CG_DrawActive(stereoFrame_t stereoView) {
 	trap_R_ApplyBloom();
 
 	CG_Draw2D(stereoView);
+	CG_DirectorDraw2D();
 
 	if (!cg.renderingThirdPerson) {
 		CG_DrawFullScreenColor();

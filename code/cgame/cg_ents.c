@@ -1249,6 +1249,20 @@ static void CG_CalcEntityLerpPositions(centity_t* cent) {
     }
 }
 
+/*
+Tooling: where an entity is drawn this frame, for the demo camera director,
+which places the camera before the packet entities are added.
+*/
+void CG_DirectorLerpEntity(centity_t* cent) {
+    if (cg.nextSnap && cg.nextSnap->serverTime != cg.snap->serverTime) {
+        cg.frameInterpolation = ((float)(cg.time - cg.snap->serverTime) + cg.timeFraction) /
+                                (cg.nextSnap->serverTime - cg.snap->serverTime);
+    } else {
+        cg.frameInterpolation = 0;
+    }
+    CG_CalcEntityLerpPositions(cent);
+}
+
 static void CG_TeamBase(centity_t* cent) {
     refEntity_t model;
     vec3_t angles;

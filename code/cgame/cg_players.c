@@ -2426,7 +2426,10 @@ void CG_Player(centity_t* cent) {
     }
 
     renderfx = 0;
-    if (cent->currentState.number == cg.snap->ps.clientNum) {
+    if (CG_DirectorHidesClient(clientNum)) {
+        /* Tooling: the director looks through this player's eyes. */
+        renderfx = RF_THIRD_PERSON;
+    } else if (cent->currentState.number == cg.snap->ps.clientNum) {
         if (!cg.renderingThirdPerson) {
             renderfx = RF_THIRD_PERSON;
         } else {

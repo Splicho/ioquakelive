@@ -1304,7 +1304,12 @@ static void CL_DemoSeek(int pos) {
 void CL_DemoSeekApply(void) {
 	int target, ahead;
 
-	if (!clc.demoplaying || clc.state != CA_ACTIVE || cl_timedemo->integer) {
+	if (!clc.demoplaying || clc.state != CA_ACTIVE) {
+		return;
+	}
+	if (cl_timedemo->integer) {
+		/* Tooling: keep the position current so scans can log demo times. */
+		Cvar_Set("cl_demoPos", va("%d", CL_DemoPos()));
 		return;
 	}
 	if (demoSeekTarget < 0 && demoPauses && !cl_freezeDemo->integer
@@ -3172,14 +3177,21 @@ void CL_Frame(int msec) {
     // time and is the same at any of these.
     if (CL_VideoRecording() && cl_videoFrameRate->integer && msec) {
         if (clc.state == CA_ACTIVE || cl_forceavidemo->integer) {
-            float fps = MIN(cl_videoFrameRate->value * com_timescale->value, 1000.0f);
-            float frameDuration = MAX(1000.0f / fps, 1.0f) + clc.aviVideoFrameRemainder;
+            /* Tooling: each video frame is 1/fps of demo time scaled by timescale,
+               so lowering timescale while recording gives slow motion. */
+            float fps = MIN(cl_videoFrameRate->value, 1000.0f);
+            float frameDuration = MAX(1000.0f / fps * com_timescale->value, 0.05f) + clc.aviVideoFrameRemainder;
 
             CL_TakeVideoFrame();
 
             msec = (int)frameDuration;
             clc.aviVideoFrameRemainder = frameDuration - msec;
+            /* Tooling: game time this video frame stands for, in ms, so the demo
+               camera director can run a clock while the demo is frozen. */
+            Cvar_Set("cl_frameMsec", va("%.4f", 1000.0f / fps * com_timescale->value));
         }
+    } else if (clc.demoplaying) {
+        Cvar_Set("cl_frameMsec", va("%d", msec));
     }
 
     if (cl_autoRecordDemo->integer) {
@@ -3973,6 +3985,7 @@ void CL_Init(void) {
     Cvar_Get("cl_demoLength", "0", CVAR_ROM);
     Cvar_Get("cl_demoPos", "0", CVAR_ROM);
     Cvar_Get("cl_demoPrewarming", "0", CVAR_ROM | CVAR_TEMP);
+    Cvar_Get("cl_frameMsec", "0", CVAR_ROM);
     Cvar_Get("cl_demoMarks", "", CVAR_ROM);
     Cvar_Get("cl_demoFrags", "", CVAR_ROM);
     Cvar_Get("cl_demoPauses", "", CVAR_ROM);

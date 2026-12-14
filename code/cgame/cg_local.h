@@ -204,6 +204,7 @@ typedef struct centity_s {
 
     vec3_t lerpOrigin;
     vec3_t lerpAngles;
+    qboolean demoLogged; /* tooling: missile launch already logged */
 } centity_t;
 
 typedef struct markPoly_s {
@@ -2367,6 +2368,21 @@ void trap_Cvar_Update(vmCvar_t* vmCvar);
 void trap_Cvar_Set(const char* var_name, const char* value);
 void trap_Cvar_VariableStringBuffer(const char* var_name, char* buffer, int bufsize);
 float trap_Cvar_VariableValue(const char* var_name);
+
+/* cg_demolog.c (tooling) */
+void CG_DemoLogSnapshot(void);
+void CG_DemoLogEvent(centity_t* cent, int event, const vec3_t position);
+void CG_DemoLogClients(void);
+
+/* cg_director.c (tooling) */
+qboolean CG_DirectorActive(void);
+qboolean CG_DirectorThirdPerson(void);
+void CG_DirectorView(void);
+void CG_DirectorDraw2D(void);
+void CG_Director_f(void);
+qboolean CG_DirectorHidesClient(int clientNum);
+int CG_DirectorListener(int fallback);
+void CG_DirectorLerpEntity(centity_t* cent);
 
 int trap_Argc(void);
 void trap_Argv(int n, char* buffer, int bufferLength);
