@@ -2514,6 +2514,9 @@ void CG_Player(centity_t* cent) {
 
     CG_AddRefEntityWithPowerups(&torso, &cent->currentState, ci->team);
     CG_AddEnemyOutline(&torso, cent, enemy);
+    if (!(renderfx & RF_THIRD_PERSON)) {
+        CG_LightFxPlayer(cent, enemy, torso.shaderRGBA);
+    }
 
     if (cent->currentState.eFlags & EF_KAMIKAZE) {
         memset(&skull, 0, sizeof(skull));

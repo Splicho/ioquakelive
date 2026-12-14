@@ -890,7 +890,7 @@ static void CG_Missile(centity_t* cent) {
     if (weapon->missileTrailFunc) {
         weapon->missileTrailFunc(cent, weapon);
     }
-    if (weapon->missileDlight) {
+    if (weapon->missileDlight && !CG_LightFxMissile(cent->lerpOrigin, weapon->missileDlight, weapon->missileDlightColor)) {
         CG_AddEffectLight(cent->lerpOrigin, weapon->missileDlight,
                                weapon->missileDlightColor[0], weapon->missileDlightColor[1], weapon->missileDlightColor[2]);
     }
