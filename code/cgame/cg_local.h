@@ -246,7 +246,9 @@ typedef enum {
     LEF_ALREADY_ADDED_FX = 0x0080,
     LEF_GORE_MIST = 0x0100,
     LEF_GORE_METAL = 0x0200,
-    LEF_GORE_EYE = 0x0400
+    LEF_GORE_EYE = 0x0400,
+    LEF_GORE_ROLL = 0x0800,   // FX-17: a chunk rolling or sliding on the floor
+    LEF_GORE_WATER = 0x1000   // FX-17: a chunk sinking in water
 } leFlag_t;
 
 typedef enum {
@@ -1748,6 +1750,7 @@ extern vmCvar_t cg_goreMask;
 extern vmCvar_t cg_goreMarkTime;
 extern vmCvar_t cg_goreRun;
 extern vmCvar_t cg_goreWater;
+extern vmCvar_t cg_goreQuality;
 extern vmCvar_t cg_gibSparksColor;
 extern vmCvar_t cg_gibSparksHighlight;
 extern vmCvar_t cg_gibFloatingVelocity;
@@ -2287,6 +2290,18 @@ void CG_GoreWaterPuff(const vec3_t p, const vec3_t vel, float amount, float ligh
 qboolean CG_GoreWaterEntry(const vec3_t from, const vec3_t to, vec3_t surface);
 qboolean CG_GoreUnderWater(const vec3_t p);
 void CG_AddGoreStains(void);
+void CG_GoreFluidMark(const vec3_t origin, const vec3_t normal, float radius, int kind);
+
+// cg_gorefluid.c
+qboolean CG_GoreFluidOn(void);
+void CG_GoreFluidClear(void);
+void CG_GoreFluidSpawn(const vec3_t origin, const vec3_t velocity, float radius, int kind, float light, int markKind,
+                       int startTime);
+void CG_AddGoreFluid(void);
+void CG_GoreFluidMist(const vec3_t origin, float radius, float density, float light, float age, int seed, qboolean water);
+void CG_GoreFluidWet(qhandle_t shader, const vec3_t origin, const vec3_t normal, const vec3_t u, const vec3_t v,
+                     const float* uvOffset, const float* uvScale, float wetness, float thickness, float dryness,
+                     float drain);
 
 // cg_shockwave.c
 void CG_ShockwaveImpact(int weapon, const vec3_t origin, const vec3_t dir);

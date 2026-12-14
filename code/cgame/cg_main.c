@@ -253,6 +253,7 @@ vmCvar_t cg_goreMask;
 vmCvar_t cg_goreMarkTime;
 vmCvar_t cg_goreRun;
 vmCvar_t cg_goreWater;
+vmCvar_t cg_goreQuality;
 vmCvar_t cg_gibSparksColor;
 vmCvar_t cg_gibSparksHighlight;
 vmCvar_t cg_gibFloatingVelocity;
@@ -660,6 +661,7 @@ static cvarTable_t cvarTable[] = {
     {&cg_goreMarkTime, "cg_goreMarkTime", "0", CVAR_ARCHIVE},
     {&cg_goreRun, "cg_goreRun", "0", CVAR_ARCHIVE},
     {&cg_goreWater, "cg_goreWater", "0", CVAR_ARCHIVE},
+    {&cg_goreQuality, "cg_goreQuality", "1", CVAR_ARCHIVE},
     {&cg_gibSparksColor, "cg_gibSparksColor", "", CVAR_ARCHIVE},
     {&cg_gibSparksHighlight, "cg_gibSparksHighlight", "", CVAR_ARCHIVE},
     {&cg_gibFloatingVelocity, "cg_gibFloatingVelocity", "125", CVAR_ARCHIVE},

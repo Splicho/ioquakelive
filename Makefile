@@ -1462,6 +1462,7 @@ Q3R2OBJ = \
   $(B)/renderergl2/tr_shader.o \
   $(B)/renderergl2/tr_shadows.o \
   $(B)/renderergl2/tr_smoke.o \
+  $(B)/renderergl2/tr_fluid.o \
   $(B)/renderergl2/tr_sky.o \
   $(B)/renderergl2/tr_ssr.o \
   $(B)/renderergl2/tr_sunshafts.o \
@@ -1499,6 +1500,16 @@ Q3R2STRINGOBJ = \
   $(B)/renderergl2/glsl/shadowfill_vp.o \
   $(B)/renderergl2/glsl/shadowmask_fp.o \
   $(B)/renderergl2/glsl/shadowmask_vp.o \
+  $(B)/renderergl2/glsl/fluid_common_fp.o \
+  $(B)/renderergl2/glsl/fluid_composite_fp.o \
+  $(B)/renderergl2/glsl/fluid_drop_fp.o \
+  $(B)/renderergl2/glsl/fluid_drop_vp.o \
+  $(B)/renderergl2/glsl/fluid_mist_fp.o \
+  $(B)/renderergl2/glsl/fluid_mist_vp.o \
+  $(B)/renderergl2/glsl/fluid_smooth_fp.o \
+  $(B)/renderergl2/glsl/fluid_stain_fp.o \
+  $(B)/renderergl2/glsl/fluid_wet_fp.o \
+  $(B)/renderergl2/glsl/fluid_wet_vp.o \
   $(B)/renderergl2/glsl/smoke_composite_fp.o \
   $(B)/renderergl2/glsl/smoke_fullscreen_vp.o \
   $(B)/renderergl2/glsl/smoke_march_fp.o \
@@ -1960,6 +1971,7 @@ Q3CGOBJ_ = \
   $(B)/$(BASEGAME)/cgame/cg_director.o \
   $(B)/$(BASEGAME)/cgame/cg_effects.o \
   $(B)/$(BASEGAME)/cgame/cg_gorestain.o \
+  $(B)/$(BASEGAME)/cgame/cg_gorefluid.o \
   $(B)/$(BASEGAME)/cgame/cg_shockwave.o \
   $(B)/$(BASEGAME)/cgame/cg_lightfx.o \
   $(B)/$(BASEGAME)/cgame/cg_eventfx.o \

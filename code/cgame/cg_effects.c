@@ -1019,6 +1019,8 @@ static void CG_DeathEffect(vec3_t org) {
 #define GIB_VELOCITY 250
 #define GIB_JUMP 250
 
+static qhandle_t CG_GoreCorpseShader(void);
+
 static void CG_LaunchGib(vec3_t origin, vec3_t velocity, qhandle_t hModel) {
     localEntity_t* le;
     refEntity_t* re;
@@ -1043,6 +1045,11 @@ static void CG_LaunchGib(vec3_t origin, vec3_t velocity, qhandle_t hModel) {
 
     le->leBounceSoundType = LEBS_BLOOD;
     le->leMarkType = LEMT_BLOOD;
+
+    /* FX-17: with liquid gore the parts are pieces of the same dark corpse */
+    if (CG_GoreFluidOn()) {
+        re->customShader = CG_GoreCorpseShader();
+    }
 }
 
 static void CG_GibPlayerBodyParts(vec3_t playerOrigin) {
@@ -1250,11 +1257,19 @@ typedef struct {
     qhandle_t flesh[2];
     qhandle_t shard;
     qhandle_t bolt;
+    qhandle_t chunks[4];  // FX-17: broken pieces of the dark corpse
+    qhandle_t corpse;
 } goreMedia_t;
 
 static goreMedia_t goreMedia;
 
+static qhandle_t CG_GoreCorpseShader(void) {
+    return goreMedia.corpse;
+}
+
 void CG_RegisterGore(void) {
+    int i;
+
     memset(&goreMedia, 0, sizeof(goreMedia));
 
     goreMedia.mist = trap_R_RegisterShader("gore/mist");
@@ -1266,6 +1281,10 @@ void CG_RegisterGore(void) {
     goreMedia.flesh[1] = trap_R_RegisterModel("models/gore/flesh2.md3");
     goreMedia.shard = trap_R_RegisterModel("models/gore/shard.md3");
     goreMedia.bolt = trap_R_RegisterModel("models/gore/bolt.md3");
+    for (i = 0; i < 4; i++) {
+        goreMedia.chunks[i] = trap_R_RegisterModel(va("models/gore/chunk%d.md3", i + 1));
+    }
+    goreMedia.corpse = trap_R_RegisterShader("models/gore/corpse");
     CG_GoreStainRegister();
 }
 
@@ -1317,6 +1336,12 @@ static localEntity_t* CG_GoreBlood(const vec3_t origin, const vec3_t velocity, f
     localEntity_t* le;
     refEntity_t* re;
 
+    if (!mist && CG_GoreFluidOn()) {
+        /* FX-17: a liquid drop; the sprite radius is the drop's look, the liquid one its size */
+        CG_GoreFluidSpawn(origin, velocity, radius * 0.38f, FLUID_DROP, light, mark ? GORE_STAIN_DROP : -1, startTime);
+        return NULL;
+    }
+
     le = CG_AllocLocalEntity();
     re = &le->refEntity;
 
@@ -1347,6 +1372,13 @@ static localEntity_t* CG_GoreBlood(const vec3_t origin, const vec3_t velocity, f
     re->shaderRGBA[3] = (byte)(255 * alpha);
 
     return le;
+}
+
+static void CG_GoreMark(const vec3_t origin, const vec3_t normal, float radius, int kind);
+
+/* A stain where liquid blood (cg_gorefluid.c) lands. */
+void CG_GoreFluidMark(const vec3_t origin, const vec3_t normal, float radius, int kind) {
+    CG_GoreMark(origin, normal, radius, kind);
 }
 
 /* kind: GORE_STAIN_DROP, _CHUNK or _POOL; how it stains, runs and drips is in cg_gorestain.c */
@@ -1461,6 +1493,12 @@ void CG_AddGoreBlood(localEntity_t* le) {
         re->origin[2] -= 12.0f * age * age;
         re->radius = le->radius * (1.0f + 1.6f * c);
         alpha = le->color[3] * (1.0f - c) * (1.0f - c);
+        if (CG_GoreFluidOn()) {
+            /* FX-17: a lit volume instead of a sprite */
+            CG_GoreFluidMist(re->origin, re->radius, alpha * 0.3f * (1.0f - c), le->color[0], age,
+                             le->startTime ^ (int)(le->radius * 97.0f), qfalse);
+            return;
+        }
     } else {
         vec3_t surface;
         int what = -1;
@@ -1551,16 +1589,158 @@ static void CG_GoreChunkTrail(localEntity_t* le) {
     }
 }
 
+/* FX-17: a soft contact shadow under a chunk, fainter and wider with height. */
+static void CG_GoreChunkShadow(const localEntity_t* le) {
+    vec3_t end;
+    trace_t tr;
+    float a;
+
+    if (!cgs.media.shadowMarkShader) {
+        return;
+    }
+    VectorCopy(le->refEntity.origin, end);
+    end[2] -= 96.0f;
+    CG_Trace(&tr, le->refEntity.origin, NULL, NULL, end, -1, CONTENTS_SOLID);
+    if (tr.fraction == 1.0f || tr.startsolid || tr.plane.normal[2] < 0.5f) {
+        return;
+    }
+    a = 0.55f * (float)pow(1.0f - tr.fraction, 1.5f);
+    if (le->endTime - cg.time < GORE_FADE_TIME) {
+        a *= (float)(le->endTime - cg.time) / GORE_FADE_TIME;
+    }
+    if (a < 0.02f) {
+        return;
+    }
+    CG_ImpactMark(cgs.media.shadowMarkShader, tr.endpos, tr.plane.normal, 0.0f, a, a, a, 1.0f, qfalse,
+                  le->radius * (4.5f + tr.fraction * 96.0f * 0.08f), qtrue);
+}
+
+/*
+FX-17: a chunk that landed with speed rolls (and slides) on, slowing down,
+leaving a smear of blood; past an edge it falls again.
+*/
+static void CG_GoreChunkRoll(localEntity_t* le) {
+    refEntity_t* re = &le->refEntity;
+    vec3_t vel, newOrigin, mins, maxs, a, b;
+    trace_t tr;
+    float dt, speed, box = 1.5f * le->radius, travel;
+
+    dt = cg.frametime * 0.001f;
+    VectorCopy(le->pos.trDelta, vel);
+    vel[2] = 0.0f;
+    speed = VectorNormalize(vel);
+    speed -= (le->leFlags & LEF_GORE_METAL ? 260.0f : 160.0f) * dt;
+    if (speed < 10.0f) {
+        le->leFlags &= ~LEF_GORE_ROLL;
+        le->pos.trType = TR_STATIONARY;
+        le->angles.trType = TR_STATIONARY;
+        VectorCopy(re->origin, le->pos.trBase);
+        if (le->endTime - cg.time > 4000 + (rand() & 1023) && !(le->leFlags & LEF_GORE_EYE)) {
+            le->endTime = cg.time + 4000 + (rand() & 1023);
+        }
+        CG_GoreChunkAxis(le, le->angles.trBase, le->radius);
+        trap_R_AddRefEntityToScene(re);
+        return;
+    }
+    VectorScale(vel, speed, vel);
+    VectorMA(re->origin, dt, vel, newOrigin);
+
+    VectorSet(mins, -box, -box, -box * 0.5f);
+    VectorSet(maxs, box, box, box);
+    CG_Trace(&tr, re->origin, mins, maxs, newOrigin, -1, CONTENTS_SOLID);
+    if (tr.fraction < 1.0f && !tr.startsolid) {
+        float d = DotProduct(vel, tr.plane.normal);
+
+        VectorMA(vel, -2.0f * d, tr.plane.normal, vel);
+        VectorScale(vel, 0.5f, vel);
+        vel[2] = 0.0f;
+        VectorCopy(tr.endpos, newOrigin);
+    }
+
+    // keep to the floor; past an edge it falls
+    VectorCopy(newOrigin, a);
+    a[2] += 4.0f;
+    VectorCopy(newOrigin, b);
+    b[2] -= 12.0f;
+    CG_Trace(&tr, a, NULL, NULL, b, -1, CONTENTS_SOLID);
+    if (tr.fraction == 1.0f || tr.startsolid) {
+        le->leFlags &= ~LEF_GORE_ROLL;
+        le->pos.trType = TR_GRAVITY;
+        VectorCopy(newOrigin, le->pos.trBase);
+        VectorCopy(vel, le->pos.trDelta);
+        le->pos.trTime = cg.time;
+        le->angles.trType = TR_LINEAR;
+        le->angles.trTime = cg.time;
+    } else {
+        newOrigin[2] = tr.endpos[2] + 0.4f * box;
+        // it rolls: pitch about the axis across the way it goes
+        le->angles.trBase[YAW] = RAD2DEG((float)atan2(vel[1], vel[0]));
+        le->angles.trBase[PITCH] = AngleNormalize360(le->angles.trBase[PITCH] + RAD2DEG(speed * dt / MAX(box, 1.0f)));
+        travel = le->lightColor[2] + speed * dt;
+        if (travel > 10.0f) {
+            travel = 0.0f;
+            if (le->leBounceSoundType != LEBS_BRASS && cg.time - le->startTime < 2500 && random() < 0.6f) {
+                CG_GoreMark(tr.endpos, tr.plane.normal, 2.0f + 2.0f * random() * le->radius, GORE_STAIN_DROP);
+            }
+        }
+        le->lightColor[2] = travel;
+        VectorCopy(newOrigin, le->pos.trBase);
+        VectorCopy(vel, le->pos.trDelta);
+        le->pos.trTime = cg.time;
+    }
+    VectorCopy(newOrigin, re->origin);
+    CG_GoreChunkAxis(le, le->angles.trBase, le->radius);
+    trap_R_AddRefEntityToScene(re);
+}
+
 void CG_AddGoreChunk(localEntity_t* le) {
     refEntity_t* re;
     vec3_t newOrigin, angles, velocity, mins, maxs;
     trace_t trace;
     float scale, dot, box;
     int remaining;
+    qboolean fluid = CG_GoreFluidOn();
 
     re = &le->refEntity;
     scale = le->radius;
     remaining = le->endTime - cg.time;
+
+    if (fluid) {
+        CG_GoreChunkShadow(le);
+        if (le->leFlags & LEF_GORE_ROLL) {
+            CG_GoreChunkRoll(le);
+            return;
+        }
+        // under water: it sinks slowly, its spin dies down
+        if (le->pos.trType != TR_STATIONARY && !(le->leFlags & LEF_GORE_METAL) && CG_GoreUnderWater(re->origin)) {
+            float dt = cg.frametime * 0.001f;
+
+            BG_EvaluateTrajectoryDelta(&le->pos, cg.time - cg.frametime, velocity);
+            if (!(le->leFlags & LEF_GORE_WATER)) {
+                le->leFlags |= LEF_GORE_WATER;
+                VectorScale(velocity, 0.3f, velocity);
+            }
+            VectorScale(velocity, (float)exp(-2.5f * dt), velocity);
+            velocity[2] -= 140.0f * dt;
+            if (velocity[2] < -40.0f) {
+                velocity[2] = -40.0f;
+            }
+            le->pos.trType = TR_LINEAR;
+            VectorCopy(re->origin, le->pos.trBase);
+            VectorCopy(velocity, le->pos.trDelta);
+            le->pos.trTime = cg.time - cg.frametime;
+            BG_EvaluateTrajectory(&le->angles, cg.time - cg.frametime, le->angles.trBase);
+            VectorScale(le->angles.trDelta, (float)exp(-2.0f * dt), le->angles.trDelta);
+            le->angles.trTime = cg.time - cg.frametime;
+        } else if (le->leFlags & LEF_GORE_WATER) {
+            le->leFlags &= ~LEF_GORE_WATER;
+            if (le->pos.trType == TR_LINEAR) {
+                BG_EvaluateTrajectory(&le->pos, cg.time - cg.frametime, le->pos.trBase);
+                le->pos.trType = TR_GRAVITY;
+                le->pos.trTime = cg.time - cg.frametime;
+            }
+        }
+    }
 
     if (le->pos.trType == TR_STATIONARY) {
         float f = 1.0f;
@@ -1649,7 +1829,14 @@ void CG_AddGoreChunk(localEntity_t* le) {
     VectorScale(le->angles.trDelta, 0.5f, le->angles.trDelta);
     le->angles.trTime = cg.time;
 
-    if (trace.allsolid || (trace.plane.normal[2] > 0.5f && le->pos.trDelta[2] < 60.0f)) {
+    if (fluid && !trace.allsolid && trace.plane.normal[2] > 0.5f && le->pos.trDelta[2] < 60.0f &&
+        le->pos.trDelta[0] * le->pos.trDelta[0] + le->pos.trDelta[1] * le->pos.trDelta[1] > 45.0f * 45.0f) {
+        /* FX-17: still fast along the floor: it rolls on */
+        le->leFlags |= LEF_GORE_ROLL;
+        le->pos.trDelta[2] = 0.0f;
+        le->lightColor[2] = 0.0f;
+        VectorCopy(angles, le->angles.trBase);
+    } else if (trace.allsolid || (trace.plane.normal[2] > 0.5f && le->pos.trDelta[2] < 60.0f)) {
         le->pos.trType = TR_STATIONARY;
         le->angles.trType = TR_STATIONARY;
         /* lie flat-ish: keep the yaw, drop most of the tilt */
@@ -1731,14 +1918,72 @@ static qboolean CG_GoreIsRobot(int clientNum) {
     return qfalse;
 }
 
+/*
+FX-17: the liquid part of a gib. Streams: a few jets along the blast, each a
+spurt of drops over some 150-250 ms, fast first and weaker after, so the
+renderer sees a continuous stream that stretches, thins and breaks into
+drops. Lumps: gooey blobs thrown like the chunks. A few more under the body
+(floor: the end point of the trace down) to fill the pool.
+*/
+static void CG_GoreFluidBurst(const vec3_t origin, const vec3_t gibDir, float k, float level, float cone, float speed,
+                              float light, qboolean metal, const vec3_t floor) {
+    qboolean hq = (qboolean)(cg_goreQuality.integer >= 2);
+    vec3_t jet, vel, p;
+    int jets, drops, i, j, n;
+    float js, r;
+
+    jets = (int)((hq ? 5 : 3) * k * level * (metal ? 0.4f : 1.0f) + 1.0f);
+    for (j = 0; j < jets; j++) {
+        CG_GoreConeVelocity(gibDir, 1.0f, cone + 0.25f, jet);
+        VectorNormalize(jet);
+        js = speed * (0.75f + 0.5f * random());
+        drops = hq ? 18 + (rand() & 7) : 10 + (rand() & 3);
+        for (i = 0; i < drops; i++) {
+            float f = (float)i / drops;
+            int t = (int)(i * (hq ? 11.0f : 16.0f) * (0.8f + 0.4f * random()));
+
+            VectorScale(jet, js * (1.0f - 0.55f * f), vel);
+            vel[0] += crandom() * 18.0f;
+            vel[1] += crandom() * 18.0f;
+            vel[2] += crandom() * 18.0f + 60.0f * f;
+            VectorMA(origin, 4.0f, jet, p);
+            r = (hq ? 0.95f : 1.15f) + (1.0f - f) * 0.7f + random() * 0.4f;
+            CG_GoreFluidSpawn(p, vel, r, FLUID_DROP, light, (i % 3) == 0 ? GORE_STAIN_DROP : -1, cg.time + t);
+        }
+    }
+
+    if (metal) {
+        return;
+    }
+    n = (int)((hq ? 4 : 2) * k * level + 1.0f);
+    for (i = 0; i < n; i++) {
+        CG_GoreConeVelocity(gibDir, speed * 0.85f, cone + 0.4f, vel);
+        vel[2] += 140.0f;
+        CG_GoreFluidSpawn(origin, vel, 2.8f + 2.4f * random() * k, FLUID_LUMP, light, GORE_STAIN_CHUNK, cg.time);
+    }
+    if (floor) {
+        n = hq ? 4 : 2;
+        for (i = 0; i < n; i++) {
+            VectorCopy(floor, p);
+            p[0] += crandom() * 10.0f;
+            p[1] += crandom() * 10.0f;
+            p[2] += 6.0f + 6.0f * random();
+            VectorSet(vel, crandom() * 40.0f, crandom() * 40.0f, -60.0f);
+            CG_GoreFluidSpawn(p, vel, 3.0f + 2.0f * random(), FLUID_LUMP, light, -1, cg.time + (rand() & 127));
+        }
+    }
+}
+
 static void CG_GoreExplode(const vec3_t bodyOrigin, const vec3_t dir, goreCause_t cause, qboolean metal) {
     vec3_t origin, gibDir, vel, end;
     float k, cone, speed, light, level;
     qhandle_t parts[10];
     int numParts, i, n;
     trace_t trace;
+    qboolean fluid;
 
     level = CG_GoreLevelScale();
+    fluid = CG_GoreFluidOn();
 
     switch (cause) {
         case GORE_CAUSE_DIRECT: k = 1.0f; cone = 0.65f; speed = 420.0f; break;
@@ -1772,7 +2017,7 @@ static void CG_GoreExplode(const vec3_t bodyOrigin, const vec3_t dir, goreCause_
     }
 
     /* fast spray along the damage direction */
-    n = (int)(40 * k * level * (metal ? 0.4f : 1.0f));
+    n = (int)(40 * k * level * (metal ? 0.4f : 1.0f) * (fluid && cg_goreQuality.integer >= 2 ? 1.6f : 1.0f));
     for (i = 0; i < n; i++) {
         CG_GoreConeVelocity(gibDir, speed * 1.4f, cone * 0.6f, vel);
         CG_GoreBlood(origin, vel, 3.0f + random() * 3.0f, 500 + (rand() & 255), 0.9f, light, qfalse,
@@ -1796,6 +2041,11 @@ static void CG_GoreExplode(const vec3_t bodyOrigin, const vec3_t dir, goreCause_
                      (qboolean)(random() < 0.6f), cg.time);
     }
 
+    /* FX-17 liquid: spurting streams and gooey lumps */
+    if (fluid) {
+        CG_GoreFluidBurst(origin, gibDir, k, level, cone, speed, light, metal, trace.fraction < 1.0f && !trace.startsolid ? trace.endpos : NULL);
+    }
+
     /* chunks */
     numParts = 0;
     if (metal) {
@@ -1815,7 +2065,8 @@ static void CG_GoreExplode(const vec3_t bodyOrigin, const vec3_t dir, goreCause_
         }
         n = (int)((level >= 1.0f ? 6 : 3) * (0.5f + 0.5f * k) + 0.5f);
         for (i = 0; i < n && numParts < (int)ARRAY_LEN(parts); i++) {
-            parts[numParts++] = goreMedia.flesh[i & 1];
+            /* FX-17: broken pieces of the dark corpse instead of pink flesh */
+            parts[numParts++] = (fluid && goreMedia.chunks[i & 3]) ? goreMedia.chunks[(i + rand()) & 3] : goreMedia.flesh[i & 1];
         }
     }
     for (i = 0; i < numParts; i++) {
@@ -1965,7 +2216,8 @@ void CG_GoreSpray_f(void) {
     }
     for (i = 0; i < chunks; i++) {
         CG_GoreConeVelocity(forward, speed, spread, vel);
-        CG_GoreChunk(origin, vel, goreMedia.flesh[i & 1], 0.9f + random() * 0.5f, 6000 + (rand() & 2047), 0, light);
+        CG_GoreChunk(origin, vel, (CG_GoreFluidOn() && goreMedia.chunks[i & 3]) ? goreMedia.chunks[i & 3] : goreMedia.flesh[i & 1],
+                     0.9f + random() * 0.5f, 6000 + (rand() & 2047), 0, light);
     }
 }
 

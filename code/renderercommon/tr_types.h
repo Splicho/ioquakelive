@@ -113,8 +113,30 @@ typedef enum {
     // Renderers without that pass ignore it.
     RT_SHOCKWAVE,
 
+    // Liquid gore for the screen space fluid pass of renderergl2 (only sent
+    // when r_fluidCaps is set; other renderers never see it).  frame is the
+    // kind, FLUID_*.  Drops and lumps: origin, radius, oldorigin: velocity
+    // (stretches it), axis[0]: squash direction scaled by how flat it is
+    // (0..0.9), shaderRGBA[0]: darkness, [1]: wobble, [3]: amount,
+    // skinNum: noise seed, shaderTime: age in seconds.  Mist: origin,
+    // radius, shaderRGBA rgb: light, [3]: density, skinNum: seed,
+    // oldframe: 1 under water (dye).  Wet film: a deferred decal over what
+    // is already on the opaque scene, origin: centre, axis[0]: surface
+    // normal, axis[1]/axis[2]: half extents along the surface, customShader:
+    // the stain whose first stage alpha is its shape, shaderTexCoord: uv
+    // scale and oldorigin xy: uv offset (uv = offset + scale * [-1..1]),
+    // shaderRGBA[3]: wetness, [0]: thickness (0..2), [1]: dryness, width:
+    // runs down a wall 1 + how far they have drained from the top (0..1).
+    RT_FLUID,
+
     RT_MAX_REF_ENTITY_TYPE
 } refEntityType_t;
+
+// RT_FLUID kinds (frame)
+#define FLUID_DROP 0
+#define FLUID_LUMP 1
+#define FLUID_MIST 2
+#define FLUID_WET 3
 
 typedef struct {
     refEntityType_t reType;

@@ -3568,3 +3568,22 @@ void RB_Smoke(FBO_t* fbo, ivec4_t box) {
     qglScissor(backEnd.viewParms.viewportX, backEnd.viewParms.viewportY,
                backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight);
 }
+
+/*
+The light grid as 3D textures (ambient, directed, direction), built the
+first time anything asks; for other passes that light what floats in the
+air (the liquid gore of tr_fluid.c).  qfalse when the map has no grid.
+*/
+qboolean R_SmokeLightGrid(GLuint tex[3], vec3_t scale, vec3_t offset) {
+    if (!sTexImage3D)
+        return qfalse;
+    Smoke_BuildLightGrid();
+    if (!smoke.gridTex[0])
+        return qfalse;
+    tex[0] = smoke.gridTex[0];
+    tex[1] = smoke.gridTex[1];
+    tex[2] = smoke.gridTex[2];
+    VectorCopy(smoke.gridScale, scale);
+    VectorCopy(smoke.gridOffset, offset);
+    return qtrue;
+}
