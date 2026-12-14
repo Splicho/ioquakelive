@@ -29,6 +29,30 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "tr_local.h"
 
+
+// True unless v is NaN or infinite. Tested on the bits: the engine builds with
+// -ffast-math, which lets the compiler drop isfinite() and NaN comparisons.
+static qboolean LutFinite(float v) {
+    unsigned int u;
+
+    Com_Memcpy(&u, &v, sizeof(u));
+    return ((u >> 23) & 0xff) != 0xff;
+}
+
+// A LUT position in 0..1; NaN and infinities become 0.
+static float LutUnit(float v) {
+    if (!LutFinite(v))
+        return 0.0f;
+    return v >= 0.0f ? (v <= 1.0f ? v : 1.0f) : 0.0f;
+}
+
+// Lattice cell for a position in 0..1, always within 0 .. size - 2.
+static int LutCell(float pos, int size) {
+    int i = (int)pos;
+
+    return i < 0 ? 0 : (i > size - 2 ? size - 2 : i);
+}
+
 void R_LoadImage(const char* name, byte** pic, int* width, int* height, GLenum* picFormat, int* numMips);
 image_t* R_CreateImage2(const char* name, byte* pic, int width, int height, GLenum picFormat, int numMips, imgType_t type, imgFlags_t flags, int internalFormat);
 
@@ -129,7 +153,7 @@ static qboolean LutUpload(const float* rgb, int size, const char* name) {
                 int p = (ox + r) + (oy + g) * width;
 
                 for (i = 0; i < 3; i++) {
-                    float v = Com_Clamp(0.0f, 1.0f, in[i]);
+                    float v = LutUnit(in[i]);
 
                     if (wide)
                         ((unsigned short*)pic)[p * 4 + i] = (unsigned short)(v * 65535.0f + 0.5f);
@@ -183,10 +207,8 @@ static void LutSample(const float* rgb, int size, const vec3_t in, vec3_t out) {
     int i0[3], i1[3], c, k;
 
     for (k = 0; k < 3; k++) {
-        p[k] = Com_Clamp(0.0f, 1.0f, in[k]) * (size - 1);
-        i0[k] = (int)p[k];
-        if (i0[k] > size - 2)
-            i0[k] = size - 2;
+        p[k] = LutUnit(in[k]) * (size - 1);
+        i0[k] = LutCell(p[k], size);
         f[k] = p[k] - i0[k];
         i1[k] = i0[k] + 1;
     }
@@ -243,7 +265,7 @@ static float* LutParseCube(const char* name, const char* text, int* outSize) {
                     ri.Printf(PRINT_WARNING, "LUT %s: data before LUT_3D_SIZE or LUT_1D_SIZE\n", name);
                     goto fail;
                 }
-                if (sscanf(s, "%f %f %f", &v[0], &v[1], &v[2]) != 3) {
+                if (sscanf(s, "%f %f %f", &v[0], &v[1], &v[2]) != 3 || !LutFinite(v[0]) || !LutFinite(v[1]) || !LutFinite(v[2])) {
                     ri.Printf(PRINT_WARNING, "LUT %s: bad line %i\n", name, line);
                     goto fail;
                 }
@@ -291,7 +313,8 @@ static float* LutParseCube(const char* name, const char* text, int* outSize) {
         int k;
 
         for (k = 0; k < 3; k++) {
-            if (dmax[k] <= dmin[k]) {
+            // files can come from any pk3, servers' included: reject NaN, infinities and empty ranges
+            if (!LutFinite(dmin[k]) || !LutFinite(dmax[k]) || !LutFinite(dmax[k] - dmin[k]) || !(dmax[k] > dmin[k])) {
                 ri.Printf(PRINT_WARNING, "LUT %s: bad DOMAIN_MIN/DOMAIN_MAX\n", name);
                 goto fail;
             }
@@ -309,8 +332,8 @@ static float* LutParseCube(const char* name, const char* text, int* outSize) {
 
                         for (k = 0; k < 3; k++) {
                             float x = (idx[k] / (float)(n - 1) - dmin[k]) / (dmax[k] - dmin[k]);
-                            float pos = Com_Clamp(0.0f, 1.0f, x) * (size1 - 1);
-                            int i0 = MIN((int)pos, size1 - 2);
+                            float pos = LutUnit(x) * (size1 - 1);
+                            int i0 = LutCell(pos, size1);
                             float f = pos - i0;
 
                             cube[3 * (r + n * (g + n * b)) + k] = data[3 * i0 + k] * (1 - f) + data[3 * (i0 + 1) + k] * f;
