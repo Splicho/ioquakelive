@@ -212,7 +212,8 @@ enum {
     STMU_LIGHTVOL,
     STMU_HISTORY,
     STMU_INFO,
-    STMU_COARSE
+    STMU_COARSE,
+    STMU_OCCUPANCY
 };
 
 // RT_SMOKE event types, see tr_types.h
@@ -407,6 +408,8 @@ enum {
     SU_PRESSUREMODE,
     SU_KEEPMIN,
     SU_KEEPMAX,
+    SU_OCCUPANCY,
+    SU_OCCUPANCYPARAMS,
     SU_COUNT
 };
 
@@ -422,7 +425,7 @@ static const char* smokeUniformNames[SU_COUNT] = {
     "u_VolumeMin", "u_VolumeInvSize", "u_MarchParams", "u_MarchMin", "u_MarchMax", "u_TextureMap", "u_EffectRect", "u_NumHeads", "u_Heads",
     "u_BoxMin", "u_BoxMax", "u_ObstacleOrigin", "u_Curl", "u_Pressure", "u_Interact", "u_NumMovers", "u_Movers",
     "u_NumImpulses", "u_Impulses", "u_LightVolume", "u_History", "u_Info", "u_PrevViewProj", "u_Blend",
-    "u_ActiveMin", "u_ActiveMax", "u_Coarse", "u_PressureMode", "u_KeepMin", "u_KeepMax"};
+    "u_ActiveMin", "u_ActiveMax", "u_Coarse", "u_PressureMode", "u_KeepMin", "u_KeepMax", "u_Occupancy", "u_OccupancyParams"};
 
 typedef struct {
     GLuint program;
@@ -460,14 +463,20 @@ enum {
     SP_RESTRICT,
     SP_JACOBI_COARSE,
     SP_PROLONG,
+    SP_OCCUPANCY,
     SP_COUNT
 };
 static const char* smokePassNames[SP_COUNT] = {"PASS_CLEAR", "PASS_STEP", "PASS_DIVERGENCE", "PASS_JACOBI", "PASS_PROJECT", "PASS_LIGHT",
-                                               "PASS_RESTRICT", "PASS_JACOBI_COARSE", "PASS_PROLONG"};
+                                               "PASS_RESTRICT", "PASS_JACOBI_COARSE", "PASS_PROLONG", "PASS_OCCUPANCY"};
+
+// The occupancy volume: the most density a trilinear read can find anywhere
+// in a cell of SMOKE_OCC_CELL^3 voxels, so the ray march can hop over the
+// cells that hold none.  The grid sizes are multiples of it.
+#define SMOKE_OCC_CELL 4
 
 // what the GPU time of a frame is spent on, for r_smokeStats
 enum {
-    ST_STEP,       // advection and forces
+    ST_STEP,       // advection and forces, and the occupancy
     ST_PRESSURE,   // divergence, pressure solve, projection
     ST_LIGHT,      // the light volume
     ST_MARCH,
@@ -571,6 +580,8 @@ static struct {
     GLuint coarseDivTex;           // r: divergence, g: how much of the cell is free
     int coarseCurrent;
     int coarseSize[3];
+    GLuint occupancyTex;           // r: the most density in each cell of SMOKE_OCC_CELL voxels
+    int occSize[3];
 
     // obstacle bricks: which world brick each slot of the texture holds
     smokeBsp_t bsp;
@@ -725,6 +736,9 @@ static void Smoke_DeleteVolume(void) {
     if (smoke.coarseDivTex)
         qglDeleteTextures(1, &smoke.coarseDivTex);
     smoke.coarseDivTex = 0;
+    if (smoke.occupancyTex)
+        qglDeleteTextures(1, &smoke.occupancyTex);
+    smoke.occupancyTex = 0;
     if (smoke.curlTex)
         qglDeleteTextures(1, &smoke.curlTex);
     if (smoke.lightTex)
@@ -1001,6 +1015,7 @@ static void Smoke_BindSamplers(const smokeProgram_t* p) {
     Smoke_SetInt(p, SU_HISTORY, STMU_HISTORY);
     Smoke_SetInt(p, SU_INFO, STMU_INFO);
     Smoke_SetInt(p, SU_COARSE, STMU_COARSE);
+    Smoke_SetInt(p, SU_OCCUPANCY, STMU_OCCUPANCY);
 }
 
 // A soft blob with neutral six way response, used when the flipbooks are
@@ -1109,6 +1124,7 @@ static qboolean Smoke_InitVolume(void) {
             len += Com_sprintf(header + len, sizeof(header) - len, "#version 430\n");
             for (j = 0; j < SP_COUNT; j++)
                 len += Com_sprintf(header + len, sizeof(header) - len, "#define %s %i\n", smokePassNames[j], j);
+            len += Com_sprintf(header + len, sizeof(header) - len, "#define SMOKE_OCC_CELL %i\n", SMOKE_OCC_CELL);
             Com_sprintf(header + len, sizeof(header) - len, "#define PASS %i\n", i);
 
             if (!Smoke_LinkProgram(&smoke.simPrograms[i], va("smoke_sim %s", smokePassNames[i]), header, NULL, NULL, fallbackShader_smoke_sim_cp)) {
@@ -1182,6 +1198,15 @@ static qboolean Smoke_InitVolume(void) {
     }
     smoke.coarseDivTex = Smoke_NewTexture(GL_TEXTURE_3D, GL_NEAREST, GL_CLAMP_TO_EDGE);
     Smoke_Upload3D(smoke.coarseDivTex, GL_RG16F, sq->size[0] / 2, sq->size[1] / 2, sq->size[2] / 2, GL_RG, GL_HALF_FLOAT, noise);
+    ri.Hunk_FreeTempMemory(noise);
+    // empty until the first step writes the grid and its cells are rebuilt
+    for (i = 0; i < 3; i++)
+        smoke.occSize[i] = sq->size[i] / SMOKE_OCC_CELL;
+    n = smoke.occSize[0] * smoke.occSize[1] * smoke.occSize[2];
+    noise = ri.Hunk_AllocateTempMemory(n * 2);
+    Com_Memset(noise, 0, n * 2);
+    smoke.occupancyTex = Smoke_NewTexture(GL_TEXTURE_3D, GL_NEAREST, GL_CLAMP_TO_EDGE);
+    Smoke_Upload3D(smoke.occupancyTex, GL_R16F, smoke.occSize[0], smoke.occSize[1], smoke.occSize[2], GL_RED, GL_HALF_FLOAT, noise);
     ri.Hunk_FreeTempMemory(noise);
     for (i = 0; i < 3; i++)
         smoke.coarseSize[i] = sq->size[i] / 2;
@@ -3066,9 +3091,33 @@ static void Smoke_UnionBox(const int* aMin, const int* aMax, const int* bMin, co
 }
 
 /*
+Rebuilds the occupancy cells that can see a change in the voxels from
+changedMin to changedMax: a cell reaches one voxel past its sides, as far as
+a trilinear read inside it does.
+*/
+static void Smoke_BuildOccupancy(const int* changedMin, const int* changedMax) {
+    const smokeProgram_t* p = &smoke.simPrograms[SP_OCCUPANCY];
+    int cmin[3], cmax[3], i;
+
+    for (i = 0; i < 3; i++) {
+        if (changedMax[i] <= changedMin[i])
+            return;
+        cmin[i] = MAX(0, changedMin[i] / SMOKE_OCC_CELL - 1);
+        cmax[i] = MIN(smoke.occSize[i], (changedMax[i] + SMOKE_OCC_CELL) / SMOKE_OCC_CELL);
+    }
+
+    Smoke_SimCommon(p);
+    Smoke_BindTexture(STMU_SCALAR, GL_TEXTURE_3D, smoke.scalarTex[smoke.current]);
+    sBindImageTexture(6, smoke.occupancyTex, 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_R16F);
+    Smoke_Dispatch(p, cmin, cmax, 4);
+    Smoke_Barrier();
+}
+
+/*
 The fixed steps of game time that came due this frame.  Each is an advection
 and forces pass over the part of the grid that can hold smoke (all of it when
-the grid moved), then a pressure projection over that part.
+the grid moved), then a pressure projection over that part.  Last, the
+occupancy of the part of the grid the steps wrote.
 */
 static void Smoke_RunSteps(void) {
     const smokeQuality_t* sq = &smokeQualities[smoke.quality];
@@ -3079,6 +3128,7 @@ static void Smoke_RunSteps(void) {
     qboolean project = smoke.frameBoxMax[0] > smoke.frameBoxMin[0] && sq->jacobi + sq->fineJacobi > 0;
     float interact = Com_Clamp(0.0f, 2.0f, r_smokeInteraction->value);
     int coarseMin[3], coarseMax[3];
+    int changedMin[3] = {0, 0, 0}, changedMax[3] = {0, 0, 0};
     int i, k, j;
 
     // the coarse cells over the box, and one more around it, so the
@@ -3107,6 +3157,7 @@ static void Smoke_RunSteps(void) {
         Smoke_Dispatch(p, zero, smoke.gridSize, 8);
         Smoke_Barrier();
         Smoke_Mark(ST_STEP);
+        VectorCopy(smoke.gridSize, changedMax);
     }
 
     for (i = 0; i < smoke.frameNumSteps || (i == 0 && (smoke.frameShift[0] || smoke.frameShift[1] || smoke.frameShift[2])); i++) {
@@ -3167,6 +3218,7 @@ static void Smoke_RunSteps(void) {
         Smoke_Barrier();
         smoke.current = dst;
         Smoke_Mark(ST_STEP);
+        Smoke_UnionBox(changedMin, changedMax, stepMin, stepMax, changedMin, changedMax);
 
         if (moveOnly || !project)
             continue;
@@ -3240,6 +3292,9 @@ static void Smoke_RunSteps(void) {
         Smoke_Barrier();
         Smoke_Mark(ST_PRESSURE);
     }
+
+    Smoke_BuildOccupancy(changedMin, changedMax);
+    Smoke_Mark(ST_STEP);
 }
 
 /*
@@ -3270,6 +3325,7 @@ static void Smoke_LightVolume(const smokeLight_t* light) {
     Smoke_SetVec4Array(p, SU_HEADS, smoke.frameHeads, smoke.frameNumHeads);
     Smoke_BindTexture(STMU_SCALAR, GL_TEXTURE_3D, smoke.scalarTex[smoke.current]);
     Smoke_BindTexture(STMU_OBSTACLE, GL_TEXTURE_3D, smoke.obstacleTex);
+    Smoke_BindTexture(STMU_OCCUPANCY, GL_TEXTURE_3D, smoke.occupancyTex);
     sBindImageTexture(4, smoke.lightTex, 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA16F);
     Smoke_Dispatch(p, lmin, lmax, 4);
     Smoke_Barrier();
@@ -3389,12 +3445,14 @@ static void Smoke_DrawVolume(FBO_t* fbo, ivec4_t box) {
     Smoke_SetVec4(p, SU_MARCHPARAMS, (float)(temporal ? sq->stepsTemporal : sq->steps), 0.032f * Com_Clamp(0.0f, 4.0f, r_smokeOpacity->value),
                   (float)(backEnd.refdef.time % 997), 0.6f);
     Smoke_SetVec4(p, SU_SMOKECOLOR, 0.72f, 0.71f, 0.69f, 0.75f);
+    Smoke_SetVec4(p, SU_OCCUPANCYPARAMS, sq->voxel * SMOKE_OCC_CELL, 1.0f / (sq->voxel * SMOKE_OCC_CELL), 0.0f, 0.0f);
     Smoke_SetInt(p, SU_NUMHEADS, smoke.midScene ? 0 : smoke.frameNumHeads);
     Smoke_SetVec4Array(p, SU_HEADS, smoke.frameHeads, smoke.frameNumHeads);
 
     Smoke_BindTexture(STMU_SCALAR, GL_TEXTURE_3D, smoke.scalarTex[smoke.current]);
     Smoke_BindTexture(STMU_LIGHTVOL, GL_TEXTURE_3D, smoke.lightTex);
     Smoke_BindTexture(STMU_NOISE, GL_TEXTURE_3D, smoke.noiseTex);
+    Smoke_BindTexture(STMU_OCCUPANCY, GL_TEXTURE_3D, smoke.occupancyTex);
     Smoke_BindTexture(STMU_DEPTH, GL_TEXTURE_2D, tr.renderDepthImage->texnum);
 
     FBO_Bind(&smoke.volFbo[0]);
