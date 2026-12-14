@@ -192,10 +192,11 @@ Dome Bubbles(vec2 uv, float t, float cellSize, float share)
 		float x = d / r;
 		if (x < 1.0)
 		{
-			float z = sqrt(1.0 - x * x);
-			float hgt = r * 0.55 * g;
+			// a smooth swelling, no hard rim
+			float z = (1.0 - x * x) * (1.0 - x * x);
+			float hgt = r * 0.45 * g;
 			dm.height = z * hgt;
-			dm.grad = -dv / (r * r * max(z, 0.08)) * hgt;
+			dm.grad = -dv / (r * r) * 4.0 * (1.0 - x * x) * hgt;
 			dm.skin = g * g * g * z;
 		}
 		// the crust tears round the base of the dome as it rises

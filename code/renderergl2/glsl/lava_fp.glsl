@@ -38,6 +38,8 @@ uniform vec3  u_ViewOrigin;
 uniform vec4  u_SimInfo;    // x: 1 / tile size, y: 1 when the simulation is on, z: look
 uniform sampler2D u_SimMap;
 uniform sampler2D u_DiffuseMap; // the original texture of the liquid
+uniform sampler2D u_DepthMap;   // depth of the opaque world (prepass)
+uniform vec4  u_DepthInfo;  // x: zFar / zNear, y: zFar (0: no depth), zw: 1 / size of u_DepthMap
 
 out vec4 out_Color;
 
@@ -133,6 +135,18 @@ Floe MixFloe(Floe a, Floe b, float w)
 }
 
 // ---------------------------------------------------------------------------
+
+// How close the bank or the bottom is under this pixel: 1 at the waterline,
+// 0 from some units of depth on (or without the prepass depth).
+float Shore(float range)
+{
+	if (u_DepthInfo.y <= 0.0)
+		return 0.0;
+	float scene = texture(u_DepthMap, gl_FragCoord.xy * u_DepthInfo.zw).r;
+	float zScene = u_DepthInfo.y / mix(u_DepthInfo.x, 1.0, scene);
+	float zHere = u_DepthInfo.y / mix(u_DepthInfo.x, 1.0, gl_FragCoord.z);
+	return 1.0 - smoothstep(0.0, range, zScene - zHere);
+}
 
 vec3 SoftClip(vec3 c)
 {
@@ -253,6 +267,8 @@ void main()
 	dm.open = 0.0;
 	dm.ring = 0.0;
 
+	float shore = Shore(u_Params.y < 0.5 ? 14.0 : 9.0);
+
 	if (u_Params.y < 0.5)
 	{
 		// ------------------------------------------------------------- lava
@@ -279,10 +295,13 @@ void main()
 		{
 			float threshold = look >= 3 ? 0.40 : 0.48;
 			if (simOn > 0.5)
-				threshold = mix(0.62, 0.36, sim.r);
+				threshold = mix(0.6, 0.42, sim.r);
+			threshold -= 0.12 * shore;
 			fl = MixFloe(LavaFloe(p0, footprint * plate, threshold), LavaFloe(p1, footprint * plate, threshold), w);
 			fl.crust *= 1.0 - dm.open;
 		}
+		// the melt cools against the banks
+		Kmelt -= 130.0 * shore;
 
 		// crust: cold inside, warmer towards its edges, glowing pores; the
 		// melt next to it is a little cooler
@@ -340,20 +359,33 @@ void main()
 			fl.crust *= 1.0 - dm.open;
 		}
 
-		float heightU = fl.height * 0.4 + dm.height + activity * 0.8 + (Noise(uv / 9.0 + t * 0.4) - 0.5) * 0.6;
+		// foam and residue along the banks and round the rings of popped bubbles:
+		// small bubbly cells, broken up
+		vec2 fid;
+		vec2 FF = Voronoi(uv / 2.2 + vec2(t * 0.05, 0.0) * speed, fid);
+		float cellsF = smoothstep(0.02, 0.25, FF.y - FF.x) * (1.0 - smoothstep(0.6, 1.2, footprint * plate / 2.2));
+		float foam = clamp(shore * 1.3 - 0.3 + (Noise(uv / 7.0 + t * 0.1) - 0.5) * 0.6, 0.0, 1.0);
+		foam = max(foam, dm.ring * 0.8);
+		foam *= 0.55 + 0.45 * cellsF;
+		foam *= 1.0 - fl.crust * 0.5;
+
+		float heightU = fl.height * 0.4 + dm.height + activity * 0.8 + foam * 0.8 + (Noise(uv / 9.0 + t * 0.4) - 0.5) * 0.6;
 		vec3 Nb = BumpNormal(N * sign(dot(N, V) + 1e-4), pos, heightU);
 
 		vec3 tint = u_Tint.rgb;
-		vec3 emit = tint * glow * (0.12 + 0.9 * activity * activity) * (1.0 - 0.9 * fl.crust);
+		// a sickly glow from inside a murky liquid, not heat
+		vec3 emit = tint * glow * (0.06 + 0.7 * activity * activity) * (1.0 - 0.9 * fl.crust) * (1.0 - 0.7 * foam);
 		emit += tint * glow * (dm.ring * 0.8 + dm.skin * 0.4);
 		// the scum glows faintly at its edges and pores
 		emit += tint * glow * 0.25 * fl.crust * (fl.pores + (1.0 - fl.inner) * 0.5);
 
-		vec3 albedo = mix(tint * 0.2, vec3(0.09, 0.085, 0.05) * (0.6 + 0.8 * Noise(uv / 5.0)), fl.crust);
+		vec3 murk = mix(vec3(0.05, 0.06, 0.03), tint * 0.22, 0.6);
+		vec3 albedo = mix(murk, vec3(0.08, 0.075, 0.04) * (0.6 + 0.8 * Noise(uv / 5.0)), fl.crust);
+		albedo = mix(albedo, mix(vec3(0.55, 0.58, 0.4), tint * 0.6 + 0.25, 0.35), foam);
 		vec3 sky = vec3(0.12, 0.12, 0.13);
 		vec3 diffuse = albedo * (sky + tint * glow * 0.1);
 
-		float rough = mix(0.1, 0.7, fl.crust);
+		float rough = mix(mix(0.1, 0.7, fl.crust), 0.5, foam);
 		vec3 Hh = normalize(V + vec3(0.0, 0.0, 1.0));
 		float nh = max(dot(Nb, Hh), 0.0);
 		float a2 = rough * rough * rough * rough;
@@ -363,7 +395,7 @@ void main()
 		vec3 spec = (sky * 2.0 + tint * glow * 0.15) * (ggx * 0.2 + 0.5) * fres;
 
 		color = emit + diffuse + spec;
-		alpha = mix(u_Tint.a, 1.0, fl.crust);
+		alpha = mix(u_Tint.a, 1.0, max(fl.crust, foam));
 	}
 
 	out_Color = vec4(SoftClip(color), alpha);

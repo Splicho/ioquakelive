@@ -78,6 +78,7 @@ extern const char* fallbackShader_lava_sim_fp;
 
 // texture unit of the simulation state: 7 and up are private to effects
 #define LAVA_TMU_SIM 13
+#define LAVA_TMU_DEPTH 14
 
 #define LAVA_SIM_SIZE 512
 #define LAVA_SIM_TILE 2048.0f
@@ -102,12 +103,14 @@ enum {
     LU_STEP,
     LU_TILE,
     LU_DIFFUSEMAP,
+    LU_DEPTHMAP,
+    LU_DEPTHINFO,
     LU_COUNT
 };
 
 static const char* lavaUniformNames[LU_COUNT] = {
     "u_ModelViewProjectionMatrix", "u_Deform", "u_DeformInfo", "u_Time", "u_Params", "u_Flow", "u_Tint",
-    "u_ViewOrigin", "u_SimInfo", "u_SimMap", "u_State", "u_Step", "u_Tile", "u_DiffuseMap"};
+    "u_ViewOrigin", "u_SimInfo", "u_SimMap", "u_State", "u_Step", "u_Tile", "u_DiffuseMap", "u_DepthMap", "u_DepthInfo"};
 
 typedef struct {
     GLuint program;
@@ -244,6 +247,8 @@ static qboolean Lava_Link(lavaProgram_t* p, const char* name, const char* vp, co
         qglUniform1i(p->loc[LU_STATE], LAVA_TMU_SIM);
     if (p->loc[LU_DIFFUSEMAP] >= 0)
         qglUniform1i(p->loc[LU_DIFFUSEMAP], TB_DIFFUSEMAP);
+    if (p->loc[LU_DEPTHMAP] >= 0)
+        qglUniform1i(p->loc[LU_DEPTHMAP], LAVA_TMU_DEPTH);
     return qtrue;
 }
 
@@ -414,6 +419,8 @@ static lavaInfo_t* Lava_Info(const shader_t* shader) {
         li->kind = LAVA_LAVA;
     else if (shader->contentFlags & CONTENTS_SLIME)
         li->kind = LAVA_SLIME;
+    else if ((shader->contentFlags & CONTENTS_WATER) && Q_stristr(shader->name, "slime"))
+        li->kind = LAVA_SLIME;  // slime drawn as water (leftbehind, overgrowth...), as cg_ambient.c sees it
     else
         return li;
 
@@ -712,7 +719,7 @@ qboolean RB_LavaSurface(shaderCommands_t* input, void (*original)(shaderCommands
     vec2_t deformInfo;
     qboolean simOn = qfalse;
 
-    if (!(shader->contentFlags & (CONTENTS_LAVA | CONTENTS_SLIME)))
+    if (!(shader->contentFlags & (CONTENTS_LAVA | CONTENTS_SLIME | CONTENTS_WATER)))
         return qfalse;
     if (!r_lava->integer && !r_lavaStats->integer)
         return qfalse;
@@ -779,6 +786,20 @@ qboolean RB_LavaSurface(shaderCommands_t* input, void (*original)(shaderCommands
     GL_BindToTMU(li->image ? li->image : tr.whiteImage, TB_DIFFUSEMAP);
     if (simOn)
         GL_BindMultiTexture(GL_TEXTURE0 + LAVA_TMU_SIM, GL_TEXTURE_2D, lava.simTex[lava.simCurrent]);
+
+    /*
+    The depth of the opaque world from the prepass (a copy, so it can be read
+    while drawing): how deep the liquid is under each pixel, for the foam and
+    the cooler crust along the banks.
+    */
+    if (tr.hdrDepthImage && tr.hdrDepthFbo && R_DEPTH_PREPASS() && !backEnd.viewParms.isPortal &&
+        !(backEnd.refdef.rdflags & RDF_NOWORLDMODEL)) {
+        GL_BindMultiTexture(GL_TEXTURE0 + LAVA_TMU_DEPTH, GL_TEXTURE_2D, tr.hdrDepthImage->texnum);
+        Lava_SetVec4(p, LU_DEPTHINFO, backEnd.viewParms.zFar / r_znear->value, backEnd.viewParms.zFar,
+                     1.0f / tr.hdrDepthImage->width, 1.0f / tr.hdrDepthImage->height);
+    } else {
+        Lava_SetVec4(p, LU_DEPTHINFO, 0.0f, 0.0f, 0.0f, 0.0f);
+    }
 
     GL_State(li->stateBits);
     R_DrawElements(input->numIndexes, input->firstIndex);

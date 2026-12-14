@@ -62,8 +62,8 @@ void main()
 
 	// bursts blow the crust away
 	Dome dm = Bubbles(uv, t, BUBBLE_CELL, BUBBLE_SHARE);
-	crust *= 1.0 - dm.open;
-	heat = max(heat, dm.open * 0.8);
+	crust -= dt * 7.0 * dm.open * dm.open * crust;
+	heat = max(heat, dm.open * dm.open * 0.8);
 
 	crust = clamp(crust, 0.0, 1.0);
 	heat = clamp(heat, 0.0, 1.0);

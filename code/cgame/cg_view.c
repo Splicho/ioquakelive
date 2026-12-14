@@ -1235,6 +1235,7 @@ void CG_DrawActiveFrame(int serverTime, stereoFrame_t stereoView, qboolean demoP
         CG_SmokeAddInteractions();
         CG_AddMarks();
         CG_AddParticles();
+        CG_AddLavaFx();
         CG_AddAmbientParticles();
         CG_AddLocalEntities();
         CG_AddShockwaves();
