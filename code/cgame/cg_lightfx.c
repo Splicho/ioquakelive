@@ -450,6 +450,7 @@ the view weapon is added after CG_AddLightFx.
 */
 #define LFX_MUZZLE_RISE 16.0f // ms from 30% to full
 #define LFX_MUZZLE_FALL 90.0f // ms from where the flash ends to nothing
+#define LFX_MUZZLE_GAP 100    // ms without a call: the state is stale (not drawn, a seek)
 
 typedef struct {
     qboolean active; // lit, or fading
@@ -477,7 +478,7 @@ qboolean CG_LightFxMuzzleLive(int clientNum) {
         return qfalse;
     }
     m = &lfx_muzzles[clientNum];
-    if (!m->active) {
+    if (!m->active || cg.time < m->lastCall || cg.time - m->lastCall > LFX_MUZZLE_GAP) {
         return qfalse;
     }
     if (m->on) {
@@ -508,8 +509,9 @@ qboolean CG_LightFxMuzzle(int clientNum, const vec3_t origin, float radius, cons
         m->active = qfalse;
         return qtrue;
     }
-    if (m->active && cg.time < m->lastCall) {
-        // a seek back in a demo
+    if (m->active && (cg.time < m->lastCall || cg.time - m->lastCall > LFX_MUZZLE_GAP)) {
+        // a seek in a demo, or the weapon was not drawn for a while: a
+        // flash that ended unseen must not leave the next one already lit
         m->active = qfalse;
     }
     if (on) {
