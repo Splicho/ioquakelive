@@ -2546,10 +2546,18 @@ int CG_NewParticleArea(int num);
 //
 typedef enum {
     SMOKE_TRAIL_ROCKET = 1,
-    SMOKE_TRAIL_GRENADE = 2
+    SMOKE_TRAIL_GRENADE = 2,
+    // what moves through volumetric smoke (cg_smoke 2)
+    SMOKE_MOVER_PLAYER = 3,
+    SMOKE_MOVER_MISSILE = 4,
+    SMOKE_EVENT_EXPLOSION = 5,
+    SMOKE_EVENT_RAIL = 6
 } smokeTrailType_t;
 
 int CG_SmokeMode(void);
 void CG_SmokeTrailPuff(const vec3_t origin, const vec3_t velocity, int time, int life, float radius, int trail, smokeTrailType_t type);
+void CG_SmokeAddInteractions(void);
+void CG_SmokeExplosion(int weapon, const vec3_t origin);
+void CG_SmokeRail(const vec3_t start, const vec3_t end);
 
 #endif // CG_LOCAL_H

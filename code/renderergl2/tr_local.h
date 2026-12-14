@@ -2240,6 +2240,8 @@ int R_SmokeMode(void);
 void R_SmokeAddEvent(const refEntity_t* ent);
 void R_SmokeBeginScene(const trRefdef_t* refdef);
 void RB_Smoke(FBO_t* fbo, ivec4_t box);
+int RB_SmokeOpaqueSurfs(const drawSurf_t* drawSurfs, int numDrawSurfs);
+void RB_SmokeMidScene(void);
 void RB_DepthHaze(FBO_t* dstFbo, ivec4_t dstBox);
 
 /* film look */
