@@ -1240,10 +1240,11 @@ const void* RB_PostProcess(const void* data) {
     srcBox[2] = backEnd.viewParms.viewportWidth;
     srcBox[3] = backEnd.viewParms.viewportHeight;
 
-    // Missile smoke and distance haze are scene-referred, so they land
-    // before tone mapping, smoke first so the haze covers it too.
+    // Missile smoke, sun shafts and distance haze are scene-referred, so
+    // they land before tone mapping, the haze last so it covers the others.
     if (cmd)
         RB_Smoke(srcFbo, srcBox);
+    RB_SunShafts(srcFbo, srcBox);
     RB_DepthHaze(srcFbo, srcBox);
 
     if (srcFbo) {
