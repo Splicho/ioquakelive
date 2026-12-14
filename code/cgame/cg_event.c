@@ -1661,7 +1661,7 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
                 break;
             }
             if (!(es->eFlags & EF_KAMIKAZE)) {
-                if (CG_Q3GibsEnabled()) {
+                if (CG_Q3GibsEnabled() || (CG_GoreActive() && cgs.media.gibSound)) {
                     trap_S_StartSound(NULL, es->number, CHAN_BODY,
                                       cgs.media.gibSound);
                 } else {
@@ -1674,6 +1674,9 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
                 VectorSet(dir, 0, 0, 1);
             } else {
                 dir[2] += 0.6f;
+            }
+            if (CG_GoreGibPlayer(cent, dir)) {
+                break;
             }
             CG_GibPlayer(cent->lerpOrigin, dir);
             break;

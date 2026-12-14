@@ -1061,6 +1061,14 @@ void CG_AddLocalEntities(void) {
             case LE_SHOWREFENTITY:
                 CG_AddRefEntity(le);
                 break;
+
+            case LE_GORE_BLOOD:
+                CG_AddGoreBlood(le);
+                break;
+
+            case LE_GORE_CHUNK:
+                CG_AddGoreChunk(le);
+                break;
         }
     }
     cg_fxUpdatingEntity = NULL;
