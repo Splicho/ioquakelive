@@ -129,6 +129,7 @@ cvar_t* r_deluxeMapping;
 cvar_t* r_parallaxMapping;
 cvar_t* r_parallaxMapOffset;
 cvar_t* r_parallaxMapShadows;
+cvar_t* r_parallaxGrazing;
 cvar_t* r_cubeMapping;
 cvar_t* r_cubemapSize;
 cvar_t* r_deluxeSpecular;
@@ -1199,6 +1200,8 @@ void R_Register(void) {
     r_parallaxMapping = ri.Cvar_Get("r_parallaxMapping", "0", CVAR_ARCHIVE | CVAR_LATCH);
     r_parallaxMapOffset = ri.Cvar_Get("r_parallaxMapOffset", "0", CVAR_ARCHIVE | CVAR_LATCH);
     r_parallaxMapShadows = ri.Cvar_Get("r_parallaxMapShadows", "0", CVAR_ARCHIVE | CVAR_LATCH);
+    r_parallaxGrazing = ri.Cvar_Get("r_parallaxGrazing", "0", CVAR_ARCHIVE | CVAR_LATCH);
+    ri.Cvar_SetDescription(r_parallaxGrazing, "Fades parallax mapping out at grazing view angles, where it smears.\n0 off (stock behaviour); e.g. 0.35 = full depth only when looking at the surface more steeply than ~20 degrees.");
     r_cubeMapping = ri.Cvar_Get("r_cubeMapping", "0", CVAR_ARCHIVE | CVAR_LATCH);
     r_cubemapSize = ri.Cvar_Get("r_cubemapSize", "128", CVAR_ARCHIVE | CVAR_LATCH);
     r_deluxeSpecular = ri.Cvar_Get("r_deluxeSpecular", "0.3", CVAR_ARCHIVE | CVAR_LATCH);

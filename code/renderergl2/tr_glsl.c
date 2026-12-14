@@ -1053,6 +1053,9 @@ void GLSL_InitGPUShaders(void) {
                         Q_strcat(extradefines, 1024, "#define USE_PARALLAXMAP_SHADOWS\n");
 
                     Q_strcat(extradefines, 1024, va("#define r_parallaxMapOffset %f\n", r_parallaxMapOffset->value));
+
+                    if (r_parallaxGrazing->value > 0.0f)
+                        Q_strcat(extradefines, 1024, va("#define r_parallaxGrazing %f\n", r_parallaxGrazing->value));
                 }
             }
 

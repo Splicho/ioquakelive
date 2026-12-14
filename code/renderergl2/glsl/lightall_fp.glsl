@@ -253,7 +253,13 @@ void main()
 #if defined(USE_PARALLAXMAP)
 	vec3 offsetDir = E * tangentToWorld;
 
+  #if defined(r_parallaxGrazing)
+	// 1/z grows without bound as the view grazes the surface: cap it, and fade the
+	// relief out there, where the ray march only smears the texture
+	offsetDir.xy *= -u_NormalScale.a / max(offsetDir.z, r_parallaxGrazing) * smoothstep(0.05, r_parallaxGrazing + 0.05, offsetDir.z);
+  #else
 	offsetDir.xy *= -u_NormalScale.a / offsetDir.z;
+  #endif
 
 	texCoords += offsetDir.xy * RayIntersectDisplaceMap(texCoords, offsetDir.xy, u_NormalMap);
 #endif
