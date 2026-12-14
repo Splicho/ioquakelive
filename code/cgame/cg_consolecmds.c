@@ -1025,6 +1025,7 @@ static consoleCommand_t commands[] = {
     {"split", CG_Split_f},
     {"splitnext", CG_SplitNext_f},
     {"goretest", CG_GoreTest_f},
+    {"gorespray", CG_GoreSpray_f},
     {"shockwavetest", CG_ShockwaveTest_f},
     {"lightfxtest", CG_LightFxTest_f},
     {"lightfxstats", CG_LightFxStats_f},

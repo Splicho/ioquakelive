@@ -18,6 +18,12 @@ into content/pak01 so it ends up in pak01.pk3:
   gfx/gore/drop.png            blood droplet
   gfx/gore/mark1.png           blood splats for floors and walls
   gfx/gore/mark2.png
+  gfx/gore/splat1-4.png        organic splats for the FX-16 stains (metaballs + noise)
+  gfx/gore/streak1-3.png       blood running down a wall (FX-16), top to bottom
+  gfx/gore/bead.png            the drop at the head of a run
+  gfx/gore/puddle1-2.png       a pool of blood that grows on the floor
+  gfx/gore/dye.png             a cloud of blood dissolving in water
+  gfx/gore/film.png            the blood film floating on the water surface
 
 The shaders live in content/pak01/scripts/gore.shader (hand written).
 Output is deterministic: run it again and git shows no change.
@@ -33,6 +39,7 @@ import struct
 
 import numpy as np
 from PIL import Image, ImageFilter
+from scipy import ndimage
 
 # ---------------------------------------------------------------- md3 writer
 
@@ -449,6 +456,169 @@ def make_mark(path, seed):
     save_rgba(path, np.stack([r, g, b, alpha], axis=-1))
 
 
+def _grid(w, h):
+    x = (np.arange(w) + 0.5) / w * 2 - 1
+    y = (np.arange(h) + 0.5) / h * 2 - 1
+    return np.meshgrid(x, y)
+
+
+def _warp(rng, xx, yy, amount, octaves=3):
+    """Domain warp: wobbly, liquid outlines instead of geometric ones."""
+    h, w = xx.shape
+    nx = noise2d(rng, w, h, octaves, wrap_x=False) * 2 - 1
+    ny = noise2d(rng, w, h, octaves, wrap_x=False) * 2 - 1
+    return xx + amount * nx, yy + amount * ny
+
+
+def _metaballs(xx, yy, balls):
+    """Compact (Wyvill) metaballs, influence 2r: neighbours melt together
+    but far ones do not, so thin fingers stay thin. 1.0 is the surface of a
+    lone ball."""
+    f = np.zeros_like(xx)
+    for cx, cy, r in balls:
+        q = 1 - ((xx - cx) ** 2 + (yy - cy) ** 2) / (4 * r * r)
+        f += np.maximum(q, 0) ** 3
+    return f / 0.421875
+
+
+def _blood(rng, f, px, alpha_in=0.93):
+    """Colour and alpha of a blood field: soft but defined edge about `px`
+    texels wide, a darker, thicker rim (drying first) and a slightly uneven
+    wet interior."""
+    h, w = f.shape
+    inside = f >= 1.0
+    sd = ndimage.distance_transform_edt(inside) - ndimage.distance_transform_edt(~inside)  # texels to the outline
+    edge = np.clip(sd / px + 0.5, 0, 1)
+    edge = edge * edge * (3 - 2 * edge)
+    rim = np.exp(-np.maximum(sd, 0) / (1.6 * px))  # 1 at the outline, 0 inside
+    n = noise2d(rng, w, h, 4, wrap_x=False)
+    a = edge * (alpha_in + (1 - alpha_in) * rim) * (0.94 + 0.06 * n)
+    r = (100 + 34 * n) * (1 - 0.14 * rim)
+    g = (4 + 7 * n) * (1 - 0.1 * rim) + 2 * rim
+    b = (6 + 7 * n) * (1 - 0.1 * rim) + 1 * rim
+    return np.stack([r, g, b, a * 255], axis=-1)
+
+
+def _border(xx, yy, margin=0.06):
+    return np.clip((1 - np.maximum(np.abs(xx), np.abs(yy))) / margin, 0, 1)
+
+
+def make_splat(path, seed):
+    """A splash of blood: merged blobs, splash fingers ending in beads and
+    satellite droplets, some elongated towards the centre."""
+    rng = np.random.default_rng(seed)
+    size = 256
+    xx, yy = _grid(size, size)
+    wx, wy = _warp(rng, xx, yy, 0.07, octaves=4)
+    balls = [(rng.uniform(-0.05, 0.05), rng.uniform(-0.05, 0.05), rng.uniform(0.24, 0.29))]
+    for _ in range(rng.integers(6, 11)):
+        ang, d = rng.uniform(0, 2 * math.pi), rng.uniform(0.1, 0.34)
+        balls.append((math.cos(ang) * d, math.sin(ang) * d, rng.uniform(0.08, 0.17)))
+    # fingers: chains of shrinking balls ending in a bead
+    for _ in range(rng.integers(3, 7)):
+        ang = rng.uniform(0, 2 * math.pi)
+        length = rng.uniform(0.35, 0.72)
+        steps = 12
+        for k in range(steps):
+            t = (k + 1) / steps
+            d = 0.2 + (length - 0.2) * t
+            wob = 0.04 * math.sin(t * 5 + ang * 3)
+            r = 0.05 * (1 - 0.6 * t)
+            balls.append((math.cos(ang + wob) * d, math.sin(ang + wob) * d, r))
+        d = length + 0.02
+        balls.append((math.cos(ang) * d, math.sin(ang) * d, rng.uniform(0.03, 0.05)))
+    f = _metaballs(wx, wy, balls)
+    # satellite droplets, the faster ones stretched along their flight
+    for _ in range(rng.integers(14, 26)):
+        ang, d = rng.uniform(0, 2 * math.pi), rng.uniform(0.45, 0.88)
+        r = rng.uniform(0.01, 0.035) * (1.15 - d)
+        cx, cy = math.cos(ang) * d, math.sin(ang) * d
+        f += _metaballs(wx, wy, [(cx, cy, r)])
+        if rng.random() < 0.4:
+            f += _metaballs(wx, wy, [(cx - math.cos(ang) * r * 1.4, cy - math.sin(ang) * r * 1.4, r * 0.6),
+                                     (cx - math.cos(ang) * r * 2.6, cy - math.sin(ang) * r * 2.6, r * 0.35)])
+    col = _blood(rng, f, 2.0)
+    col[..., 3] *= _border(xx, yy)
+    save_rgba(path, col)
+
+
+def make_streak(path, seed):
+    """Blood running down a wall, top (t = 0, under the splat) to the head
+    (t = 1). It wobbles, thins out and thickens where it paused; the rows
+    past the head and the side columns are transparent, so the clamped decal
+    is revealed by stretching t. The head itself is gore/bead."""
+    rng = np.random.default_rng(seed)
+    w, h = 32, 256
+    xx, yy = _grid(w, h)
+    t = (yy + 1) / 2
+    p1, p2 = rng.uniform(0, 2 * math.pi, 2)
+    f1, f2 = rng.uniform(1.2, 2.2), rng.uniform(3.5, 6.0)
+    centre = (0.16 * np.sin(2 * math.pi * f1 * t + p1) + 0.07 * np.sin(2 * math.pi * f2 * t + p2)) * np.clip(t * 5, 0, 1)
+    width = 0.2 + 0.5 * (1 - np.clip(t / 0.95, 0, 1)) ** 1.3
+    for _ in range(rng.integers(2, 4)):
+        tk = rng.uniform(0.2, 0.85)
+        width += rng.uniform(0.1, 0.22) * np.exp(-((t - tk) / 0.035) ** 2)
+    width = width * (1 - 0.6 * np.clip((t - 0.9) / 0.08, 0, 1))
+    d = np.abs(xx - centre)
+    f = np.exp((width - d) * 3.0)  # 1 at the edge, the same as a metaball
+    col = _blood(rng, f, 1.2, alpha_in=0.95)
+    col[..., 3] *= np.clip((0.985 - t) * 80, 0, 1) * np.clip((1 - np.abs(xx)) * 8, 0, 1)
+    save_rgba(path, col)
+
+
+def make_bead(path):
+    """The drop that gathers at the head of a run: heavier at the bottom."""
+    rng = np.random.default_rng(45)
+    size = 64
+    xx, yy = _grid(size, size)
+    wx, wy = _warp(rng, xx, yy, 0.03)
+    f = _metaballs(wx, wy, [(0, 0.12, 0.42), (0, -0.22, 0.28), (0, -0.45, 0.16)])
+    col = _blood(rng, f, 1.5, alpha_in=0.95)
+    col[..., 3] *= _border(xx, yy, 0.1)
+    save_rgba(path, col)
+
+
+def make_puddle(path, seed):
+    """A pool that spreads on the floor: one smooth body with a few lobes."""
+    rng = np.random.default_rng(seed)
+    size = 256
+    xx, yy = _grid(size, size)
+    wx, wy = _warp(rng, xx, yy, 0.05, octaves=2)
+    balls = [(0, 0, 0.42)]
+    for _ in range(rng.integers(4, 7)):
+        ang, d = rng.uniform(0, 2 * math.pi), rng.uniform(0.2, 0.45)
+        balls.append((math.cos(ang) * d, math.sin(ang) * d, rng.uniform(0.14, 0.26)))
+    f = _metaballs(wx, wy, balls)
+    col = _blood(rng, f, 3.0, alpha_in=0.93)
+    col[..., 3] *= _border(xx, yy)
+    save_rgba(path, col)
+
+
+def make_dye(path):
+    rng = np.random.default_rng(43)
+    size = 64
+    rr = soft_disc(size, rng, 0.3)
+    n = noise2d(rng, size, size, 4, wrap_x=False)
+    a = np.clip(1 - rr, 0, 1) ** 2.2 * (0.45 + 0.9 * n)
+    a = np.clip(a, 0, 1) * 235
+    col = np.stack([np.full_like(a, 92) + 20 * n, np.full_like(a, 4), np.full_like(a, 7), a], axis=-1)
+    save_rgba(path, col)
+
+
+def make_film(path):
+    rng = np.random.default_rng(44)
+    size = 128
+    rr = soft_disc(size, rng, 0.35)
+    n = noise2d(rng, size, size, 5, wrap_x=False)
+    # thin, streaky film: denser in the middle, tendrils at the edge
+    a = np.clip((0.85 - rr) * 3, 0, 1) * np.clip((n - 0.3) * 2.2, 0, 1)
+    c = (np.arange(size) + 0.5) / size * 2 - 1
+    xx, yy = np.meshgrid(c, c)
+    a *= np.clip((1 - np.maximum(np.abs(xx), np.abs(yy))) * 12, 0, 1)
+    col = np.stack([np.full_like(a, 105) + 25 * n, np.full_like(a, 6), np.full_like(a, 9), a * 210], axis=-1)
+    save_rgba(path, col)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     here = os.path.dirname(os.path.abspath(__file__))
@@ -476,6 +646,15 @@ def main():
     make_drop(os.path.join(gfx, "drop.png"))
     make_mark(os.path.join(gfx, "mark1.png"), 31)
     make_mark(os.path.join(gfx, "mark2.png"), 32)
+    for i in range(4):
+        make_splat(os.path.join(gfx, "splat%d.png" % (i + 1)), 51 + i)
+    for i in range(3):
+        make_streak(os.path.join(gfx, "streak%d.png" % (i + 1)), 61 + i)
+    make_bead(os.path.join(gfx, "bead.png"))
+    for i in range(2):
+        make_puddle(os.path.join(gfx, "puddle%d.png" % (i + 1)), 71 + i)
+    make_dye(os.path.join(gfx, "dye.png"))
+    make_film(os.path.join(gfx, "film.png"))
 
 
 if __name__ == "__main__":

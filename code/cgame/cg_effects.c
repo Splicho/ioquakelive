@@ -1266,6 +1266,7 @@ void CG_RegisterGore(void) {
     goreMedia.flesh[1] = trap_R_RegisterModel("models/gore/flesh2.md3");
     goreMedia.shard = trap_R_RegisterModel("models/gore/shard.md3");
     goreMedia.bolt = trap_R_RegisterModel("models/gore/bolt.md3");
+    CG_GoreStainRegister();
 }
 
 qboolean CG_GoreActive(void) {
@@ -1348,7 +1349,8 @@ static localEntity_t* CG_GoreBlood(const vec3_t origin, const vec3_t velocity, f
     return le;
 }
 
-static void CG_GoreMark(const vec3_t origin, const vec3_t normal, float radius) {
+/* kind: GORE_STAIN_DROP, _CHUNK or _POOL; how it stains, runs and drips is in cg_gorestain.c */
+static void CG_GoreMark(const vec3_t origin, const vec3_t normal, float radius, int kind) {
     vec3_t point;
     float light;
 
@@ -1358,8 +1360,7 @@ static void CG_GoreMark(const vec3_t origin, const vec3_t normal, float radius) 
     /* marks are not lit by the lightmap: sample the light just off the surface */
     VectorMA(origin, 4.0f, normal, point);
     light = CG_GoreLight(point);
-    CG_ImpactMark(goreMedia.marks[rand() & 1], origin, normal, random() * 360.0f, light, light, light, 1, qtrue, radius,
-                  qfalse);
+    CG_GoreStainMark(goreMedia.marks[rand() & 1], origin, normal, radius, light, kind);
 }
 
 static void CG_GoreSpark(const vec3_t origin, const vec3_t velocity, int startTime) {
@@ -1461,12 +1462,41 @@ void CG_AddGoreBlood(localEntity_t* le) {
         re->radius = le->radius * (1.0f + 1.6f * c);
         alpha = le->color[3] * (1.0f - c) * (1.0f - c);
     } else {
+        vec3_t surface;
+        int what = -1;
+
         BG_EvaluateTrajectory(&le->pos, cg.time, newOrigin);
+        if (CG_GoreWaterOn()) {
+            /* blood that reaches water dissolves in it */
+            if (CG_GoreWaterEntry(re->origin, newOrigin, surface)) {
+                vec3_t vel;
+
+                BG_EvaluateTrajectoryDelta(&le->pos, cg.time, vel);
+                CG_GoreWaterBurst(surface, vel, le->radius > 2.4f ? 1.0f : 0.5f, le->color[0]);
+                CG_FreeLocalEntity(le);
+                return;
+            }
+            if (CG_GoreUnderWater(re->origin)) {
+                if (rand() & 1) {
+                    CG_GoreWaterPuff(re->origin, le->pos.trDelta, 0.5f, le->color[0]);
+                }
+                CG_FreeLocalEntity(le);
+                return;
+            }
+        }
         CG_Trace(&trace, re->origin, NULL, NULL, newOrigin, -1, CONTENTS_SOLID);
+        if (trace.fraction < 1.0f && !trace.startsolid) {
+            /* through the holes of a grate, but not through glass */
+            what = CG_GoreSurfaceAt(trace.endpos, trace.plane.normal);
+            if (what == MARKPROBE_HOLE && CG_GorePassThrough(le, &trace, re->origin, newOrigin)) {
+                trace.fraction = 1.0f;
+                VectorCopy(le->pos.trBase, newOrigin);
+            }
+        }
         if (trace.fraction < 1.0f) {
-            if (le->leMarkType == LEMT_BLOOD && !trace.startsolid &&
+            if (le->leMarkType == LEMT_BLOOD && !trace.startsolid && what != MARKPROBE_BLENDED &&
                 !(CG_PointContents(trace.endpos, 0) & CONTENTS_NODROP)) {
-                CG_GoreMark(trace.endpos, trace.plane.normal, le->radius * (2.0f + 2.5f * random()));
+                CG_GoreMark(trace.endpos, trace.plane.normal, le->radius * (2.0f + 2.5f * random()), GORE_STAIN_DROP);
             }
             CG_FreeLocalEntity(le);
             return;
@@ -1547,6 +1577,21 @@ void CG_AddGoreChunk(localEntity_t* le) {
     }
 
     BG_EvaluateTrajectory(&le->pos, cg.time, newOrigin);
+    if (CG_GoreWaterOn() && !(le->leFlags & LEF_GORE_METAL)) {
+        /* lightColor: [0] when it went into the water, [1] its last cloud */
+        vec3_t surface;
+
+        if (CG_GoreWaterEntry(re->origin, newOrigin, surface)) {
+            BG_EvaluateTrajectoryDelta(&le->pos, cg.time, velocity);
+            CG_GoreWaterBurst(surface, velocity, (le->leFlags & LEF_GORE_EYE) ? 2.0f : 4.0f, le->color[0]);
+            le->lightColor[0] = le->lightColor[1] = (float)cg.time;
+        } else if (le->lightColor[0] > 0.0f && cg.time - (int)le->lightColor[0] < 3000 &&
+                   cg.time - (int)le->lightColor[1] >= 200 && CG_GoreUnderWater(newOrigin)) {
+            BG_EvaluateTrajectoryDelta(&le->pos, cg.time, velocity);
+            CG_GoreWaterPuff(newOrigin, velocity, 1.5f, le->color[0]);
+            le->lightColor[1] = (float)cg.time;
+        }
+    }
     box = 1.5f * scale;
     VectorSet(mins, -box, -box, -box);
     VectorSet(maxs, box, box, box);
@@ -1568,11 +1613,12 @@ void CG_AddGoreChunk(localEntity_t* le) {
     }
 
     if (le->leMarkType == LEMT_BLOOD) {
-        CG_GoreMark(trace.endpos, trace.plane.normal, (le->leFlags & LEF_GORE_EYE) ? 6.0f : 10.0f + random() * 10.0f);
+        CG_GoreMark(trace.endpos, trace.plane.normal, (le->leFlags & LEF_GORE_EYE) ? 6.0f : 10.0f + random() * 10.0f,
+                    GORE_STAIN_CHUNK);
         /* a second, smaller smear on the next bounce */
         le->leMarkType = (le->leBounceSoundType == LEBS_BLOOD) ? LEMT_BURN : LEMT_NONE;
     } else if (le->leMarkType == LEMT_BURN) {
-        CG_GoreMark(trace.endpos, trace.plane.normal, 5.0f + random() * 5.0f);
+        CG_GoreMark(trace.endpos, trace.plane.normal, 5.0f + random() * 5.0f, GORE_STAIN_DROP);
         le->leMarkType = LEMT_NONE;
     }
 
@@ -1714,7 +1760,15 @@ static void CG_GoreExplode(const vec3_t bodyOrigin, const vec3_t dir, goreCause_
     end[2] -= 96.0f;
     CG_Trace(&trace, origin, NULL, NULL, end, -1, CONTENTS_SOLID);
     if (trace.fraction < 1.0f && !trace.startsolid) {
-        CG_GoreMark(trace.endpos, trace.plane.normal, (20.0f + 16.0f * k) * (0.6f + 0.4f * level));
+        CG_GoreMark(trace.endpos, trace.plane.normal, (20.0f + 16.0f * k) * (0.6f + 0.4f * level), GORE_STAIN_POOL);
+    }
+
+    /* blown up under water: a big cloud of blood */
+    if (CG_GoreUnderWater(origin)) {
+        for (i = 0; i < 6; i++) {
+            CG_GoreConeVelocity(gibDir, 60.0f, 1.2f, vel);
+            CG_GoreWaterPuff(origin, vel, 3.0f * k * (0.6f + 0.4f * level), light);
+        }
     }
 
     /* fast spray along the damage direction */
@@ -1777,6 +1831,11 @@ static void CG_GoreExplode(const vec3_t bodyOrigin, const vec3_t dir, goreCause_
         vel[2] += 220.0f;
         CG_GoreChunk(origin, vel, goreMedia.eye, 1.25f, 8000 + (rand() & 2047), LEF_GORE_EYE, light);
     }
+}
+
+/* A falling drop that stains where it lands (blood dripping from a ceiling). */
+void CG_GoreDrop(const vec3_t origin, const vec3_t velocity, float radius, float light, int startTime) {
+    CG_GoreBlood(origin, velocity, radius, 1600, 1.0f, light, qfalse, qtrue, startTime);
 }
 
 qboolean CG_GoreGibPlayer(centity_t* cent, const vec3_t dir) {
@@ -1856,6 +1915,57 @@ void CG_GoreTest_f(void) {
                               CG_Q3GibsEnabled() ? cgs.media.gibSound : cgs.media.electroGibSound[0]);
             CG_GibPlayer(o, dir);
         }
+    }
+}
+
+/*
+gorespray [drops] [chunks] [speed] [spread]
+
+Cheat/demo tool for FX-16: throw blood straight from the view (16 drops, no
+chunks, 600 u/s, spread 0.08), to see how it stains what is in front:
+grates, glass, walls, water.
+*/
+void CG_GoreSpray_f(void) {
+    vec3_t forward, origin, vel;
+    int drops, chunks, i;
+    float speed, spread, light;
+
+    if (!cg.demoPlayback && !cgs.svCheats) {
+        CG_Printf("gorespray needs a demo or sv_cheats 1\n");
+        return;
+    }
+    if (!CG_GoreActive()) {
+        CG_Printf("gorespray needs cg_gore 1 or 2\n");
+        return;
+    }
+    drops = trap_Argc() > 1 ? atoi(CG_Argv(1)) : 16;
+    chunks = trap_Argc() > 2 ? atoi(CG_Argv(2)) : 0;
+    speed = trap_Argc() > 3 ? atof(CG_Argv(3)) : 600.0f;
+    spread = trap_Argc() > 4 ? atof(CG_Argv(4)) : 0.08f;
+    drops = drops < 0 ? 0 : drops > 200 ? 200 : drops;
+    chunks = chunks < 0 ? 0 : chunks > 10 ? 10 : chunks;
+
+    AngleVectors(cg.refdefViewAngles, forward, NULL, NULL);
+    VectorMA(cg.refdef.vieworg, 8.0f, forward, origin);
+    light = CG_GoreLight(origin);
+    {
+        trace_t tr;
+        vec3_t end;
+
+        VectorMA(origin, 8192.0f, forward, end);
+        CG_Trace(&tr, origin, NULL, NULL, end, -1, CONTENTS_SOLID);
+        CG_Printf("gorespray: from (%.0f %.0f %.0f) hits (%.0f %.0f %.0f) normal (%.2f %.2f %.2f) at %.0f, surface %d\n",
+                  origin[0], origin[1], origin[2], tr.endpos[0], tr.endpos[1], tr.endpos[2], tr.plane.normal[0],
+                  tr.plane.normal[1], tr.plane.normal[2], tr.fraction * 8192.0f,
+                  tr.fraction < 1.0f ? CG_GoreSurfaceAt(tr.endpos, tr.plane.normal) : -2);
+    }
+    for (i = 0; i < drops; i++) {
+        CG_GoreConeVelocity(forward, speed, spread, vel);
+        CG_GoreBlood(origin, vel, 2.5f + random() * 2.5f, 3000, 1.0f, light, qfalse, qtrue, cg.time);
+    }
+    for (i = 0; i < chunks; i++) {
+        CG_GoreConeVelocity(forward, speed, spread, vel);
+        CG_GoreChunk(origin, vel, goreMedia.flesh[i & 1], 0.9f + random() * 0.5f, 6000 + (rand() & 2047), 0, light);
     }
 }
 
