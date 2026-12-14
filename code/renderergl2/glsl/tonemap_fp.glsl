@@ -51,5 +51,8 @@ void main()
 
 	color.rgb += vec3(1.0/510.0 * mod(gl_FragCoord.x + gl_FragCoord.y, 2.0) - 1.0/1020.0);
 
-	gl_FragColor = color;
+	// The tone mapped image is opaque.  Passing the source alpha through would
+	// hand the display surface whatever the HDR buffer happened to contain, and
+	// capture tools read that alpha and darken the exported frame.
+	gl_FragColor = vec4(color.rgb, 1.0);
 }

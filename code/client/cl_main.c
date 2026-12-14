@@ -776,6 +776,7 @@ static int		demoStretchAt[MAX_DEMO_STRETCHES];
 static int		demoStretches;
 static int		demoStretch;
 static int		demoLastSnap = -1;
+#define DEMO_SEEK_STEP	1000
 static int		demoSeekTarget = -1;
 static int		demoSeekStretch;
 static qboolean	demoSeekRestart;
@@ -1318,13 +1319,25 @@ void CL_DemoSeekApply(void) {
 		}
 	}
 	if (demoSeekTarget >= 0) {
+		qboolean reached = qfalse;
+
 		if (demoStretch < demoSeekStretch && demoStretch < demoStretches) {
 			target = demoStretchStart[demoStretch] + demoStretchLength[demoStretch] + 1000;
 		} else {
 			target = demoStretch == demoSeekStretch ? demoSeekTarget : cl.serverTime;
-			demoSeekTarget = -1;
+			reached = qtrue;
 		}
 		ahead = target - cl.serverTime;
+		/* Walk forward a second per frame at most: the reliable command buffer
+		   only holds MAX_RELIABLE_COMMANDS, and a bigger jump drops the config
+		   string changes (teams, scores, round times) on the way. */
+		if (ahead > DEMO_SEEK_STEP) {
+			ahead = DEMO_SEEK_STEP;
+			reached = qfalse;
+		}
+		if (reached) {
+			demoSeekTarget = -1;
+		}
 		if (ahead > 0) {
 			cl.serverTimeDelta += ahead;
 			cl.serverTime += ahead;

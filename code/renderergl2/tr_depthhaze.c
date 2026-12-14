@@ -93,6 +93,11 @@ void RB_DepthHaze(FBO_t* dstFbo, ivec4_t dstBox) {
     GL_State(GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA);
     GL_Cull(CT_TWO_SIDED);
 
+    // The blend weight rides in the fragment alpha, so writing it to the frame
+    // buffer would leave the surface partly transparent.  Screen capture reads
+    // that alpha and darkens the result, so keep the alpha channel untouched.
+    qglColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
+
     GLSL_BindProgram(&tr.depthHazeShader);
     GLSL_SetUniformMat4(&tr.depthHazeShader, UNIFORM_MODELVIEWPROJECTIONMATRIX, clipSpace);
     GLSL_SetUniformVec4(&tr.depthHazeShader, UNIFORM_VIEWINFO, viewInfo);
@@ -113,6 +118,8 @@ void RB_DepthHaze(FBO_t* dstFbo, ivec4_t dstBox) {
     // RB_InstantQuad() binds textureColorShader itself and would overwrite the
     // uniforms above, so the raw quad helper is the only correct call here.
     RB_InstantQuad2(quadVerts, texCoords);
+
+    qglColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 
     GL_State(GLS_DEFAULT);
 
