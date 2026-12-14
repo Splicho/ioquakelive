@@ -89,6 +89,11 @@ Cost control (all archived; 0 for a budget means "by cg_goreQuality"):
 #define GF_GRAVITY 800.0f
 #define GF_CELL 10.0f       // merge grid
 #define GF_HASH 1024
+#define GF_WORDS (GF_MAX / 32)
+#define GF_LAZY 64          // ms: a stuck drop far away and out of view moves this seldom
+#define GF_LAZY_DIST 160.0f
+#define GF_PROBE 2.0f       // a stuck drop looks for the edge every this many units it moves
+#define GF_LOD_ORIGINS 8    // origins whose PVS test a frame keeps (a burst sends many drops from one)
 
 typedef struct {
     qboolean active;
@@ -105,6 +110,7 @@ typedef struct {
     qboolean dripped;
     int fadeStart;      // budget: taken back, it shrinks away from here (0: no)
     float trail;        // stuck on a wall: how far it has run since its last trail mark
+    float probe;        // stuck: how far it has moved since it last looked for an edge
     int next;           // merge grid chain
 } gfDrop_t;
 
@@ -121,7 +127,39 @@ static struct {
     int capsTime, caps;
     int seed;
     int hash[GF_HASH];
+    // the slots in use, a bit each: the loops visit them in slot order
+    // without walking all GF_MAX when there is little or nothing
+    unsigned int live[GF_WORDS];
+    int numLive;
+    // CG_GoreFluidLod for this frame's view
+    int lodFrame, lodNum, lodNext;
+    vec3_t lodView;
+    float lodFov[2], lodCos;
+    vec3_t lodOrigin[GF_LOD_ORIGINS];
+    qboolean lodPVS[GF_LOD_ORIGINS];
 } gf;
+
+/* The first bit set in `bits` (`words` of 32) from bit `i` on, -1 when none. */
+int CG_GoreNextBit(const unsigned int* bits, int words, int i) {
+    static const int debruijn[32] = {0,  1,  28, 2,  29, 14, 24, 3, 30, 22, 20, 15, 25, 17, 4,  8,
+                                     31, 27, 13, 23, 21, 19, 16, 7, 26, 12, 18, 6,  11, 5,  10, 9};
+    unsigned int b;
+    int w = i >> 5;
+
+    if (w >= words) {
+        return -1;
+    }
+    b = bits[w] & (0xFFFFFFFFu << (i & 31));
+    while (!b) {
+        if (++w >= words) {
+            return -1;
+        }
+        b = bits[w];
+    }
+    return (w << 5) + debruijn[((b & (0u - b)) * 0x077CB531u) >> 27];
+}
+
+#define GF_FOR_LIVE(i) for (i = CG_GoreNextBit(gf.live, GF_WORDS, 0); i >= 0; i = CG_GoreNextBit(gf.live, GF_WORDS, i + 1))
 
 /* Liquid gore on: cg_gore, cg_goreQuality and a renderer that draws it. */
 qboolean CG_GoreFluidOn(void) {
@@ -137,6 +175,8 @@ qboolean CG_GoreFluidOn(void) {
 
 void CG_GoreFluidClear(void) {
     memset(gf.d, 0, sizeof(gf.d));
+    memset(gf.live, 0, sizeof(gf.live));
+    gf.numLive = 0;
     gf.next = 0;
     gf.lastTime = 0;
 }
@@ -171,22 +211,50 @@ How much of a drop at `p` is worth simulating: 0 near, 1 at mid distance,
 */
 static int CG_GoreFluidLod(const vec3_t p) {
     vec3_t dir;
-    float dist, near = cg_goreLodNear.value, far = cg_goreLodFar.value, c;
+    float dist, near = cg_goreLodNear.value, far = cg_goreLodFar.value;
+    qboolean pvs;
+    int i;
+
+    // what holds for the whole frame's view, once: the cone, and the PVS
+    // tests of the last few origins (a burst sends its drops from a few)
+    if (gf.lodFrame != cg.clientFrame || !VectorCompare(gf.lodView, cg.refdef.vieworg) || gf.lodFov[0] != cg.refdef.fov_x ||
+        gf.lodFov[1] != cg.refdef.fov_y) {
+        gf.lodFrame = cg.clientFrame;
+        VectorCopy(cg.refdef.vieworg, gf.lodView);
+        gf.lodFov[0] = cg.refdef.fov_x;
+        gf.lodFov[1] = cg.refdef.fov_y;
+        gf.lodNum = gf.lodNext = 0;
+        // outside the view cone, with a margin for what flies into it
+        gf.lodCos =
+            (float)cos(DEG2RAD(0.5f * (cg.refdef.fov_x > cg.refdef.fov_y ? cg.refdef.fov_x : cg.refdef.fov_y) + 25.0f));
+    }
 
     VectorSubtract(p, cg.refdef.vieworg, dir);
     dist = VectorNormalize(dir);
     if (far < near) {
         far = near;
     }
-    if (dist > far || !trap_R_inPVS(cg.refdef.vieworg, p)) {
+    if (dist > far) {
         return 2;
     }
-    if (dist > 160.0f) {
-        // outside the view cone, with a margin for what flies into it
-        c = (float)cos(DEG2RAD(0.5f * (cg.refdef.fov_x > cg.refdef.fov_y ? cg.refdef.fov_x : cg.refdef.fov_y) + 25.0f));
-        if (DotProduct(dir, cg.refdef.viewaxis[0]) < c) {
-            return 2;
+    for (i = 0; i < gf.lodNum && !VectorCompare(gf.lodOrigin[i], p); i++) {
+    }
+    if (i < gf.lodNum) {
+        pvs = gf.lodPVS[i];
+    } else {
+        pvs = (qboolean)trap_R_inPVS(cg.refdef.vieworg, p);
+        VectorCopy(p, gf.lodOrigin[gf.lodNext]);
+        gf.lodPVS[gf.lodNext] = pvs;
+        gf.lodNext = (gf.lodNext + 1) % GF_LOD_ORIGINS;
+        if (gf.lodNum < GF_LOD_ORIGINS) {
+            gf.lodNum++;
         }
+    }
+    if (!pvs) {
+        return 2;
+    }
+    if (dist > 160.0f && DotProduct(dir, cg.refdef.viewaxis[0]) < gf.lodCos) {
+        return 2;
     }
     return dist > near ? 1 : 0;
 }
@@ -244,16 +312,16 @@ static void CG_GoreFluidSortFar(void) {
 
     gf.farTime = cg.time;
     gf.farCount = gf.farPos = gf.active = 0;
-    for (i = 0; i < GF_MAX; i++) {
-        if (gf.d[i].active && !gf.d[i].fadeStart) {
+    GF_FOR_LIVE(i) {
+        if (!gf.d[i].fadeStart) {
             gf.active++;
         }
     }
     if (gf.active < CG_GoreFluidBudget() - 64) {
         return;  // room enough: no list
     }
-    for (i = 0; i < GF_MAX; i++) {
-        if (!gf.d[i].active || gf.d[i].fadeStart) {
+    GF_FOR_LIVE(i) {
+        if (gf.d[i].fadeStart) {
             continue;
         }
         d2 = DistanceSquared(gf.d[i].pos, cg.refdef.vieworg);
@@ -380,6 +448,10 @@ void CG_GoreFluidSpawn(const vec3_t origin, const vec3_t velocity, float radius,
 
     d = CG_GoreFluidAlloc();
 
+    if (!d->active) {
+        gf.live[(d - gf.d) >> 5] |= 1u << ((d - gf.d) & 31);
+        gf.numLive++;
+    }
     memset(d, 0, sizeof(*d));
     d->active = qtrue;
     d->kind = kind;
@@ -408,6 +480,10 @@ void CG_GoreFluidSpawn(const vec3_t origin, const vec3_t velocity, float radius,
 }
 
 static void CG_GoreFluidKill(gfDrop_t* d) {
+    if (d->active) {
+        gf.live[(d - gf.d) >> 5] &= ~(1u << ((d - gf.d) & 31));
+        gf.numLive--;
+    }
     d->active = qfalse;
 }
 
@@ -644,28 +720,43 @@ static void CG_GoreFluidStuck(gfDrop_t* d, float dt) {
 
     if (VectorLengthSquared(d->vel) > 1.0f) {
         vec3_t newPos;
+        float move;
 
         VectorMA(d->pos, dt, d->vel, newPos);
-        // still on the surface? past an edge it falls
-        VectorMA(newPos, 1.0f, d->normal, a);
-        VectorMA(newPos, -(d->radius + 3.0f), d->normal, b);
-        CG_Trace(&tr, a, NULL, NULL, b, -1, CONTENTS_SOLID);
-        if (tr.fraction == 1.0f && !tr.startsolid) {
-            d->state = GF_FLY;
-            d->stateTime = cg.time;
-            d->squash *= 0.5f;
-            VectorCopy(newPos, d->pos);
-            return;
+        move = Distance(d->pos, newPos);
+        // still on the surface? past an edge it falls (looked for every
+        // GF_PROBE units, so it is never further than that past the edge)
+        d->probe += move;
+        if (d->probe >= GF_PROBE) {
+            d->probe = 0.0f;
+            VectorMA(newPos, 1.0f, d->normal, a);
+            VectorMA(newPos, -(d->radius + 3.0f), d->normal, b);
+            CG_Trace(&tr, a, NULL, NULL, b, -1, CONTENTS_SOLID);
+            if (tr.fraction == 1.0f && !tr.startsolid) {
+                d->state = GF_FLY;
+                d->stateTime = cg.time;
+                d->squash *= 0.5f;
+                VectorCopy(newPos, d->pos);
+                return;
+            }
         }
         CG_Trace(&tr, d->pos, NULL, NULL, newPos, -1, CONTENTS_SOLID);
         if (tr.fraction == 1.0f) {
             if (d->normal[2] <= 0.7f && d->normal[2] > -0.7f && d->markKind >= 0) {
-                // running down a wall: it leaves a thinning trail behind
-                d->trail += Distance(d->pos, newPos);
-                if (d->trail > 1.0f + d->radius) {
+                // running down a wall: it leaves a thinning trail behind,
+                // a mark every 1 + radius units near, as far apart on
+                // screen past cg_goreLodNear (the drop thins as much)
+                float near = cg_goreLodNear.value, dist = Distance(d->pos, cg.refdef.vieworg), apart = 1.0f;
+
+                if (near > 0.0f && dist > near) {
+                    apart = dist / near;
+                }
+                d->trail += move;
+                if (d->trail > (1.0f + d->radius) * apart) {
                     d->trail = 0.0f;
-                    CG_GoreFluidMark(d->pos, d->normal, d->radius * (0.9f + 0.3f * random()), GORE_STAIN_DROP);
-                    d->radius *= 0.985f;
+                    // the light it had when it was thrown: no new sample a mark
+                    CG_GoreFluidMarkLit(d->pos, d->normal, d->radius * (0.9f + 0.3f * random()), GORE_STAIN_DROP, d->light);
+                    d->radius *= apart > 1.0f ? (float)pow(0.985f, apart) : 0.985f;
                 }
             }
             VectorCopy(newPos, d->pos);
@@ -712,13 +803,16 @@ static void CG_GoreFluidWater(gfDrop_t* d, float dt) {
 static void CG_GoreFluidMerge(void) {
     int i, j, h;
 
+    if (!gf.numLive) {
+        return;
+    }
     for (i = 0; i < GF_HASH; i++) {
         gf.hash[i] = -1;
     }
-    for (i = 0; i < GF_MAX; i++) {
+    GF_FOR_LIVE(i) {
         gfDrop_t* d = &gf.d[i];
 
-        if (!d->active || d->state != GF_FLY || cg.time < d->born) {
+        if (d->state != GF_FLY || cg.time < d->born) {
             continue;
         }
         h = ((int)floor(d->pos[0] / GF_CELL) * 73856093 ^ (int)floor(d->pos[1] / GF_CELL) * 19349663 ^
@@ -816,10 +910,11 @@ void CG_AddGoreFluid(void) {
         return;
     }
 
-    for (i = 0; i < GF_MAX; i++) {
+    GF_FOR_LIVE(i) {
         gfDrop_t* d = &gf.d[i];
+        int stride = GF_STEP;
 
-        if (!d->active || cg.time < d->born) {
+        if (cg.time < d->born) {
             continue;
         }
         if (d->fadeStart && cg.time - d->fadeStart >= 500) {
@@ -827,12 +922,21 @@ void CG_AddGoreFluid(void) {
             CG_GoreFluidKill(d);
             continue;
         }
+        if (d->state == GF_STUCK && DistanceSquared(d->pos, cg.refdef.vieworg) > GF_LAZY_DIST * GF_LAZY_DIST &&
+            !CG_SphereInView(d->pos, d->radius + 8.0f)) {
+            // stuck, far enough and out of view: it moves in GF_LAZY steps
+            // of game time, waiting for one's worth
+            if (cg.time - d->simTime < GF_LAZY) {
+                continue;
+            }
+            stride = GF_LAZY;
+        }
         // fixed steps of game time (a spurt born mid frame starts there)
         for (t = d->simTime; t < cg.time && d->active; t += step) {
             step = cg.time - t;
-            if (step > GF_STEP) {
+            if (step > stride) {
                 // 17 ms at 60 fps is one step, not 16 + 1
-                step = step - GF_STEP < GF_STEP_TAIL ? step : GF_STEP;
+                step = step - stride < GF_STEP_TAIL ? step : stride;
             }
             dt = step * 0.001f;
             if (d->state == GF_FLY && d->kind == FLUID_LUMP) {
@@ -862,8 +966,8 @@ void CG_AddGoreFluid(void) {
 
     CG_GoreFluidMerge();
 
-    for (i = 0; i < GF_MAX; i++) {
-        if (gf.d[i].active && cg.time >= gf.d[i].born) {
+    GF_FOR_LIVE(i) {
+        if (cg.time >= gf.d[i].born) {
             CG_GoreFluidDraw(&gf.d[i]);
         }
     }
@@ -946,15 +1050,12 @@ cg_goreStats: the CPU time of the gore simulation and stains (called around
 CG_AddGoreStains), and of the bursts that spawn it.
 */
 void CG_GoreStatsFrame(double us) {
-    int i, active = 0;
+    int active = gf.numLive;
 
     if (!cg_goreStats.integer) {
         gf.statFrames = 0;
         gf.burstUs = 0.0;
         return;
-    }
-    for (i = 0; i < GF_MAX; i++) {
-        active += gf.d[i].active;
     }
     if (cg_goreStats.integer >= 2) {
         CG_Printf("gorecpu: %.3f ms sim+stains %.3f ms bursts, %d drops\n", us * 0.001, gf.burstUs * 0.001, active);
