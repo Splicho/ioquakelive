@@ -1281,7 +1281,6 @@ const void* RB_PostProcess(const void* data) {
     // Smoke over lava sits in the air like the sun shafts, under the haze.
     RB_LavaSmoke(srcFbo, srcBox);
     RB_DepthHaze(srcFbo, srcBox);
-    RB_AoDebug(srcFbo);
 
     if (srcFbo) {
         if (r_hdr->integer && (r_toneMap->integer || r_forceToneMap->integer)) {
@@ -1300,6 +1299,9 @@ const void* RB_PostProcess(const void* data) {
             FBO_BlitFromTexture(tr.whiteImage, NULL, NULL, srcFbo, srcBox, NULL, color, GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO);
         }
     }
+
+    // r_aoDebug: the occlusion as it is, past the exposure and tone mapping
+    RB_AoDebug(srcFbo);
 
     // From here on the image is display-referred, which is what the passes
     // below expect: they go through an 8 bit scratch target.

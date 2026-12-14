@@ -101,9 +101,9 @@ Cvars for simple rendering features:
                                      2 - Capture: full resolution, more
                                          samples.
 
-*  `r_aoIntensity`                  - Strength of the occlusion. (1)
-*  `r_aoRadius`                     - Search radius in world units. (64)
-*  `r_aoPower`                      - Contrast curve of the occlusion. (1.8)
+*  `r_aoIntensity`                  - Strength of the occlusion. (1.7)
+*  `r_aoRadius`                     - Search radius in world units. (160)
+*  `r_aoPower`                      - Contrast curve of the occlusion. (1.5)
 *  `r_aoDetail`                     - Small-scale occlusion from normal and
                                    height maps, 0 to 1. (0.6)
 *  `r_aoContact`                    - Contact shadow under players and items,

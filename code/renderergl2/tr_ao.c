@@ -159,13 +159,13 @@ void R_AoInit(void) {
     r_ao = ri.Cvar_Get("r_ao", "0", CVAR_ARCHIVE | CVAR_LATCH);
     ri.Cvar_SetDescription(r_ao, "Ambient occlusion (GTAO) for corners, edges and joints, on the ambient light only (lightmap, light grid).\n0 off, 1 game (half resolution), 2 capture (full resolution, more samples). Needs vid_restart.");
 
-    r_aoIntensity = ri.Cvar_Get("r_aoIntensity", "1", CVAR_ARCHIVE);
+    r_aoIntensity = ri.Cvar_Get("r_aoIntensity", "1.7", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_aoIntensity, "Strength of the ambient occlusion, 0 to 2.");
 
-    r_aoRadius = ri.Cvar_Get("r_aoRadius", "64", CVAR_ARCHIVE);
+    r_aoRadius = ri.Cvar_Get("r_aoRadius", "160", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_aoRadius, "Reach of the ambient occlusion, in world units (a player is 56 tall), 8 to 256.");
 
-    r_aoPower = ri.Cvar_Get("r_aoPower", "1.8", CVAR_ARCHIVE);
+    r_aoPower = ri.Cvar_Get("r_aoPower", "1.5", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_aoPower, "Contrast of the ambient occlusion: it is raised to this power, 0.5 to 4.");
 
     r_aoDetail = ri.Cvar_Get("r_aoDetail", "0.6", CVAR_ARCHIVE);
@@ -773,7 +773,7 @@ void RB_AoPass(FBO_t* viewFbo) {
     AO_COMMON(p, ao.traceWidth, ao.traceHeight, ao.traceWidth, ao.traceHeight);
     AO_SetVec4(p, AOU_PARAMS, Com_Clamp(8.0f, 256.0f, r_aoRadius->value), (float)slices, (float)steps, maxPixels);
     // R2 sequence: every frame a new, evenly spread shift of the noise
-    AO_SetVec4(p, AOU_PARAMS2, fmodf(ao.frame * 0.7548776662f, 1.0f), fmodf(ao.frame * 0.5698402910f, 1.0f), 0.615f, 0);
+    AO_SetVec4(p, AOU_PARAMS2, fmodf(ao.frame * 0.7548776662f, 1.0f), fmodf(ao.frame * 0.5698402910f, 1.0f), 1.0f, 0);
     AO_Draw(&ao.trace);
 
     /* 3: temporal accumulation */
@@ -818,10 +818,10 @@ void RB_AoPass(FBO_t* viewFbo) {
     p = &ao.programs[AOP_BLUR];
     AO_Bind(AOTMU_INPUT, ao.history[cur].tex);
     AO_COMMON(p, ao.traceWidth, ao.traceHeight, ao.traceWidth, ao.traceHeight);
-    AO_SetVec4(p, AOU_PARAMS, 1, 0, quality == 2 ? 4 : 3, 0);
+    AO_SetVec4(p, AOU_PARAMS, 1, 0, quality == 2 ? 6 : 5, 0);
     AO_Draw(&ao.blur);
     AO_Bind(AOTMU_INPUT, ao.blur.tex);
-    AO_SetVec4(p, AOU_PARAMS, 0, 1, quality == 2 ? 4 : 3, 0);
+    AO_SetVec4(p, AOU_PARAMS, 0, 1, quality == 2 ? 6 : 5, 0);
     AO_Draw(&ao.trace);
 
     /* 5: upsample, curve, contact occlusion */
