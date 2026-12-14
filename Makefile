@@ -1454,6 +1454,7 @@ Q3R2OBJ = \
   $(B)/renderergl2/tr_noise.o \
   $(B)/renderergl2/tr_postprocess.o \
   $(B)/renderergl2/tr_refract.o \
+  $(B)/renderergl2/tr_shockwave.o \
   $(B)/renderergl2/tr_qlpost.o \
   $(B)/renderergl2/tr_scene.o \
   $(B)/renderergl2/tr_shade.o \
@@ -1510,6 +1511,7 @@ Q3R2STRINGOBJ = \
   $(B)/renderergl2/glsl/tonemap_vp.o \
   $(B)/renderergl2/glsl/qlpost_vp.o \
   $(B)/renderergl2/glsl/refract_fp.o \
+  $(B)/renderergl2/glsl/shockwave_fp.o \
   $(B)/renderergl2/glsl/qlcolorcorrect_fp.o \
   $(B)/renderergl2/glsl/qlbrightpass_fp.o \
   $(B)/renderergl2/glsl/qlblur_fp.o \
@@ -1946,6 +1948,7 @@ Q3CGOBJ_ = \
   $(B)/$(BASEGAME)/cgame/cg_draw.o \
   $(B)/$(BASEGAME)/cgame/cg_drawtools.o \
   $(B)/$(BASEGAME)/cgame/cg_effects.o \
+  $(B)/$(BASEGAME)/cgame/cg_shockwave.o \
   $(B)/$(BASEGAME)/cgame/cg_ents.o \
   $(B)/$(BASEGAME)/cgame/cg_event.o \
   $(B)/$(BASEGAME)/cgame/cg_info.o \

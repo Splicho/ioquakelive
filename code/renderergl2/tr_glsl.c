@@ -56,6 +56,7 @@ extern const char* fallbackShader_depthhaze_fp;
 extern const char* fallbackShader_film_fp;
 extern const char* fallbackShader_dof_fp;
 extern const char* fallbackShader_refract_fp;
+extern const char* fallbackShader_shockwave_fp;
 extern const char* fallbackShader_qlpost_vp;
 extern const char* fallbackShader_qlcolorcorrect_fp;
 extern const char* fallbackShader_qlbrightpass_fp;
@@ -1284,6 +1285,25 @@ void GLSL_InitGPUShaders(void) {
         numEtcShaders++;
     }
 
+    /* shock waves: optional in the same way */
+    if (r_shockwave->integer) {
+        attribs = ATTR_POSITION | ATTR_TEXCOORD;
+        extradefines[0] = '\0';
+
+        if (!GLSL_InitGPUShader(&tr.shockwaveShader, "shockwave", attribs, qtrue, extradefines, qtrue, fallbackShader_qlpost_vp, fallbackShader_shockwave_fp)) {
+            ri.Error(ERR_FATAL, "Could not load shockwave shader!");
+        }
+
+        GLSL_InitUniforms(&tr.shockwaveShader);
+
+        GLSL_SetUniformInt(&tr.shockwaveShader, UNIFORM_TEXTUREMAP, TB_COLORMAP);
+        GLSL_SetUniformInt(&tr.shockwaveShader, UNIFORM_SCREENDEPTHMAP, TB_LIGHTMAP);
+
+        GLSL_FinishGPUShader(&tr.shockwaveShader);
+
+        numEtcShaders++;
+    }
+
     if (r_colorCorrectActive->integer) {
         attribs = ATTR_POSITION | ATTR_TEXCOORD;
 
@@ -1541,6 +1561,7 @@ void GLSL_ShutdownGPUShaders(void) {
     GLSL_DeleteGPUShader(&tr.filmShader);
     GLSL_DeleteGPUShader(&tr.dofShader);
     GLSL_DeleteGPUShader(&tr.refractShader);
+    GLSL_DeleteGPUShader(&tr.shockwaveShader);
     for (i = 0; i < 4; i++)
         GLSL_DeleteGPUShader(&tr.qlColorCorrectShader[i]);
 

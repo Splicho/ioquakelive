@@ -52,6 +52,7 @@ void R_InitNextFrame(void) {
 }
 
 void RE_ClearScene(void) {
+    R_ClearShockwaves();
     r_firstSceneDlight = r_numdlights;
     r_firstSceneEntity = r_numentities;
     r_firstScenePoly = r_numpolys;
@@ -143,6 +144,10 @@ void RE_AddRefEntityToScene(const refEntity_t* ent) {
     }
     if (ent->reType == RT_SMOKE) {
         R_SmokeAddEvent(ent);
+        return;
+    }
+    if (ent->reType == RT_SHOCKWAVE) {
+        R_AddShockwave(ent);
         return;
     }
     if (r_numentities >= MAX_REFENTITIES) {
@@ -310,6 +315,8 @@ void RE_BeginScene(const refdef_t* fd) {
 
     tr.refdef.numPolys = r_numpolys - r_firstScenePoly;
     tr.refdef.polys = &backEndData->polys[r_firstScenePoly];
+
+    R_TakeShockwaves(&tr.refdef);
 
     tr.refdef.num_pshadows = 0;
     tr.refdef.pshadows = &backEndData->pshadows[0];

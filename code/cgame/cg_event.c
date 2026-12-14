@@ -1227,18 +1227,21 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
             DEBUGNAME("EV_MISSILE_HIT");
             ByteToDir(es->eventParm, dir);
             CG_MissileHitPlayer(es->weapon, position, dir, es->otherEntityNum);
+            CG_ShockwaveImpact(es->weapon, position, dir);
             break;
 
         case EV_MISSILE_MISS:
             DEBUGNAME("EV_MISSILE_MISS");
             ByteToDir(es->eventParm, dir);
             CG_MissileHitWall(es->weapon, 0, position, dir, IMPACTSOUND_DEFAULT);
+            CG_ShockwaveImpact(es->weapon, position, dir);
             break;
 
         case EV_MISSILE_MISS_METAL:
             DEBUGNAME("EV_MISSILE_MISS_METAL");
             ByteToDir(es->eventParm, dir);
             CG_MissileHitWall(es->weapon, 0, position, dir, IMPACTSOUND_METAL);
+            CG_ShockwaveImpact(es->weapon, position, dir);
             break;
 
         case EV_RAILTRAIL:
@@ -1257,6 +1260,7 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
             if (es->eventParm != 255) {
                 ByteToDir(es->eventParm, dir);
                 CG_MissileHitWall(es->weapon, es->clientNum, es->pos.trBase, dir, IMPACTSOUND_DEFAULT);
+                CG_ShockwaveImpact(WP_RAILGUN, es->pos.trBase, dir);
             }
             break;
 
@@ -1735,6 +1739,7 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
             DEBUGNAME("EV_MISSILE_MISS_DMGTHROUGH");
             ByteToDir(es->eventParm, dir);
             CG_MissileHitWall_DmgThrough(position, dir, es->weapon);
+            CG_ShockwaveImpact(es->weapon, position, dir);
             break;
         case EV_THAW_PLAYER:
             DEBUGNAME("EV_THAW_PLAYER");

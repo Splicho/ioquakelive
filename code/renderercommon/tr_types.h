@@ -80,6 +80,13 @@ typedef enum {
     // id (entity number), hModel: 1 rocket, 2 grenade.
     RT_SMOKE,
 
+    // Not drawn: tells renderers with a screen space distortion pass that a
+    // shock wave is at origin.  radius is the ring radius now, width its
+    // thickness, both in world units; shaderTexCoord[0] is the strength,
+    // 0 to 1, already faded; frame is 0 for a ring, 1 for a heat shimmer.
+    // Renderers without that pass ignore it.
+    RT_SHOCKWAVE,
+
     RT_MAX_REF_ENTITY_TYPE
 } refEntityType_t;
 

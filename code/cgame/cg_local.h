@@ -2261,6 +2261,11 @@ void CG_RegisterGore(void);
 qboolean CG_GoreActive(void);
 qboolean CG_GoreGibPlayer(centity_t* cent, const vec3_t dir);
 void CG_GoreTest_f(void);
+
+// cg_shockwave.c
+void CG_ShockwaveImpact(int weapon, const vec3_t origin, const vec3_t dir);
+void CG_AddShockwaves(void);
+void CG_ShockwaveTest_f(void);
 void CG_AddGoreBlood(localEntity_t* le);
 void CG_AddGoreChunk(localEntity_t* le);
 qboolean CG_Q3BloodEnabled(void);
