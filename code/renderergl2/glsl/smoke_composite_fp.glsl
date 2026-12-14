@@ -11,6 +11,11 @@
 //                   the four nearest smoke texels by how close their scene
 //                   depth is to this pixel's, so smoke stops sharply at the
 //                   edges of walls and players instead of bleeding over them.
+//   PASS_DEPTH      cg_smoke 2: the depth of the smoke goes into the depth
+//                   buffer (no colour), on as many samples as it covers, so
+//                   the blended surfaces drawn after it (sprites,
+//                   explosions, beams) are hidden behind it as much as it
+//                   hides the scene instead of showing through.
 //
 // Drawn with ONE / ONE_MINUS_SRC_ALPHA over the scene: the smoke is
 // premultiplied.
@@ -174,6 +179,65 @@ void main()
 
 	// no texel at this depth (a thin edge): take the closest one
 	out_Color = wsum > 0.02 ? sum / wsum : nearest;
+}
+
+#elif PASS == PASS_DEPTH
+
+uniform sampler2D u_Info;          // z: where the smoke gets half opaque (forward distance)
+uniform vec4 u_ViewInfo;           // x: zFar / zNear, y: zFar
+uniform vec4 u_Blend;              // x: coverage above which a single sample target takes the depth
+uniform vec3 u_ViewOrigin;
+uniform vec3 u_ViewForward;
+uniform vec3 u_ViewLeft;           // scaled by tan(fovX / 2)
+uniform vec3 u_ViewUp;             // scaled by tan(fovY / 2)
+
+#define MAX_SMOKE_HEADS 16
+uniform int  u_NumHeads;
+uniform vec4 u_Heads[MAX_SMOKE_HEADS];   // missiles in flight: xyz, radius
+
+out vec4 out_Color;
+
+void main()
+{
+	vec2 uv = u_EffectRect.xy + var_TexCoords * u_EffectRect.zw;
+	float a = texture(u_TextureMap, uv).a;
+	float z = textureLod(u_Info, uv, 0.0).z;
+
+	// a missile seen through the smoke stays in sight: around its glow
+	// the smoke hides less, fading in so there is no edge
+	vec2 ndc = var_TexCoords * 2.0 - 1.0;
+	vec3 dir = u_ViewForward - ndc.x * u_ViewLeft + ndc.y * u_ViewUp;
+	for (int h = 0; h < u_NumHeads; h++)
+	{
+		vec3 rel = u_Heads[h].xyz - u_ViewOrigin;
+		float th = dot(rel, dir) / dot(dir, dir);
+		float r = u_Heads[h].w;
+		if (th > 0.0)
+			a *= smoothstep(r, r * 3.0, length(rel - dir * th));
+	}
+
+	if (a < 0.2 || z <= 1.0)
+		discard;
+
+	// With multisampling the smoke's depth goes to as many samples of the
+	// pixel as the smoke covers (dithered between neighbours), so once
+	// resolved what is behind it shows through as much as the smoke lets
+	// it.  A single sample target takes it where the smoke is dense.
+	int n = gl_NumSamples;
+	if (n > 1)
+	{
+		float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+		int k = clamp(int(a * float(n) + dither - 0.5), 0, n);
+		if (k == 0)
+			discard;
+		gl_SampleMask[0] = (1 << k) - 1;
+	}
+	else if (a < u_Blend.x)
+		discard;
+
+	// the inverse of the view distance of a depth buffer value
+	gl_FragDepth = clamp((u_ViewInfo.x - u_ViewInfo.y / z) / (u_ViewInfo.x - 1.0), 0.0, 1.0);
+	out_Color = vec4(0.0);
 }
 
 #endif

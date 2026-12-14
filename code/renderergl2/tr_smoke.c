@@ -155,6 +155,7 @@ cvar_t* r_smokeInteraction;
 cvar_t* r_smokeSelfShadow;
 cvar_t* r_smokeTemporal;
 cvar_t* r_smokePrewarm;
+cvar_t* r_smokeDepth;
 static cvar_t* cg_smoke;
 
 extern cvar_t* r_ambientScale;
@@ -542,6 +543,7 @@ static struct {
     smokeProgram_t simPrograms[SP_COUNT];
     smokeProgram_t temporalProgram;
     smokeProgram_t upsampleProgram;
+    smokeProgram_t depthProgram;
     GLuint vao;
     GLuint dataTex;
     image_t* mapA;
@@ -649,6 +651,10 @@ void R_SmokeInit(void) {
 
     r_smokeTemporal = ri.Cvar_Get("r_smokeTemporal", "1", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_smokeTemporal, "Volumetric smoke (cg_smoke 2): 1 accumulates the ray march over frames, reprojected, and upsamples it to full resolution along depth edges (fewer steps, sharp and steady). 0: one frame, plain upsampling.");
+
+    r_smokeDepth = ri.Cvar_Get("r_smokeDepth", "0", CVAR_ARCHIVE);
+    ri.Cvar_SetDescription(r_smokeDepth, "Volumetric smoke (cg_smoke 2) writes the depth where it gets half opaque, so sprites, explosions and beams behind it are hidden as much as the smoke hides the scene instead of drawn over it; missile glows stay visible. 0: off (default).\nWith multisampling the depth goes to as many samples as the smoke covers; without, to pixels where it covers at least this much (0 to 1, try 0.8).\nOne depth per pixel: a large blended surface through the cloud (a light shaft) shows a hard line where it crosses it.");
+    ri.Cvar_CheckRange(r_smokeDepth, 0, 1, qfalse);
 
     // read by the client when it seeks a demo
     r_smokePrewarm = ri.Cvar_Get("r_smokePrewarm", "3", CVAR_ARCHIVE);
@@ -759,6 +765,7 @@ void R_SmokeShutdown(void) {
         Smoke_DeleteProgram(&smoke.compositeProgram);
         Smoke_DeleteProgram(&smoke.temporalProgram);
         Smoke_DeleteProgram(&smoke.upsampleProgram);
+        Smoke_DeleteProgram(&smoke.depthProgram);
         for (i = 0; i < SP_COUNT; i++)
             Smoke_DeleteProgram(&smoke.simPrograms[i]);
 
@@ -1093,10 +1100,11 @@ static qboolean Smoke_InitVolume(void) {
         }
 
         {
-            static const char* passHeader = "#version 430\n#define PASS_COMPOSITE 0\n#define PASS_TEMPORAL 1\n#define PASS_UPSAMPLE 2\n";
+            static const char* passHeader = "#version 430\n#define PASS_COMPOSITE 0\n#define PASS_TEMPORAL 1\n#define PASS_UPSAMPLE 2\n#define PASS_DEPTH 3\n";
             if (!Smoke_LinkProgram(&smoke.marchProgram, "smoke_march", "#version 430\n", fallbackShader_smoke_fullscreen_vp, fallbackShader_smoke_march_fp, NULL) ||
                 !Smoke_LinkProgram(&smoke.temporalProgram, "smoke_temporal", va("%s#define PASS 1\n", passHeader), fallbackShader_smoke_fullscreen_vp, fallbackShader_smoke_composite_fp, NULL) ||
-                !Smoke_LinkProgram(&smoke.upsampleProgram, "smoke_upsample", va("%s#define PASS 2\n", passHeader), fallbackShader_smoke_fullscreen_vp, fallbackShader_smoke_composite_fp, NULL)) {
+                !Smoke_LinkProgram(&smoke.upsampleProgram, "smoke_upsample", va("%s#define PASS 2\n", passHeader), fallbackShader_smoke_fullscreen_vp, fallbackShader_smoke_composite_fp, NULL) ||
+                !Smoke_LinkProgram(&smoke.depthProgram, "smoke_depth", va("%s#define PASS 3\n", passHeader), fallbackShader_smoke_fullscreen_vp, fallbackShader_smoke_composite_fp, NULL)) {
                 smoke.volumeFailed = qtrue;
                 smoke.caps = 1;
                 ri.Cvar_Set("r_smokeCaps", "1");
@@ -1106,6 +1114,7 @@ static qboolean Smoke_InitVolume(void) {
             Smoke_BindSamplers(&smoke.marchProgram);
             Smoke_BindSamplers(&smoke.temporalProgram);
             Smoke_BindSamplers(&smoke.upsampleProgram);
+            Smoke_BindSamplers(&smoke.depthProgram);
         }
 
         // value noise lattice: trilinear filtering of random texels, from a
@@ -1383,11 +1392,9 @@ static qboolean Smoke_EnsureVolumeTargets(int divisor) {
     Smoke_DeleteVolumeTargets();
 
     for (i = 0; i < 4; i++) {
+        // 1 holds depths: scene, smoke, where the smoke gets half opaque
         smoke.volTex[i] = Smoke_NewTexture(GL_TEXTURE_2D, i == 1 ? GL_NEAREST : GL_LINEAR, GL_CLAMP_TO_EDGE);
-        if (i == 1)
-            qglTextureImage2DEXT(smoke.volTex[i], GL_TEXTURE_2D, 0, GL_RG16F, w, h, 0, GL_RG, GL_HALF_FLOAT, NULL);
-        else
-            qglTextureImage2DEXT(smoke.volTex[i], GL_TEXTURE_2D, 0, GL_RGBA16F, w, h, 0, GL_RGBA, GL_HALF_FLOAT, NULL);
+        qglTextureImage2DEXT(smoke.volTex[i], GL_TEXTURE_2D, 0, GL_RGBA16F, w, h, 0, GL_RGBA, GL_HALF_FLOAT, NULL);
     }
 
     for (i = 0; i < 3; i++) {
@@ -3330,6 +3337,36 @@ static void Smoke_DrawVolume(FBO_t* fbo, ivec4_t box) {
     GL_Cull(CT_TWO_SIDED);
     Smoke_FullscreenTriangle();
     Smoke_Mark(ST_UPSAMPLE);
+
+    // Where the smoke is nearly opaque, its depth: the blended surfaces
+    // still to come behind it are hidden.  Only between the opaque and the
+    // blended surfaces, into the target's own depth.
+    if (smoke.midScene && r_smokeDepth->value > 0.0f) {
+        GLboolean colorMask[4];
+
+        p = &smoke.depthProgram;
+        Smoke_Use(p);
+        Smoke_ViewInfo(p);
+        Smoke_SetVec3(p, SU_VIEWLEFT, left);
+        Smoke_SetVec3(p, SU_VIEWUP, up);
+        Smoke_SetVec4(p, SU_EFFECTRECT, small[0] / (float)smoke.volWidth, small[1] / (float)smoke.volHeight,
+                      small[2] / (float)smoke.volWidth, small[3] / (float)smoke.volHeight);
+        Smoke_SetVec4(p, SU_BLEND, Com_Clamp(0.05f, 1.0f, r_smokeDepth->value), 0.0f, 0.0f, 0.0f);
+        Smoke_SetInt(p, SU_NUMHEADS, smoke.frameNumHeads);
+        Smoke_SetVec4Array(p, SU_HEADS, smoke.frameHeads, smoke.frameNumHeads);
+        Smoke_BindTexture(STMU_COLOR, GL_TEXTURE_2D, result);
+        Smoke_BindTexture(STMU_INFO, GL_TEXTURE_2D, smoke.volTex[1]);
+
+        FBO_Bind(fbo);
+        qglViewport(box[0], box[1], box[2], box[3]);
+        qglScissor(box[0], box[1], box[2], box[3]);
+        qglGetBooleanv(GL_COLOR_WRITEMASK, colorMask);
+        qglColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        GL_State(GLS_DEPTHMASK_TRUE);
+        Smoke_FullscreenTriangle();
+        qglColorMask(colorMask[0], colorMask[1], colorMask[2], colorMask[3]);
+        Smoke_Mark(ST_DEPTH);
+    }
 }
 
 /*
