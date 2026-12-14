@@ -130,7 +130,13 @@ typedef struct {
     float len, bead;              // run: length, and how far its quad reaches past it
     int runTime;
     float thickness;
+    // run: what happens where it stops (RUN_END_*), and where
+    int endAction;
+    vec3_t endPos, endNormal;
+    float light;
 } goreWet_t;
+
+enum { RUN_END_NONE, RUN_END_DRIP, RUN_END_POOL };
 
 static struct {
     qhandle_t splat[4], streak[3], bead, puddle[2], dyeShader, film;
@@ -394,6 +400,41 @@ static float CG_GoreRunLength(const vec3_t start, const vec3_t normal, const vec
     return want;
 }
 
+/*
+Where a liquid gore run stops: on a floor it spreads into a small pool, at
+an edge or an overhang it keeps dripping; against a corner or an obstacle it
+just stops.
+*/
+static void CG_GoreRunEnd(goreWet_t* w, const vec3_t start, const vec3_t normal, const vec3_t down, float len) {
+    vec3_t end, a, b;
+    trace_t tr;
+
+    w->endAction = RUN_END_NONE;
+    VectorMA(start, len, down, end);
+    VectorMA(end, 1.5f, normal, a);
+    VectorMA(a, 10.0f, down, b);
+    b[2] -= 4.0f;
+    CG_Trace(&tr, a, NULL, NULL, b, -1, CONTENTS_SOLID);
+    if (tr.fraction < 1.0f && !tr.startsolid && tr.plane.normal[2] > 0.7f) {
+        w->endAction = RUN_END_POOL;
+        VectorCopy(tr.endpos, w->endPos);
+        VectorCopy(tr.plane.normal, w->endNormal);
+        return;
+    }
+    // does the wall go on below the end?
+    VectorMA(end, 6.0f, down, a);
+    VectorMA(a, 3.0f, normal, b);
+    VectorMA(a, -3.0f, normal, a);
+    CG_Trace(&tr, b, NULL, NULL, a, -1, CONTENTS_SOLID);
+    if (tr.fraction == 1.0f && !tr.startsolid) {
+        w->endAction = RUN_END_DRIP;
+        VectorCopy(end, w->endPos);
+        VectorCopy(normal, w->endNormal);
+    }
+}
+
+static void CG_GoreAddDrip(const vec3_t origin, const vec3_t normal, float radius, float light);
+
 static void CG_GoreRuns(const vec3_t origin, const vec3_t normal, float radius, float light, int kind) {
     vec3_t down, across, start;
     float len, want, width, off, bead;
@@ -428,6 +469,13 @@ static void CG_GoreRuns(const vec3_t origin, const vec3_t normal, float radius, 
         if (want > 96.0f) {
             want = 96.0f;
         }
+        if (CG_GoreFluidOn() && kind != GORE_STAIN_DROP) {
+            // liquid gore: a thick run goes on down to the floor or a ledge
+            want = 40.0f + radius * (5.0f + 4.0f * random());
+            if (want > 256.0f) {
+                want = 256.0f;
+            }
+        }
         len = CG_GoreRunLength(start, normal, down, want);
         if (len < 6.0f) {
             continue;
@@ -442,6 +490,17 @@ static void CG_GoreRuns(const vec3_t origin, const vec3_t normal, float radius, 
             runTime = 1000;
         } else if (runTime > 3000) {
             runTime = 3000;
+        }
+        if (CG_GoreFluidOn()) {
+            // the more blood, the faster it runs (units a second)
+            float speed = (12.0f + 5.0f * width * width) * (0.8f + 0.4f * random());
+
+            runTime = (int)(len * 1000.0f / speed);
+            if (runTime < 1200) {
+                runTime = 1200;
+            } else if (runTime > 9000) {
+                runTime = 9000;
+            }
         }
         memset(&tmpl, 0, sizeof(tmpl));
         tmpl.kind = STAIN_RUN;
@@ -463,6 +522,8 @@ static void CG_GoreRuns(const vec3_t origin, const vec3_t normal, float radius, 
                 w->bead = bead;
                 w->runTime = runTime;
                 w->thickness = 0.45f;
+                w->light = light;
+                CG_GoreRunEnd(w, start, normal, down, len);
                 if (gs.bead) {
                     goreWet_t* b = CG_GoreAllocWet(STAIN_BEAD, gs.bead, tmpl.time, CG_GoreStainLife(), start, normal, across, down);
 
@@ -965,6 +1026,16 @@ static void CG_GoreDrawWets(void) {
         if (age >= w->life) {
             w->shader = 0;
             continue;
+        }
+        if (w->kind == STAIN_RUN && w->endAction != RUN_END_NONE && age >= w->runTime) {
+            // the run has got to where it stops
+            if (w->endAction == RUN_END_POOL) {
+                CG_GoreSplat(gs.puddle[rand() & 1], w->endPos, w->endNormal, random() * 360.0f,
+                             3.0f + w->radius * (2.0f + random()), w->light, 0.15f, 1500, 0);
+            } else {
+                CG_GoreAddDrip(w->endPos, w->endNormal, w->radius * 1.5f, w->light);
+            }
+            w->endAction = RUN_END_NONE;
         }
         // glossy for a while, then the gloss goes faster than the colour
         wet = age < STAIN_DRY_DELAY ? 1.0f : (float)exp(-(age - STAIN_DRY_DELAY) / (STAIN_DRY_TAU * 0.5f));

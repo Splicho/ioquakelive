@@ -79,6 +79,7 @@ typedef struct {
     int seed;
     int markKind;       // GORE_STAIN_*, or -1: no stain
     qboolean dripped;
+    float trail;        // stuck on a wall: how far it has run since its last trail mark
     int next;           // merge grid chain
 } gfDrop_t;
 
@@ -246,6 +247,8 @@ static void CG_GoreFluidImpact(gfDrop_t* d, const trace_t* tr, int what) {
     }
     if (n[2] < -0.7f) {
         d->life += 600;  // hangs from a ceiling before it lets go
+    } else if (n[2] < 0.7f) {
+        d->life += (int)(d->radius * 900.0f);  // on a wall it runs down a while
     }
 }
 
@@ -370,7 +373,15 @@ static void CG_GoreFluidStuck(gfDrop_t* d, float dt) {
     } else if (d->normal[2] > -0.7f) {
         // a wall: it slides down, slower and slower
         if (VectorNormalize(down) > 0.1f) {
-            float s = (14.0f + 9.0f * d->radius) * (float)exp(-age * 1.4f);
+            // a big blob runs on and fast, a small one barely creeps
+            float s = (4.0f + 14.0f * d->radius * d->radius) * (float)exp(-age * 0.5f);
+
+            if (s > 70.0f) {
+                s = 70.0f;
+            }
+            // a slight meander
+            CrossProduct(d->normal, down, a);
+            VectorMA(d->vel, 3.0f * (float)sin(age * 5.0f + (d->seed & 63)) * dt * 8.0f, a, d->vel);
 
             VectorScale(d->vel, (float)exp(-8.0f * dt), d->vel);
             VectorMA(d->vel, s * dt * 8.0f, down, d->vel);
@@ -402,8 +413,22 @@ static void CG_GoreFluidStuck(gfDrop_t* d, float dt) {
         }
         CG_Trace(&tr, d->pos, NULL, NULL, newPos, -1, CONTENTS_SOLID);
         if (tr.fraction == 1.0f) {
+            if (d->normal[2] <= 0.7f && d->normal[2] > -0.7f && d->markKind >= 0) {
+                // running down a wall: it leaves a thinning trail behind
+                d->trail += Distance(d->pos, newPos);
+                if (d->trail > 1.0f + d->radius) {
+                    d->trail = 0.0f;
+                    CG_GoreFluidMark(d->pos, d->normal, d->radius * (0.9f + 0.3f * random()), GORE_STAIN_DROP);
+                    d->radius *= 0.985f;
+                }
+            }
             VectorCopy(newPos, d->pos);
         } else {
+            if (d->normal[2] <= 0.7f && tr.plane.normal[2] > 0.7f && d->markKind >= 0 && !d->dripped) {
+                // down on the floor: what is left spreads into a small pool
+                d->dripped = qtrue;
+                CG_GoreFluidMark(tr.endpos, tr.plane.normal, 2.0f + d->radius * 2.5f, GORE_STAIN_CHUNK);
+            }
             VectorClear(d->vel);
         }
     }

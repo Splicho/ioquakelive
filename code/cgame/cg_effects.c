@@ -1019,8 +1019,6 @@ static void CG_DeathEffect(vec3_t org) {
 #define GIB_VELOCITY 250
 #define GIB_JUMP 250
 
-static qhandle_t CG_GoreCorpseShader(void);
-
 static void CG_LaunchGib(vec3_t origin, vec3_t velocity, qhandle_t hModel) {
     localEntity_t* le;
     refEntity_t* re;
@@ -1045,11 +1043,6 @@ static void CG_LaunchGib(vec3_t origin, vec3_t velocity, qhandle_t hModel) {
 
     le->leBounceSoundType = LEBS_BLOOD;
     le->leMarkType = LEMT_BLOOD;
-
-    /* FX-17: with liquid gore the parts are pieces of the same dark corpse */
-    if (CG_GoreFluidOn()) {
-        re->customShader = CG_GoreCorpseShader();
-    }
 }
 
 static void CG_GibPlayerBodyParts(vec3_t playerOrigin) {
@@ -1262,10 +1255,6 @@ typedef struct {
 } goreMedia_t;
 
 static goreMedia_t goreMedia;
-
-static qhandle_t CG_GoreCorpseShader(void) {
-    return goreMedia.corpse;
-}
 
 void CG_RegisterGore(void) {
     int i;
