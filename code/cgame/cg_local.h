@@ -2269,6 +2269,15 @@ void CG_AddShockwaves(void);
 void CG_ShockwaveTest_f(void);
 void CG_ShockwaveShakeView(vec3_t angles);
 
+// cg_lightfx.c
+qboolean CG_LightFxImpact(int weapon, const vec3_t origin, const vec3_t dir, const float* railColor);
+void CG_LightFxPlayer(centity_t* cent, qboolean enemy, const byte* tint);
+void CG_AddLightFx(void);
+qboolean CG_LightFxFlash(const vec3_t origin, float radius, const float* color);
+qboolean CG_LightFxMissile(const vec3_t origin, float radius, const float* color);
+void CG_LightFxTest_f(void);
+void CG_LightFxStats_f(void);
+
 // cg_eventfx.c
 qboolean CG_EventFxTeleport(int clientNum, const vec3_t origin, qboolean out);
 qboolean CG_EventFxJumpPad(centity_t* cent);

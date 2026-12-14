@@ -1598,7 +1598,8 @@ void CG_AddPlayerWeapon(refEntity_t* parent, playerState_t* ps, centity_t* cent,
         CG_SpawnRailTrail(nonPredictedCent, flash.origin);
 
         if ((!ps || cg_muzzleFlash.integer) &&
-            (weapon->flashDlightColor[0] || weapon->flashDlightColor[1] || weapon->flashDlightColor[2])) {
+            (weapon->flashDlightColor[0] || weapon->flashDlightColor[1] || weapon->flashDlightColor[2]) &&
+            !CG_LightFxFlash(flash.origin, 300 + (rand() & 31), weapon->flashDlightColor)) {
             CG_AddEffectLight(flash.origin, 300 + (rand() & 31), weapon->flashDlightColor[0],
                                    weapon->flashDlightColor[1], weapon->flashDlightColor[2]);
         }
@@ -2147,18 +2148,25 @@ void CG_MissileHitWall(int weapon, int clientNum, vec3_t origin, vec3_t dir, imp
     int duration;
     vec3_t sprOrg;
     vec3_t sprVel;
+    qboolean lightFx;
 
     CG_SmokeExplosion(weapon, origin);
 
-    if (soundType != IMPACTSOUND_FLESH) {
+    {
         vec3_t railColor;
         qboolean haveColor = qfalse;
 
         if (weapon == WP_RAILGUN && clientNum >= 0 && clientNum < MAX_CLIENTS) {
             haveColor = CG_GetRailColorFloat(&cgs.clientinfo[clientNum], railColor, NULL);
+            lightFx = CG_LightFxImpact(weapon, origin, dir,
+                                       haveColor ? railColor : cgs.clientinfo[clientNum].color1);
+        } else {
+            lightFx = CG_LightFxImpact(weapon, origin, dir, NULL);
         }
-        CG_EventFxImpact(weapon, clientNum, origin, dir, (qboolean)(soundType == IMPACTSOUND_METAL),
-                         haveColor ? railColor : NULL);
+        if (soundType != IMPACTSOUND_FLESH) {
+            CG_EventFxImpact(weapon, clientNum, origin, dir, (qboolean)(soundType == IMPACTSOUND_METAL),
+                             haveColor ? railColor : NULL);
+        }
     }
 
     if (weapon >= 0 && weapon < WP_MAX_NUM_WEAPONS_ALL_PROTOCOLS &&
@@ -2312,7 +2320,7 @@ void CG_MissileHitWall(int weapon, int clientNum, vec3_t origin, vec3_t dir, imp
         le = CG_MakeExplosion(origin, dir,
                               mod, shader,
                               duration, isSprite);
-        le->light = light;
+        le->light = lightFx ? 0 : light; /* cg_lightFx has its own */
         VectorCopy(lightColor, le->lightColor);
         if (weapon == WP_RAILGUN) {
             VectorCopy(cgs.clientinfo[clientNum].color1, le->color);
@@ -2370,6 +2378,9 @@ void CG_MissileHitPlayer(int weapon, vec3_t origin, vec3_t dir, int entityNum) {
         case WP_BFG:
         case WP_PROX_LAUNCHER:
             CG_MissileHitWall(weapon, 0, origin, dir, IMPACTSOUND_FLESH);
+            break;
+        case WP_PLASMAGUN:
+            CG_LightFxImpact(weapon, origin, dir, NULL);
             break;
         default:
             break;
