@@ -20,6 +20,13 @@ uniform vec4 u_Tile;    // x: tile size (world units), y: 1 / texture size
 
 out vec4 out_Color;
 
+#ifdef LAVA_BAKE_CRUST
+// Bakes the crust field (lava_common.glsl) into its texture.
+void main()
+{
+	out_Color = vec4(CrustFieldTile(var_TexCoords), 0.0, 0.0, 1.0);
+}
+#else
 void main()
 {
 	float dt = u_Step.x;
@@ -71,3 +78,4 @@ void main()
 
 	out_Color = vec4(crust, heat, age, 1.0);
 }
+#endif

@@ -35,8 +35,9 @@ uniform vec4  u_Params;     // x: mode 1..3, y: preset (0 lava, 1 slime), z: pla
 uniform vec4  u_Flow;       // xy: tcMod scroll of the original stage (texture units/s), z: speed, w: 1 with r_hdr
 uniform vec4  u_Tint;       // rgb: slime colour, a: opacity
 uniform vec3  u_ViewOrigin;
-uniform vec4  u_SimInfo;    // x: 1 / tile size, y: 1 when the simulation is on, z: look
+uniform vec4  u_SimInfo;    // x: 1 / tile size, y: 1 when the simulation is on, z: look, w: 1 with u_CrustMap
 uniform sampler2D u_SimMap;
+uniform sampler2D u_CrustMap;   // CrustFieldTile over one tile, with mipmaps
 uniform sampler2D u_DiffuseMap; // the original texture of the liquid
 uniform sampler2D u_DepthMap;   // depth of the opaque world (prepass)
 uniform vec4  u_DepthInfo;  // x: zFar / zNear, y: zFar (0: no depth), zw: 1 / size of u_DepthMap
@@ -68,9 +69,14 @@ float TexHeat(vec2 st)
 }
 
 // Large patches with ragged edges at several scales: where crust floats.
-// p in world units.
+// p in world units.  Read from u_CrustMap when it is there (the same field
+// made to repeat every LAVA_TILE units, its mipmaps fading the fine scales
+// with distance as the footprint does here).
 float CrustField(vec2 p, float footprint)
 {
+	if (u_SimInfo.w > 0.5)
+		return texture(u_CrustMap, p * (1.0 / LAVA_TILE)).r;
+
 	vec2 warp = vec2(Fbm(p / 210.0 + 3.7, footprint * 4.0, 3), Fbm(p / 210.0 + 9.1, footprint * 4.0, 3)) - 0.47;
 	p += warp * 120.0;
 	return Fbm(p / 260.0, footprint * 3.3, 3) * 0.6 + Fbm(p / 64.0 + 5.0, footprint * 13.0, 3) * 0.3 + Noise(p / 19.0) * 0.1;
