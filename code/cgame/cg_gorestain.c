@@ -1230,7 +1230,12 @@ void CG_AddGoreStains(void) {
     CG_GoreRunDrips();
     CG_AddGoreFluid();
     if (cg_addMarks.integer && CG_GoreFluidOn()) {
+        double w0 = cg_goreStats.integer ? CG_GoreMicroseconds() : 0.0;
+
         CG_GoreDrawWets();
+        if (cg_goreStats.integer) {
+            CG_GoreStatsWets(CG_GoreMicroseconds() - w0);
+        }
     }
     if (gs.dyeShader) {
         CG_GoreDrawDye();

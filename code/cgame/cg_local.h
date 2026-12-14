@@ -2308,6 +2308,7 @@ double CG_GoreMicroseconds(void);
 qboolean CG_GoreFluidMistAllowed(const vec3_t origin);
 void CG_GoreStatsBurst(double us);
 void CG_GoreStatsFrame(double us);
+void CG_GoreStatsWets(double us);
 void CG_GoreFluidSpawn(const vec3_t origin, const vec3_t velocity, float radius, int kind, float light, int markKind,
                        int startTime);
 void CG_AddGoreFluid(void);

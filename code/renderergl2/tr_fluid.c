@@ -279,7 +279,16 @@ static struct {
     qboolean timerRunning;
     double statSum, statMax, statPass[FLUID_PASSES];
     int statFrames, statLast, statDrops, statMist, statWet;
+    // and the CPU time the stains take here a frame (front and back end),
+    // the stain rows uploaded
+    double statCpuUs, statCpuSum, statCpuMax;
+    int statRows, statRowsSum, statFrames2, statLast2;
 } fluid;
+
+/* r_fluidStats: microseconds of CPU, for the stains' own time here */
+static double Fluid_Us(void) {
+    return r_fluidStats && r_fluidStats->integer ? (double)SDL_GetPerformanceCounter() * 1.0e6 / (double)SDL_GetPerformanceFrequency() : 0.0;
+}
 
 /*
 =============================================================================
@@ -295,7 +304,7 @@ void R_FluidInit(void) {
     r_fluidCaps = ri.Cvar_Get("r_fluidCaps", "0", CVAR_ROM);
     ri.Cvar_SetDescription(r_fluidCaps, "1 when this renderer draws liquid gore (cg_goreQuality 1 and 2): screen space fluid blood, volumetric blood mist and wet stains. Read only.");
     r_fluidStats = ri.Cvar_Get("r_fluidStats", "0", CVAR_TEMP);
-    ri.Cvar_SetDescription(r_fluidStats, "1: print the GPU time of the liquid gore passes (cg_goreQuality) once a second, 2: also every frame.");
+    ri.Cvar_SetDescription(r_fluidStats, "1: print the GPU time of the liquid gore passes (cg_goreQuality) and the CPU time the stains take in the renderer once a second, 2: also every frame.");
     r_fluidSkip = ri.Cvar_Get("r_fluidSkip", "0", CVAR_TEMP);
     ri.Cvar_SetDescription(r_fluidSkip, "Debugging the liquid gore: leave out the stains (1), the drops (2), the mist (4), or a sum of them.");
     cg_goreQuality = ri.Cvar_Get("cg_goreQuality", "1", CVAR_ARCHIVE);
@@ -771,6 +780,7 @@ void R_FluidAddEntity(const refEntity_t* ent) {
         shader_t* sh;
         image_t* mask = NULL;
         float* d;
+        double t0 = Fluid_Us();
 
         if (fluid.numWet >= FLUID_MAX_WET || !ent->customShader)
             return;
@@ -796,6 +806,8 @@ void R_FluidAddEntity(const refEntity_t* ent) {
         d[18] = Fluid_Byte(ent->shaderRGBA[0]) * 2.0f;
         // runs: 1 + how far they have drained (0..1), else 0
         d[19] = ent->width;
+        if (t0 > 0.0)
+            fluid.statCpuUs += Fluid_Us() - t0;
     }
 }
 
@@ -811,6 +823,7 @@ static int Fluid_CompareWet(const void* a, const void* b) {
 /* Hands this scene's blood to the back end (world views only). */
 void R_FluidBeginScene(const trRefdef_t* refdef) {
     int i;
+    double t0 = Fluid_Us();
 
     (void)refdef;
     fluid.framePending = qfalse;
@@ -848,6 +861,8 @@ void R_FluidBeginScene(const trRefdef_t* refdef) {
 
     fluid.numDrops = fluid.numMist = fluid.numWet = 0;
     fluid.framePending = qtrue;
+    if (t0 > 0.0)
+        fluid.statCpuUs += Fluid_Us() - t0;
 }
 
 /*
@@ -1110,11 +1125,17 @@ static void Fluid_DrawWet(FBO_t* fbo, const ivec4_t box, const mat4_t mvp, const
     const int* r = pass->r;
     int i, first;
 
+    double t0;
+
     if (!pass->on)
         return;
 
+    t0 = Fluid_Us();
     qglTextureSubImage2DEXT(fluid.wetTex, GL_TEXTURE_2D, 0, 0, 0, FLUID_WET_TEXELS, fluid.frameWet, GL_RGBA, GL_FLOAT,
                             fluid.frameWetPacked);
+    fluid.statRows += fluid.frameWet;
+    if (t0 > 0.0)
+        fluid.statCpuUs += Fluid_Us() - t0;
 
     GL_UseProgram(p->program);
     Fluid_View(p, box, mvp);
@@ -1325,6 +1346,17 @@ static void Fluid_Stats(void) {
     fluid.statDrops += fluid.frameDrops;
     fluid.statMist += fluid.frameMist;
     fluid.statWet += fluid.frameWet;
+    // the stains' CPU time and uploads of the frame before (this frame's
+    // are still to come)
+    fluid.statCpuSum += fluid.statCpuUs;
+    if (fluid.statCpuUs > fluid.statCpuMax)
+        fluid.statCpuMax = fluid.statCpuUs;
+    fluid.statRowsSum += fluid.statRows;
+    fluid.statFrames2++;
+    if (r_fluidStats->integer >= 2)
+        ri.Printf(PRINT_ALL, "fluidcpu: %.3f ms stains CPU, %d rows uploaded\n", fluid.statCpuUs * 0.001, fluid.statRows);
+    fluid.statCpuUs = 0.0;
+    fluid.statRows = 0;
     if (now - fluid.statLast >= 1000 && fluid.statFrames && !fluid.timer[0][0]) {
         ri.Printf(PRINT_ALL, "fluid: GPU time n/a (no timer queries), quality %d, per frame %d drops %d mist %d wet\n",
                   fluid.frameQuality, fluid.statDrops / fluid.statFrames, fluid.statMist / fluid.statFrames,
@@ -1344,6 +1376,13 @@ static void Fluid_Stats(void) {
         fluid.statFrames = fluid.statDrops = fluid.statMist = fluid.statWet = 0;
         fluid.statLast = now;
     }
+    if (now - fluid.statLast2 >= 1000 && fluid.statFrames2) {
+        ri.Printf(PRINT_ALL, "fluid: stains %.3f ms CPU (max %.3f), %d stain rows uploaded a frame\n",
+                  fluid.statCpuSum * 0.001 / fluid.statFrames2, fluid.statCpuMax * 0.001, fluid.statRowsSum / fluid.statFrames2);
+        fluid.statCpuSum = fluid.statCpuMax = 0.0;
+        fluid.statRowsSum = fluid.statFrames2 = 0;
+        fluid.statLast2 = now;
+    }
 }
 
 void RB_FluidMidScene(void) {
@@ -1352,6 +1391,7 @@ void RB_FluidMidScene(void) {
     mat4_t mvp;
     qboolean timing;
     fluidPass_t wet, drops, mist;
+    double t0;
 
     if (!Fluid_MainView())
         return;
@@ -1374,7 +1414,10 @@ void RB_FluidMidScene(void) {
     box[3] = backEnd.viewParms.viewportHeight;
     Mat4Multiply(backEnd.viewParms.projectionMatrix, backEnd.viewParms.world.modelMatrix, mvp);
 
+    t0 = Fluid_Us();
     Fluid_WetPass(box, mvp, &wet);
+    if (t0 > 0.0)
+        fluid.statCpuUs += Fluid_Us() - t0;
     Fluid_DropsPass(box, mvp, &drops);
     Fluid_MistPass(box, mvp, &mist);
 

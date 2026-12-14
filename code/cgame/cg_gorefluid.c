@@ -73,8 +73,9 @@ Cost control (all archived; 0 for a budget means "by cg_goreQuality"):
                      bigger (same blood); beyond it, out of the view or out
                      of the PVS no drop is simulated: it only leaves the
                      stain where it would land (1600).
-  cg_goreStats       1: CPU time of the gore simulation and stains once a
-                     second, 2: every frame (r_fluidStats for the GPU).
+  cg_goreStats       1: CPU time of the gore simulation and stains (and of
+                     handing the stain layer to the renderer) once a
+                     second, 2: every frame (r_fluidStats for the renderer).
 
 =============================================================================
 */
@@ -115,7 +116,7 @@ typedef struct {
 } gfDrop_t;
 
 static struct {
-    double statUs, statMaxUs, burstUs;
+    double statUs, statMaxUs, burstUs, wetsUs, statWetsUs;
     // the budget: drops by distance, farthest first, made once a frame when needed
     int farList[GF_MAX], farCount, farPos, farTime, active;
     int mistFrame, mistLast, mistTime;
@@ -194,6 +195,11 @@ double CG_GoreMicroseconds(void) {
 /* cg_goreStats: CPU time spent making a burst (CG_GoreExplode and friends). */
 void CG_GoreStatsBurst(double us) {
     gf.burstUs += us;
+}
+
+/* cg_goreStats: of the frame's gore time, what handing the stains to the renderer took. */
+void CG_GoreStatsWets(double us) {
+    gf.wetsUs += us;
 }
 
 static int CG_GoreFluidBudget(void) {
@@ -1054,12 +1060,15 @@ void CG_GoreStatsFrame(double us) {
 
     if (!cg_goreStats.integer) {
         gf.statFrames = 0;
-        gf.burstUs = 0.0;
+        gf.burstUs = gf.wetsUs = gf.statWetsUs = 0.0;
         return;
     }
     if (cg_goreStats.integer >= 2) {
-        CG_Printf("gorecpu: %.3f ms sim+stains %.3f ms bursts, %d drops\n", us * 0.001, gf.burstUs * 0.001, active);
+        CG_Printf("gorecpu: %.3f ms sim+stains %.3f ms bursts, %d drops, stain layer %.3f ms\n", us * 0.001,
+                  gf.burstUs * 0.001, active, gf.wetsUs * 0.001);
     }
+    gf.statWetsUs += gf.wetsUs;
+    gf.wetsUs = 0.0;
     us += gf.burstUs;
     gf.burstUs = 0.0;
     gf.statUs += us;
@@ -1069,9 +1078,10 @@ void CG_GoreStatsFrame(double us) {
     gf.statActive += active;
     gf.statFrames++;
     if (cg.time - gf.statLast >= 1000 || cg.time < gf.statLast) {
-        CG_Printf("gore: %.3f ms CPU (max %.3f), %d drops, quality %d (%d frames)\n", gf.statUs * 0.001 / gf.statFrames,
-                  gf.statMaxUs * 0.001, gf.statActive / gf.statFrames, cg_goreQuality.integer, gf.statFrames);
-        gf.statUs = gf.statMaxUs = 0.0;
+        CG_Printf("gore: %.3f ms CPU (max %.3f; stain layer %.3f), %d drops, quality %d (%d frames)\n",
+                  gf.statUs * 0.001 / gf.statFrames, gf.statMaxUs * 0.001, gf.statWetsUs * 0.001 / gf.statFrames,
+                  gf.statActive / gf.statFrames, cg_goreQuality.integer, gf.statFrames);
+        gf.statUs = gf.statMaxUs = gf.statWetsUs = 0.0;
         gf.statActive = gf.statFrames = 0;
         gf.statLast = cg.time;
     }
