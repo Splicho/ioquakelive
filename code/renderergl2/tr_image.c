@@ -2347,9 +2347,16 @@ image_t* R_FindImageFile(const char* name, imgType_t type, imgFlags_t flags) {
         normalFlags = (flags & ~IMGFLAG_GENNORMALMAP) | IMGFLAG_NOLIGHTSCALE;
 
         COM_StripExtension(name, normalName, MAX_QPATH);
-        Q_strcat(normalName, MAX_QPATH, "_n");
+        Q_strcat(normalName, MAX_QPATH, "_nh");
 
-        normalImage = R_FindImageFile(normalName, IMGTYPE_NORMAL, normalFlags);
+        // A real normal+height map (<name>_nh) wins, as in CollapseStagesToLightall:
+        // load it here so the diffuse is not altered for a generated one.
+        normalImage = R_FindImageFile(normalName, IMGTYPE_NORMALHEIGHT, normalFlags);
+
+        if (normalImage == NULL) {
+            normalName[strlen(normalName) - 1] = '\0';
+            normalImage = R_FindImageFile(normalName, IMGTYPE_NORMAL, normalFlags);
+        }
 
         if (normalImage == NULL) {
             byte* normalPic;
