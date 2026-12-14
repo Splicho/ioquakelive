@@ -69,6 +69,8 @@ going back (a seek) clears it.
 #define DYE_MAX 512
 #define FILM_MAX 32
 #define WET_MAX 2048
+#define WET_WORDS (WET_MAX / 32)
+#define WET_QUEUE 4096  // the stains in the order they were made (CG_GoreOldestWet)
 
 #define STAIN_FADE_TIME 1000
 // liquid gore stains (the stain layer) leave slowly: they thin out, the
@@ -137,6 +139,7 @@ typedef struct {
     int endAction;
     vec3_t endPos, endNormal;
     float light;
+    int serial;  // the order it was made in
 } goreWet_t;
 
 enum { RUN_END_NONE, RUN_END_DRIP, RUN_END_POOL };
@@ -152,6 +155,12 @@ static struct {
     int filmNext;
     goreWet_t wets[WET_MAX];
     int wetNext;
+    unsigned int wetUsed[WET_WORDS];  // a bit for each slot in use
+    // the stains in the order they were made, oldest first (slot and serial:
+    // one whose slot went to a newer stain is skipped)
+    unsigned short wetQueueSlot[WET_QUEUE];
+    int wetQueueSerial[WET_QUEUE];
+    int wetQueueHead, wetQueueTail, wetSerial;
     int wetLive, wetMax;  // stains not fading yet, and cg_goreMaxStains (last frame)
     int wetTotal;         // all of them, fading too
     int lastTime;
@@ -181,9 +190,52 @@ void CG_GoreStainClear(void) {
     memset(gs.dye, 0, sizeof(gs.dye));
     memset(gs.films, 0, sizeof(gs.films));
     memset(gs.wets, 0, sizeof(gs.wets));
+    memset(gs.wetUsed, 0, sizeof(gs.wetUsed));
+    gs.wetQueueHead = gs.wetQueueTail = 0;
     gs.dyeNext = gs.filmNext = gs.wetNext = 0;
     gs.lastTime = 0;
     CG_GoreFluidClear();
+}
+
+#define WET_FOR_USED(i) for (i = CG_GoreNextBit(gs.wetUsed, WET_WORDS, 0); i >= 0; i = CG_GoreNextBit(gs.wetUsed, WET_WORDS, i + 1))
+
+static qboolean CG_GoreWetLive(const goreWet_t* w) {
+    return (qboolean)(w->shader && w->life - (cg.time - w->time) > WET_FADE_TIME);
+}
+
+/* The queue has filled up with stains long gone: made again from those left. */
+static void CG_GoreWetQueueRebuild(void) {
+    int i, j, n = 0;
+
+    WET_FOR_USED(i) {
+        if (!CG_GoreWetLive(&gs.wets[i])) {
+            continue;
+        }
+        // insertion by serial: rare, and a few hundred at most
+        for (j = n; j > 0 && gs.wetQueueSerial[j - 1] > gs.wets[i].serial; j--) {
+            gs.wetQueueSlot[j] = gs.wetQueueSlot[j - 1];
+            gs.wetQueueSerial[j] = gs.wetQueueSerial[j - 1];
+        }
+        gs.wetQueueSlot[j] = (unsigned short)i;
+        gs.wetQueueSerial[j] = gs.wets[i].serial;
+        n++;
+    }
+    gs.wetQueueHead = 0;
+    gs.wetQueueTail = n;
+}
+
+/* The oldest stain that is not fading yet (by the order they were made), -1 for none. */
+static int CG_GoreOldestWet(void) {
+    while (gs.wetQueueHead != gs.wetQueueTail) {
+        int k = gs.wetQueueHead % WET_QUEUE;
+        goreWet_t* w = &gs.wets[gs.wetQueueSlot[k]];
+
+        if (w->serial == gs.wetQueueSerial[k] && CG_GoreWetLive(w)) {
+            return gs.wetQueueSlot[k];
+        }
+        gs.wetQueueHead++;  // gone or fading: it never comes back
+    }
+    return -1;
 }
 
 static goreWet_t* CG_GoreAllocWet(stainKind_t kind, qhandle_t shader, int time, int life, const vec3_t origin,
@@ -213,8 +265,16 @@ static goreWet_t* CG_GoreAllocWet(stainKind_t kind, qhandle_t shader, int time, 
         i = 0;
     }
     w = &gs.wets[(gs.wetNext + i) % WET_MAX];
+    gs.wetUsed[((gs.wetNext + i) % WET_MAX) >> 5] |= 1u << (((gs.wetNext + i) % WET_MAX) & 31);
+    if (gs.wetQueueTail - gs.wetQueueHead >= WET_QUEUE) {
+        CG_GoreWetQueueRebuild();
+    }
+    gs.wetQueueSlot[gs.wetQueueTail % WET_QUEUE] = (unsigned short)((gs.wetNext + i) % WET_MAX);
+    gs.wetQueueSerial[gs.wetQueueTail % WET_QUEUE] = ++gs.wetSerial;
+    gs.wetQueueTail++;
     gs.wetNext = (gs.wetNext + i + 1) % WET_MAX;
     memset(w, 0, sizeof(*w));
+    w->serial = gs.wetSerial;
     w->kind = kind;
     w->shader = shader;
     w->time = time;
@@ -1040,15 +1100,9 @@ static void CG_GoreDrawWets(void) {
 
     // nearly full (cg_goreMaxStains): the oldest stains that are not
     // fading yet start to, a few a frame
-    for (i = 0; i < WET_MAX; i++) {
-        goreWet_t* w = &gs.wets[i];
-
-        if (w->shader) {
-            total++;
-            if (w->life - (cg.time - w->time) > WET_FADE_TIME) {
-                live++;
-            }
-        }
+    WET_FOR_USED(i) {
+        total++;
+        live += CG_GoreWetLive(&gs.wets[i]);
     }
     max = cg_goreMaxStains.integer > 0 ? cg_goreMaxStains.integer : cg_goreQuality.integer >= 2 ? 1536 : 1024;
     if (max > WET_MAX * 4 / 5) {
@@ -1060,33 +1114,23 @@ static void CG_GoreDrawWets(void) {
     gs.wetLive = live;
     gs.wetTotal = total;
     for (n = 0; n < 8 && live > max * 3 / 4; n++, live--) {
-        oldest = -1;
-        for (i = 0; i < WET_MAX; i++) {
-            goreWet_t* w = &gs.wets[i];
-
-            if (w->shader && w->life - (cg.time - w->time) > WET_FADE_TIME &&
-                (oldest < 0 || w->time < gs.wets[oldest].time)) {
-                oldest = i;
-            }
-        }
+        oldest = CG_GoreOldestWet();
         if (oldest < 0) {
             break;
         }
         gs.wets[oldest].life = cg.time - gs.wets[oldest].time + WET_FADE_TIME;
     }
 
-    for (i = 0; i < WET_MAX; i++) {
+    WET_FOR_USED(i) {
         goreWet_t* w = &gs.wets[i];
 
-        if (!w->shader) {
-            continue;
-        }
         age = cg.time - w->time;
         if (age < 0) {
             continue;
         }
         if (age >= w->life) {
             w->shader = 0;
+            gs.wetUsed[i >> 5] &= ~(1u << (i & 31));
             continue;
         }
         if (w->kind == STAIN_RUN && w->endAction != RUN_END_NONE && age >= w->runTime) {
@@ -1158,6 +1202,10 @@ static void CG_GoreDrawWets(void) {
         if (w->kind == STAIN_RUN) {
             drain = (age - 0.7f * w->runTime) / 5000.0f;
             drain = drain < 0.0f ? 0.0f : drain > 0.9f ? 0.9f : drain;
+        }
+        // none out of view (the renderer's quad: 4% larger, lifted 2.5 off the surface)
+        if (!CG_SphereInView(origin, 1.04f * (float)sqrt(VectorLengthSquared(u) + VectorLengthSquared(v)) + 4.0f)) {
+            continue;
         }
         // a stain thins a little as it dries (it soaks in)
         CG_GoreFluidWet(w->shader, origin, w->normal, u, v, off, scale, wet, w->thickness * fade * (1.0f - 0.3f * dry), dry,
