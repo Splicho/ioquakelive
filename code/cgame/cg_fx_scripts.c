@@ -4046,6 +4046,9 @@ static const char *CG_FX_Particle (const char *script)
 		{ "swirl", offsetof(fxParticleDef_t, swirl) },
 		{ "spin", offsetof(fxParticleDef_t, spin) },
 		{ "lit", offsetof(fxParticleDef_t, lit) },
+		{ "flat", offsetof(fxParticleDef_t, flat) },
+		{ "school", offsetof(fxParticleDef_t, school) },
+		{ "flee", offsetof(fxParticleDef_t, flee) },
 	};
 	fxParticleDef_t def;
 	char token[MAX_QPATH];

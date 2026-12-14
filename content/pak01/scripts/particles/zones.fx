@@ -11,6 +11,10 @@
 //   lit     0..1, how much the map's light where it is born colours it;
 //           for things that are not lights themselves
 //   collide 2 keeps a particle only in water (bubbles)
+//   flat    1 lies flat (ripples on the water) instead of facing the camera
+//
+// A particle of hook X that dies crossing a water surface (a drip falling
+// in, a bubble coming out) runs X/splash just above that spot, dir up.
 //
 // For every hook parentOrigin is the centre of its zone.
 //
@@ -22,10 +26,24 @@
 //      rate: per 64x64 units of surface
 //   ambient/underwater/bubble  born anywhere in the water around the camera
 //   ambient/underwater/speck
+//   ambient/underwater/fish    a school of fish born together in the water
+//                              around the camera (cg_ambientFish). The
+//                              script runs once per school: shader, size
+//                              (half the length), colour and alpha are the
+//                              fish's, |velocity| its cruise speed, and in
+//                              the particle block life, fadeIn/fadeOut, lit,
+//                              glow, minPixels, school (how many fish) and
+//                              flee (how near a player or the camera scares
+//                              them). The sprite has the head to the right
+//                              and four frames of the swim cycle stacked.
+//                              rate: schools per 64x64x64 units of water
 //   ambient/outdoor/dust       born in the open air around the camera,
 //   ambient/outdoor/leaf       where the sky is straight above (not on maps
 //   ambient/outdoor/smoke      with a space sky)
 //      rate: per 64x64x64 units of that space
+//   ambient/outdoor/hell/ember  under a hell or fire sky (by the sky
+//   ambient/outdoor/hell/ash    shader's name) these replace dust, leaf and
+//   ambient/outdoor/hell/smoke  smoke; without them the usual ones run
 //   ambient/jumppad            born on a trigger_push; dir is the push
 //                              direction, parentVelocity the launch velocity
 //                              (it flies at gravity 800), end the landing spot
@@ -33,11 +51,14 @@
 //   ambient/teleporter/exit    born around where players come out
 //      rate: per trigger
 //   ambient/hurt               born just above a trigger_hurt
+//   ambient/hurt/fog           instead, when the top of the trigger is in a
+//                              fog volume, where dark flies are lost
 //      rate: per 64x64 of its footprint, counted from 64x64 up to 256x256
 //
 // cg_ambientWater, cg_ambientUnderwater, cg_ambientJumppads,
-// cg_ambientTeleporters, cg_ambientHurt and cg_ambientOutdoor switch each
-// family off (0); cg_ambientParticleDensity, Size and Brightness scale them.
+// cg_ambientTeleporters, cg_ambientHurt, cg_ambientOutdoor and cg_ambientFish
+// switch each family off (0); cg_ambientParticleDensity, Size and Brightness
+// scale them.
 
 // A light vapour that rises off the water and spreads.
 ambient/water/steam {
@@ -163,6 +184,84 @@ ambient/underwater/bubble {
 	}
 }
 
+// Where a drop falls into the water: a ring spreads and a few droplets jump.
+ambient/water/drip/splash {
+	shader ioqlZoneRipple
+	size 1
+	color 0.75 0.85 0.95
+	alpha 0.7
+	particle {
+		life 1.2
+		endSize 12
+		endAlpha 0
+		alphaCurve 0.7
+		flat 1
+		glow 0.7
+		lit 0.8
+		collide 0
+		minPixels 0
+	}
+	shader ioqlZoneDrop
+	alpha 0.9
+	repeat 3 {
+		size 0.25 + 0.15*rand
+		velocity0 22*crand
+		velocity1 22*crand
+		velocity2 45 + 35*rand
+		particle {
+			life 0.5
+			gravity 600
+			glow 0.6
+			lit 0.8
+			stretch 0.01
+			minPixels 1
+			minPixelsDim 0.5
+		}
+	}
+}
+
+// Where a bubble reaches the surface: a small ring.
+ambient/underwater/bubble/splash {
+	shader ioqlZoneRipple
+	size 0.6
+	color 0.8 0.9 1
+	alpha 0.6
+	particle {
+		life 1
+		endSize 7
+		endAlpha 0
+		alphaCurve 0.7
+		flat 1
+		glow 0.7
+		lit 0.8
+		collide 0
+		minPixels 0
+	}
+}
+
+// Small fish in schools of three to eight, each school its own colours.
+ambient/underwater/fish {
+	shader ioqlZoneFish
+	size 3.5 + 2.5*rand
+	red 0.3 + 0.35*rand
+	green 0.38 + 0.25*rand
+	blue 0.32 + 0.3*rand
+	alpha 1
+	velocity0 16 + 14*rand
+	particle {
+		life 40 + 30*rand
+		school 3 + 6*rand
+		flee 120
+		glow 0
+		lit 1
+		fadeIn 1.5
+		fadeOut 2
+		rate 0.0012
+		minPixels 3
+		minPixelsDim 0.5
+	}
+}
+
 // Specks of silt floating in the water.
 ambient/underwater/speck {
 	size 0.3 + 0.4*rand
@@ -255,11 +354,12 @@ ambient/teleporter/exit {
 	}
 }
 
-// Flies buzzing over pits and spikes.
+// Flies buzzing over pits and spikes. Not quite black, so that the wings
+// catch some light, and kept a little bigger far away to stay readable.
 ambient/hurt {
 	shader ioqlZoneFly
-	size 0.5 + 0.25*rand
-	color 0.03 0.03 0.02
+	size 0.55 + 0.25*rand
+	color 0.12 0.11 0.09
 	alpha 1
 	velocity0 30*crand
 	velocity1 30*crand
@@ -274,8 +374,38 @@ ambient/hurt {
 		turbulenceZ 0.6
 		drag 3
 		spin 4*crand
+		lit 1
 		rate 0.5
-		minPixels 1.3
+		minPixels 2
+		minPixelsDim 0.3
+	}
+}
+
+// Over a pit filled with fog, where flies would be lost: embers rising out
+// of the glow.
+ambient/hurt/fog {
+	size 0.9 + 0.9*rand
+	color 1 0.55 0.15
+	alpha 2.5
+	velocity0 10*crand
+	velocity1 10*crand
+	velocity2 20 + 30*rand
+	particle {
+		life 2.5 + 2.5*rand
+		endColor 0.9 0.15 0.02
+		endAlpha 0
+		glow 1
+		flicker 0.3
+		flickerFreq 15
+		gravity -10
+		drag 0.8
+		turbulence 50
+		turbulenceFreq 2.5
+		turbulenceZ 0.5
+		stretch 0.015
+		fadeIn 0.2
+		rate 1.2
+		minPixels 2.5
 		minPixelsDim 0.5
 	}
 }
@@ -338,6 +468,85 @@ ambient/outdoor/smoke {
 	size 30 + 30*rand
 	color 0.72 0.72 0.75
 	alpha 0.05
+	particle {
+		life 10 + 8*rand
+		endSize 70 + 40*rand
+		glow 0
+		fadeIn 3
+		fadeOut 4
+		breeze 8
+		drift 3
+		driftFreq 0.1
+		lit 1
+		collide 0
+		rate 0.003
+		minPixels 0
+	}
+}
+
+// Under a hell or fire sky: glowing embers carried on the wind instead of
+// pollen...
+ambient/outdoor/hell/ember {
+	size 0.5 + 0.5*rand
+	color 1 0.5 0.12
+	alpha 1.6
+	velocity0 6*crand
+	velocity1 6*crand
+	velocity2 4 + 6*rand
+	particle {
+		life 4 + 4*rand
+		endColor 0.7 0.12 0.02
+		endAlpha 0
+		alphaCurve 0.8
+		glow 1
+		fadeIn 0.6
+		flicker 0.35
+		flickerFreq 11
+		gravity -2
+		drag 0.5
+		turbulence 30
+		turbulenceFreq 1.5
+		turbulenceZ 0.6
+		breeze 6
+		stretch 0.01
+		rate 0.008
+		minPixels 1.8
+		minPixelsDim 0.5
+	}
+}
+
+// ...flakes of ash drifting down instead of leaves...
+ambient/outdoor/hell/ash {
+	size 0.6 + 0.8*rand
+	color 0.07 0.06 0.06
+	alpha 0.9
+	velocity0 8*crand
+	velocity1 8*crand
+	velocity2 -6
+	particle {
+		life 9 + 6*rand
+		glow 0
+		fadeIn 1
+		fadeOut 1.5
+		gravity 4
+		drag 0.6
+		turbulence 22
+		turbulenceFreq 0.8 + 0.6*rand
+		turbulenceZ 0.5
+		breeze 6
+		lit 0.6
+		rate 0.016
+		minPixels 1.5
+		minPixelsDim 0.5
+	}
+}
+
+// ...and a dark, reddish haze instead of the grey one.
+ambient/outdoor/hell/smoke {
+	shader ioqlZoneWisp
+	size 30 + 30*rand
+	color 0.4 0.24 0.18
+	alpha 0.06
 	particle {
 		life 10 + 8*rand
 		endSize 70 + 40*rand
