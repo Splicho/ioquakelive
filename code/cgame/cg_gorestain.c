@@ -78,6 +78,10 @@ going back (a seek) clears it.
 #define WET_FADE_TIME 5000
 #define STAIN_DRY_DELAY 1500
 #define STAIN_DRY_TAU 12000.0f
+// the renderer keeps the stain layer (FX-25): a stain whose shape has
+// settled is looked at again this often (its colour changes slowly), in a
+// window of slots that sweeps the ring, so the rows it changes are together
+#define WET_REFRESH 100
 
 typedef enum {
     STAIN_SPLAT,
@@ -140,6 +144,13 @@ typedef struct {
     vec3_t endPos, endNormal;
     float light;
     int serial;  // the order it was made in
+    int drainTime;  // a wall splat with runs: how long it drains into them (0: it does not)
+    // what the renderer keeps of it (FX-25): thickness, dryness, wetness and
+    // drain as last sent, when (0: never), and the age from which only its
+    // colour changes, slowly
+    byte sent[4];
+    int sentTime;
+    int settle;
 } goreWet_t;
 
 enum { RUN_END_NONE, RUN_END_DRIP, RUN_END_POOL };
@@ -165,6 +176,9 @@ static struct {
     int wetTotal;         // all of them, fading too
     int lastTime;
     int capsTime, caps;
+    // the renderer's copy of the stain layer is up to date (FX-25)
+    qboolean wetSynced;
+    int refreshPos, refreshTime;
 } gs;
 
 void CG_GoreStainRegister(void) {
@@ -182,6 +196,7 @@ void CG_GoreStainRegister(void) {
     }
     gs.dyeShader = trap_R_RegisterShader("gore/dye");
     gs.film = trap_R_RegisterShader("gore/film");
+    gs.wetSynced = qfalse;  // a new renderer or cgame: the renderer starts over
 }
 
 void CG_GoreStainClear(void) {
@@ -194,6 +209,7 @@ void CG_GoreStainClear(void) {
     gs.wetQueueHead = gs.wetQueueTail = 0;
     gs.dyeNext = gs.filmNext = gs.wetNext = 0;
     gs.lastTime = 0;
+    gs.wetSynced = qfalse;
     CG_GoreFluidClear();
 }
 
@@ -236,6 +252,36 @@ static int CG_GoreOldestWet(void) {
         gs.wetQueueHead++;  // gone or fading: it never comes back
     }
     return -1;
+}
+
+/*
+FX-25: the stain to fade early when over cg_goreMaxStains: the smallest of
+the oldest few (a dot of a trail before the big splat it lies by), so the
+big stains keep their whole life. -1 for none.
+*/
+#define WET_EVICT_LOOK 48
+static int CG_GoreWetToFade(void) {
+    int k, n = 0, best = -1;
+    float area, bestArea = 0.0f;
+
+    if (CG_GoreOldestWet() < 0) {
+        return -1;
+    }
+    for (k = gs.wetQueueHead; k != gs.wetQueueTail && n < WET_EVICT_LOOK; k++) {
+        int q = k % WET_QUEUE;
+        goreWet_t* w = &gs.wets[gs.wetQueueSlot[q]];
+
+        if (w->serial != gs.wetQueueSerial[q] || !CG_GoreWetLive(w)) {
+            continue;
+        }
+        n++;
+        area = w->kind == STAIN_SPLAT ? w->radius * w->radius : w->radius * (w->len + w->radius);
+        if (best < 0 || area < bestArea) {
+            best = gs.wetQueueSlot[q];
+            bestArea = area;
+        }
+    }
+    return best;
 }
 
 static goreWet_t* CG_GoreAllocWet(stainKind_t kind, qhandle_t shader, int time, int life, const vec3_t origin,
@@ -417,10 +463,11 @@ static int CG_GoreProject(const goreStain_t* tmpl, const vec3_t origin, const ve
     return made;
 }
 
-static void CG_GoreSplat(qhandle_t shader, const vec3_t origin, const vec3_t normal, float orientation, float radius,
-                         float light, float grow0, int growTime, int delay) {
+static goreWet_t* CG_GoreSplat(qhandle_t shader, const vec3_t origin, const vec3_t normal, float orientation, float radius,
+                               float light, float grow0, int growTime, int delay) {
     vec3_t axis[3];
     goreStain_t tmpl;
+    goreWet_t* w = NULL;
 
     VectorNormalize2(normal, axis[0]);
     PerpendicularVector(axis[1], axis[0]);
@@ -435,14 +482,53 @@ static void CG_GoreSplat(qhandle_t shader, const vec3_t origin, const vec3_t nor
     tmpl.grow0 = grow0;
     tmpl.growTime = growTime;
     if (CG_GoreProject(&tmpl, origin, normal, axis[1], axis[2], -radius, radius, -radius, radius, radius, radius, 20.0f)) {
-        goreWet_t* w = CG_GoreAllocWet(STAIN_SPLAT, shader, tmpl.time, CG_GoreStainLife(), origin, axis[0], axis[1], axis[2]);
+        w = CG_GoreAllocWet(STAIN_SPLAT, shader, tmpl.time, CG_GoreStainLife(), origin, axis[0], axis[1], axis[2]);
 
         if (w) {
             w->radius = radius;
             w->grow0 = grow0;
             w->growTime = growTime;
             w->thickness = (shader == gs.puddle[0] || shader == gs.puddle[1]) ? 1.5f : growTime >= 900 ? 1.25f : growTime >= 250 ? 1.0f : 0.8f;
+            w->light = light;
         }
+    }
+    return w;
+}
+
+/*
+FX-25: a blob of liquid blood stuck to a surface soaks in where it is: it
+leaves its blood there as a thick stain the size of the blob, spreading a
+little while the blob shrinks into it (growTime), so the stain keeps the
+blob's amount of blood and its tone.
+*/
+void CG_GoreSoak(const vec3_t origin, const vec3_t normal, float radius, float light, int growTime) {
+    qhandle_t shader = gs.puddle[rand() & 1];
+    goreWet_t* w;
+
+    if (!cg_addMarks.integer || !shader || CG_GoreUnderWater(origin)) {
+        return;
+    }
+    if (CG_GoreStainsOn()) {
+        w = CG_GoreSplat(shader, origin, normal, random() * 360.0f, radius, light, 0.6f, growTime, 0);
+    } else if (cg_impactMarkTime.integer > 0) {
+        // the stock marks' time, the stain layer only (as CG_GoreStainMark)
+        vec3_t axis[3];
+
+        VectorNormalize2(normal, axis[0]);
+        PerpendicularVector(axis[1], axis[0]);
+        RotatePointAroundVector(axis[2], axis[0], axis[1], random() * 360.0f);
+        CrossProduct(axis[0], axis[2], axis[1]);
+        w = CG_GoreAllocWet(STAIN_SPLAT, shader, cg.time, cg_impactMarkTime.integer, origin, axis[0], axis[1], axis[2]);
+        if (w) {
+            w->radius = radius;
+            w->grow0 = 0.6f;
+            w->growTime = growTime;
+        }
+    } else {
+        return;
+    }
+    if (w) {
+        w->thickness = 1.4f;
     }
 }
 
@@ -539,23 +625,24 @@ static void CG_GoreRunEnd(goreWet_t* w, const vec3_t start, const vec3_t normal,
 
 static void CG_GoreAddDrip(const vec3_t origin, const vec3_t normal, float radius, float light);
 
-static void CG_GoreRuns(const vec3_t origin, const vec3_t normal, float radius, float light, int kind) {
+/* Runs down a wall from a splat; returns how long the longest of them crawls (0: none). */
+static int CG_GoreRuns(const vec3_t origin, const vec3_t normal, float radius, float light, int kind) {
     vec3_t down, across, start;
     float len, want, width, off, bead;
-    int i, n, runTime;
+    int i, n, runTime, longest = 0;
     goreStain_t tmpl;
 
     // gravity along the wall
     VectorSet(down, 0, 0, -1);
     VectorMA(down, normal[2], normal, down);
     if (VectorNormalize(down) < 0.3f) {
-        return;
+        return 0;
     }
     CrossProduct(normal, down, across);
 
     if (kind == GORE_STAIN_DROP) {
         if (radius < 6.0f || random() > 0.25f) {
-            return;
+            return 0;
         }
         n = 1;
     } else {
@@ -621,6 +708,9 @@ static void CG_GoreRuns(const vec3_t origin, const vec3_t normal, float radius, 
             goreWet_t* w = CG_GoreAllocWet(STAIN_RUN, tmpl.shader, tmpl.time, CG_GoreStainLife(), start, normal, across, down);
 
             if (w) {
+                if (runTime > longest) {
+                    longest = runTime;
+                }
                 w->radius = width;
                 w->len = len;
                 w->bead = bead;
@@ -648,6 +738,7 @@ static void CG_GoreRuns(const vec3_t origin, const vec3_t normal, float radius, 
                            width, 1.0f, 8.0f);
         }
     }
+    return longest;
 }
 
 static void CG_GoreAddDrip(const vec3_t origin, const vec3_t normal, float radius, float light) {
@@ -680,7 +771,13 @@ mark through CG_ImpactMark, only kept off see-through surfaces (cg_goreMask).
 */
 void CG_GoreStainMark(qhandle_t shader, const vec3_t origin, const vec3_t normal, float radius, float light, int kind) {
     float orientation = random() * 360.0f;
+    goreWet_t* splat = NULL;
+    qboolean trail = (qboolean)(kind == GORE_STAIN_TRAIL);
     vec3_t off;
+
+    if (trail) {
+        kind = GORE_STAIN_DROP;
+    }
 
     // under water blood does not stain: it dissolves
     VectorMA(origin, 2.0f, normal, off);
@@ -692,7 +789,9 @@ void CG_GoreStainMark(qhandle_t shader, const vec3_t origin, const vec3_t normal
     if (!CG_GoreStainsOn()) {
         // with liquid gore the stain layer draws it (lit, merged with the others)
         if (!CG_GoreFluidOn()) {
-            CG_ImpactMarkEx(shader, origin, normal, orientation, light, light, light, 1, qtrue, radius, qfalse,
+            // FX-25: it multiplies the surface (lit by it, gore.shader): the
+            // colour is how much it takes away, and fades out (not the alpha)
+            CG_ImpactMarkEx(shader, origin, normal, orientation, 0.9f, 0.97f, 0.97f, 1, qfalse, radius, qfalse,
                             CG_GoreMarkFlags());
         } else if (cg_addMarks.integer && cg_impactMarkTime.integer > 0) {
             vec3_t axis[3];
@@ -708,7 +807,7 @@ void CG_GoreStainMark(qhandle_t shader, const vec3_t origin, const vec3_t normal
                 w->radius = radius;
                 w->grow0 = 0.6f;
                 w->growTime = 200;
-                w->thickness = kind == GORE_STAIN_DROP ? 0.8f : 1.1f;
+                w->thickness = trail ? 1.2f : kind == GORE_STAIN_DROP ? 0.8f : 1.1f;
             }
         }
         return;
@@ -723,9 +822,16 @@ void CG_GoreStainMark(qhandle_t shader, const vec3_t origin, const vec3_t normal
         radius *= 1.1f + 0.5f * random();  // their body is smaller than the stock marks'
     }
     switch (kind) {
-        case GORE_STAIN_DROP: CG_GoreSplat(shader, origin, normal, orientation, radius, light, 0.7f, 120, 0); break;
-        case GORE_STAIN_CHUNK: CG_GoreSplat(shader, origin, normal, orientation, radius, light, 0.55f, 250, 0); break;
-        default: CG_GoreSplat(shader, origin, normal, orientation, radius, light, 0.3f, 900, 0); break;
+        case GORE_STAIN_DROP: splat = CG_GoreSplat(shader, origin, normal, orientation, radius, light, 0.7f, 120, 0); break;
+        case GORE_STAIN_CHUNK: splat = CG_GoreSplat(shader, origin, normal, orientation, radius, light, 0.55f, 250, 0); break;
+        default: splat = CG_GoreSplat(shader, origin, normal, orientation, radius, light, 0.3f, 900, 0); break;
+    }
+    if (trail) {
+        // FX-25: the blob's own blood, not a thin spatter
+        if (splat) {
+            splat->thickness = 1.2f;
+        }
+        return;
     }
 
     if (!cg_goreRun.integer) {
@@ -740,7 +846,12 @@ void CG_GoreStainMark(qhandle_t shader, const vec3_t origin, const vec3_t normal
         }
     } else if (normal[2] > -0.7f) {
         if (gs.streak[0]) {
-            CG_GoreRuns(origin, normal, radius, light, kind);
+            // FX-25: a wall splat drains top down into its runs
+            int runTime = CG_GoreRuns(origin, normal, radius, light, kind);
+
+            if (splat && runTime) {
+                splat->drainTime = runTime;
+            }
         }
     } else if (kind != GORE_STAIN_DROP || random() < 0.3f) {
         CG_GoreAddDrip(origin, normal, radius, light);
@@ -932,15 +1043,17 @@ static void CG_GoreDrawStains(void) {
         if (age < 0 || age >= s->life) {
             continue;
         }
-        // fresh red to dark, brownish dried blood
+        // FX-25: the stain multiplies the surface under it (gore.shader), so
+        // it is lit by it; the vertex colour is how much it takes away: fresh
+        // red, drying darker and browner. It fades out by taking less away
         dry = age < STAIN_DRY_DELAY ? 0.0f : 1.0f - (float)exp(-(age - STAIN_DRY_DELAY) / STAIN_DRY_TAU);
-        rgb[0] = s->light * (1.0f - 0.45f * dry);
-        rgb[1] = s->light * (1.0f - 0.55f * dry);
-        rgb[2] = s->light * (1.0f - 0.58f * dry);
         fade = 255;
         if (s->life - age < STAIN_FADE_TIME) {
             fade = 255 * (s->life - age) / STAIN_FADE_TIME;
         }
+        rgb[0] = (0.9f + 0.1f * dry) * fade / 255.0f;
+        rgb[1] = (0.97f + 0.03f * dry) * fade / 255.0f;
+        rgb[2] = (0.97f + 0.03f * dry) * fade / 255.0f;
 
         if (s->kind != STAIN_SPLAT) {
             x = (float)age / s->runTime;
@@ -981,7 +1094,7 @@ static void CG_GoreDrawStains(void) {
             verts[j].modulate[0] = (byte)(255.0f * rgb[0]);
             verts[j].modulate[1] = (byte)(255.0f * rgb[1]);
             verts[j].modulate[2] = (byte)(255.0f * rgb[2]);
-            verts[j].modulate[3] = (byte)fade;
+            verts[j].modulate[3] = 255;
         }
         trap_R_AddPolyToScene(s->shader, s->numVerts, verts);
     }
@@ -1091,15 +1204,52 @@ static void CG_GoreDrawFilms(void) {
     }
 }
 
-/* FX-17: the wet films of the stains, drying with them. */
+/* How far a run has crawled down its length (0..len), as CG_GoreDrawStains has it. */
+static float CG_GoreRunHead(int age, int runTime, int time, float len) {
+    float x = (float)age / runTime, h;
+
+    if (x > 1.0f) {
+        x = 1.0f;
+    }
+    // it crawls, pausing now and then (still monotonic), and slows down
+    x += 0.045f * (float)sin(6.0f * M_PI * x + (time & 255) * 0.0245f) * (1.0f - x);
+    h = len * (1.0f - (float)pow(1.0f - x, 2.2f));
+    return h < 0.75f ? 0.75f : h;
+}
+
+/* The age from which a wet film only changes colour, slowly (it has grown, crawled and drained). */
+static int CG_GoreWetSettle(const goreWet_t* w) {
+    int t = STAIN_DRY_DELAY + 4000;
+
+    if (w->kind == STAIN_SPLAT) {
+        t = MAX(t, w->growTime);
+        if (w->drainTime) {
+            t = MAX(t, w->drainTime / 4 + (int)(0.7f * (0.75f * w->drainTime + 4000.0f)));
+        }
+    } else {
+        t = MAX(t, (int)(0.7f * w->runTime) + 4500);
+        t = MAX(t, w->runTime);
+    }
+    return t;
+}
+
+/*
+FX-17: the wet films of the stains, drying with them. FX-25: the renderer
+keeps them (a slot each, the slot here); one is sent when it is new, while
+it grows, crawls, drains or fades (every frame), and once settled when the
+refresh window passes its slot and its colour has changed; one that is gone
+is sent as freed.
+*/
 static void CG_GoreDrawWets(void) {
-    int i, n, age, live = 0, total = 0, oldest, max;
-    float wet, dry, fade, drain, k, g, h, L, x;
+    int i, n, age, live = 0, total = 0, oldest, max, window, dt;
+    float wet, dry, fade, drain, k, g, h, L, code;
     vec3_t origin, u, v;
     float off[2], scale[2];
+    byte bytes[4];
+    qboolean resend;
 
-    // nearly full (cg_goreMaxStains): the oldest stains that are not
-    // fading yet start to, a few a frame
+    // nearly full (cg_goreMaxStains): stains that are not fading yet
+    // start to, a few a frame (the smallest of the oldest, CG_GoreWetToFade)
     WET_FOR_USED(i) {
         total++;
         live += CG_GoreWetLive(&gs.wets[i]);
@@ -1114,21 +1264,40 @@ static void CG_GoreDrawWets(void) {
     gs.wetLive = live;
     gs.wetTotal = total;
     for (n = 0; n < 8 && live > max * 3 / 4; n++, live--) {
-        oldest = CG_GoreOldestWet();
+        oldest = CG_GoreWetToFade();
         if (oldest < 0) {
             break;
         }
         gs.wets[oldest].life = cg.time - gs.wets[oldest].time + WET_FADE_TIME;
     }
 
+    // the renderer draws what it keeps; out of step (a seek, a new
+    // renderer, stains back on): it forgets it all and gets it all again
+    resend = (qboolean)!gs.wetSynced;
+    CG_GoreFluidWetScene(resend);
+    gs.wetSynced = qtrue;
+
+    // the settled stains in this frame's part of the refresh sweep
+    dt = cg.time - gs.refreshTime;
+    gs.refreshTime = cg.time;
+    dt = dt < 0 ? 0 : dt > WET_REFRESH ? WET_REFRESH : dt;
+    window = (WET_MAX * dt + WET_REFRESH - 1) / WET_REFRESH;
+    gs.refreshPos = (gs.refreshPos + window) % WET_MAX;
+
     WET_FOR_USED(i) {
         goreWet_t* w = &gs.wets[i];
 
+        if (resend) {
+            w->sentTime = 0;
+        }
         age = cg.time - w->time;
         if (age < 0) {
             continue;
         }
         if (age >= w->life) {
+            if (w->sentTime) {
+                CG_GoreFluidWet(i, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0.0f);
+            }
             w->shader = 0;
             gs.wetUsed[i >> 5] &= ~(1u << (i & 31));
             continue;
@@ -1143,6 +1312,18 @@ static void CG_GoreDrawWets(void) {
             }
             w->endAction = RUN_END_NONE;
         }
+        if (w->sentTime == cg.time) {
+            continue;  // time stands still (a paused demo): nothing changed
+        }
+        if (!w->settle) {
+            w->settle = CG_GoreWetSettle(w);
+        }
+        // settled and not fading yet: only in the sweep (or if never sent)
+        if (w->sentTime && age >= w->settle && w->life - age >= WET_FADE_TIME &&
+            (i - gs.refreshPos + WET_MAX) % WET_MAX >= window) {
+            continue;
+        }
+
         // glossy for a while, then the gloss goes faster than the colour
         wet = age < STAIN_DRY_DELAY ? 1.0f : (float)exp(-(age - STAIN_DRY_DELAY) / (STAIN_DRY_TAU * 0.5f));
         dry = age < STAIN_DRY_DELAY ? 0.0f : 1.0f - (float)exp(-(age - STAIN_DRY_DELAY) / STAIN_DRY_TAU);
@@ -1170,16 +1351,7 @@ static void CG_GoreDrawWets(void) {
             off[0] = off[1] = 0.5f;
             scale[0] = scale[1] = 0.5f / g;
         } else {
-            // the run's length now, as CG_GoreDrawStains has it
-            x = (float)age / w->runTime;
-            if (x > 1.0f) {
-                x = 1.0f;
-            }
-            x += 0.045f * (float)sin(6.0f * M_PI * x + (w->time & 255) * 0.0245f) * (1.0f - x);
-            h = w->len * (1.0f - (float)pow(1.0f - x, 2.2f));
-            if (h < 0.75f) {
-                h = 0.75f;
-            }
+            h = CG_GoreRunHead(age, w->runTime, w->time, w->len);
             L = w->len + w->radius * w->bead;
             VectorMA(w->origin, 0.5f * L, w->v, origin);
             VectorScale(w->u, w->radius * w->bead, u);
@@ -1197,19 +1369,41 @@ static void CG_GoreDrawWets(void) {
             }
         }
         // a run drains from the top once it has stopped crawling; its bead
-        // and the lower part hold the blood longest
+        // and the lower part hold the blood longest. FX-25: a wall splat
+        // with runs drains top down into them, from when they start
         drain = -1.0f;
         if (w->kind == STAIN_RUN) {
             drain = (age - 0.7f * w->runTime) / 5000.0f;
             drain = drain < 0.0f ? 0.0f : drain > 0.9f ? 0.9f : drain;
+        } else if (w->kind == STAIN_SPLAT && w->drainTime) {
+            drain = (age - 0.25f * w->drainTime) / (0.75f * w->drainTime + 4000.0f);
+            drain = drain < 0.0f ? 0.0f : drain > 0.7f ? 0.7f : drain;
         }
-        // none out of view (the renderer's quad: 4% larger, lifted 2.5 off the surface)
-        if (!CG_SphereInView(origin, 1.04f * (float)sqrt(VectorLengthSquared(u) + VectorLengthSquared(v)) + 4.0f)) {
+        code = drain < 0.0f ? 0.0f : w->kind == STAIN_RUN ? 1.0f + drain : -(1.0f + drain);
+
+        // FX-25: the blood stays (it does not thin as it dries; it darkens,
+        // fluid_stain_fp): only the final fade takes it away
+        k = w->thickness * fade;
+        bytes[0] = (byte)(127.5f * (k > 2.0f ? 2.0f : k));
+        bytes[1] = (byte)(255.0f * (dry > 1.0f ? 1.0f : dry));
+        bytes[2] = (byte)(255.0f * (wet > 1.0f ? 1.0f : wet < 0.0f ? 0.0f : wet));
+        bytes[3] = (byte)(drain < 0.0f ? 0 : 1 + (int)(250.0f * drain));
+        // its shape done growing or crawling: only when the rest has changed
+        if (w->sentTime && age >= (w->kind == STAIN_SPLAT ? w->growTime : w->runTime) &&
+            !memcmp(bytes, w->sent, sizeof(bytes))) {
             continue;
         }
-        // a stain thins a little as it dries (it soaks in)
-        CG_GoreFluidWet(w->shader, origin, w->normal, u, v, off, scale, wet, w->thickness * fade * (1.0f - 0.3f * dry), dry,
-                        drain);
+        if (!bytes[0]) {
+            // faded out to nothing before the end
+            if (w->sentTime) {
+                CG_GoreFluidWet(i, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0.0f);
+            }
+            w->sentTime = 0;
+            continue;
+        }
+        CG_GoreFluidWet(i, w->shader, origin, w->normal, u, v, off, scale, bytes, code);
+        memcpy(w->sent, bytes, sizeof(bytes));
+        w->sentTime = cg.time;
     }
 }
 
@@ -1230,7 +1424,14 @@ void CG_AddGoreStains(void) {
     CG_GoreRunDrips();
     CG_AddGoreFluid();
     if (cg_addMarks.integer && CG_GoreFluidOn()) {
+        double w0 = cg_goreStats.integer ? CG_GoreMicroseconds() : 0.0;
+
         CG_GoreDrawWets();
+        if (cg_goreStats.integer) {
+            CG_GoreStatsWets(CG_GoreMicroseconds() - w0);
+        }
+    } else {
+        gs.wetSynced = qfalse;  // the renderer keeps what it had: start over when back
     }
     if (gs.dyeShader) {
         CG_GoreDrawDye();

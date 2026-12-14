@@ -53,11 +53,21 @@ void main()
 	float dome = texture(u_Mask, st, 3.0).a;
 	float thick = m * (0.4 + 0.6 * dome * dome) * d4.z;
 	// a run drains from the top down: the film left above the front thins
-	// to a faint residue, the lower part (and the bead) stays thick longest
+	// to a residue that stays a stain (and dries dark), the lower part (and
+	// the bead) stays thick longest
 	if (d4.w >= 1.0)
 	{
 		float front = d4.w - 1.0;
-		thick *= mix(0.1, 1.0, smoothstep(front - 0.3, front + 0.05, st.y)) * (0.75 + 0.35 * clamp(st.y, 0.0, 1.0));
+		thick *= mix(0.4, 1.0, smoothstep(front - 0.3, front + 0.05, st.y)) * (0.75 + 0.35 * clamp(st.y, 0.0, 1.0));
+	}
+	// a wall splat drains top down into its runs: 0 at its top, 1 at its
+	// bottom along the wall's down; the blood left gathers at the bottom
+	else if (d4.w <= -1.0)
+	{
+		float front = -d4.w - 1.0;
+		vec3 down = normalize(vec3(0.0, 0.0, -1.0) + d3.z * d3.xyz);
+		float y = clamp(0.5 + 0.5 * dot(dp, down) * inversesqrt(max(var_Len2.x, 1e-4)), 0.0, 1.0);
+		thick *= mix(0.45, 1.0, smoothstep(front - 0.3, front + 0.05, y)) * (0.85 + 0.25 * y);
 	}
 	out_Color = vec4(thick, thick * d3.w, thick * d0.w, 0.0);
 }
