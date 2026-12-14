@@ -302,7 +302,8 @@ shockwavetest [count] [seconds] [distance] [kind] [phase]
 
 Spawns count waves in a row in front of the view, each a rocket blast
 (kind 0, or 1 for the plasma shimmer, 2 for the rail ring) that starts over
-until seconds have passed.  With phase (0 to 1) they hold still at that
+until seconds have passed.  A rocket blast (not pinned) also shakes the view
+once, as cg_explosionShake and cg_explosionShakeMode allow.  With phase (0 to 1) they hold still at that
 point of their life instead, even in a frozen demo, until the next
 shockwavetest.  For tuning and for timing the renderer pass with
 r_shockwaveProfile.  Needs a demo or sv_cheats 1.
@@ -316,16 +317,24 @@ void CG_ShockwaveTest_f(void) {
         CG_Printf("shockwavetest needs a demo or sv_cheats 1\n");
         return;
     }
-    if (!CG_ShockwaveWanted()) {
-        CG_Printf("shockwavetest: set r_shockwave 1 (and cg_shockwave 1) first\n");
-        return;
-    }
-
     count = trap_Argc() > 1 ? atoi(CG_Argv(1)) : 1;
     seconds = trap_Argc() > 2 ? atoi(CG_Argv(2)) : 0;
     dist = trap_Argc() > 3 ? atof(CG_Argv(3)) : 400.0f;
     kind = trap_Argc() > 4 ? atoi(CG_Argv(4)) : 0;
     phase = trap_Argc() > 5 ? atof(CG_Argv(5)) : -1.0f;
+
+    // A blast shakes the view as a real one would (cg_explosionShake and
+    // its mode), once, even without the renderer's waves.
+    if (kind == 0 && phase < 0.0f) {
+        CG_ShockwaveRegister();
+        AngleVectors(cg.refdefViewAngles, forward, NULL, NULL);
+        VectorMA(cg.refdef.vieworg, dist < 64.0f ? 64.0f : dist, forward, origin);
+        CG_ShakeFromBlast(origin, 1.0f);
+    }
+    if (!CG_ShockwaveWanted()) {
+        CG_Printf("shockwavetest: set r_shockwave 1 (and cg_shockwave 1) first\n");
+        return;
+    }
 
     for (i = 0; i < MAX_CG_SHOCKWAVES; i++) {
         if (cg_waves[i].pinned >= 0.0f) {

@@ -309,6 +309,10 @@ cvar (0 off by default, 1 on, 2 demos only):
   CG_CalcViewValues). Independent of r_shockwave. `cg_explosionShakeMode`
   (2) says where: 0 never, 1 always, 2 only during demo playback (the
   default, so a shake set for movies stays out of live play).
+  `shockwavetest [count] [seconds] [distance]` (kind 0) also shakes once, so
+  the mode can be checked anywhere: with `cg_explosionShake 8` a blast 64
+  units ahead moved the view 98 px (of 1280) in a demo at mode 2, 18 px in a
+  devmap game at mode 1, and 0 px in the game at mode 2 and the demo at 0.
 
 ## Current repair status (2026-11-21)
 
