@@ -44,6 +44,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 //
 // Both passes cover only the part of the screen the boxes in view do.
 
+#include <SDL3/SDL.h>
+
 #include "tr_local.h"
 
 cvar_t* r_heatHaze;
@@ -71,6 +73,33 @@ typedef struct {
 } heatTimer_t;
 
 static heatTimer_t smokeTimer = {"lava smoke"};
+
+/*
+The billows of the lava smoke: value noise (a random value at each point of
+an integer lattice, blended with the smoothstep between them) that repeats
+every LAVA_NOISE_PERIOD lattice cells, baked into a 3D texture with
+LAVA_NOISE_RES texels across each cell.  One filtered read in place of the
+eight hashes and seven blends of each march step.  The lattice is 96 units
+wide, so the pattern repeats every 3072 units.
+*/
+#ifndef GL_TEXTURE_3D
+#define GL_TEXTURE_3D 0x806F
+#endif
+#ifndef GL_TEXTURE_WRAP_R
+#define GL_TEXTURE_WRAP_R 0x8072
+#endif
+#ifndef GL_R8
+#define GL_R8 0x8229
+#endif
+#define LAVA_NOISE_PERIOD 32
+#define LAVA_NOISE_RES 4
+#define LAVA_NOISE_SIZE (LAVA_NOISE_PERIOD * LAVA_NOISE_RES)
+#define LAVA_NOISE_TMU 1
+
+typedef void(APIENTRY* heatTexImage3D_t)(GLenum, GLint, GLint, GLsizei, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*);
+
+static GLuint lavaNoiseTex;
+static qboolean lavaNoiseFailed;
 static heatTimer_t hazeTimer = {"heat haze"};
 
 static int RB_HeatCompareFloats(const void* a, const void* b) {
@@ -105,6 +134,110 @@ static void RB_HeatTimerFree(heatTimer_t* t) {
 void R_HeatHazeShutdown(void) {
     RB_HeatTimerFree(&smokeTimer);
     RB_HeatTimerFree(&hazeTimer);
+    if (lavaNoiseTex) {
+        qglDeleteTextures(1, &lavaNoiseTex);
+    }
+    lavaNoiseTex = 0;
+    lavaNoiseFailed = qfalse;
+}
+
+// The value of the shader's old hash at a lattice point, so the noise keeps
+// the spread of values it had.
+static float RB_LavaNoiseHash(int x, int y, int z) {
+    float p[3], a, b, c;
+    int i;
+
+    p[0] = x;
+    p[1] = y;
+    p[2] = z;
+    for (i = 0; i < 3; i++) {
+        p[i] = p[i] * 0.3183099f + 0.1f;
+        p[i] = (p[i] - (float)floor(p[i])) * 17.0f;
+    }
+    a = p[0] * p[1] * p[2] * (p[0] + p[1] + p[2]);
+    b = a - (float)floor(a);
+    c = b < 0.0f ? 0.0f : b;
+    return c;
+}
+
+static qboolean RB_LavaNoiseTexture(void) {
+    heatTexImage3D_t texImage3D;
+    float* lattice;
+    byte* texels;
+    float w[LAVA_NOISE_RES];
+    int x, y, z, i, j, k;
+
+    if (lavaNoiseTex) {
+        return qtrue;
+    }
+    if (lavaNoiseFailed) {
+        return qfalse;
+    }
+    lavaNoiseFailed = qtrue;
+    texImage3D = (heatTexImage3D_t)SDL_GL_GetProcAddress("glTexImage3D");
+    if (!texImage3D) {
+        return qfalse;
+    }
+
+    lattice = ri.Hunk_AllocateTempMemory(sizeof(float) * LAVA_NOISE_PERIOD * LAVA_NOISE_PERIOD * LAVA_NOISE_PERIOD);
+    texels = ri.Hunk_AllocateTempMemory(LAVA_NOISE_SIZE * LAVA_NOISE_SIZE * LAVA_NOISE_SIZE);
+    for (z = 0; z < LAVA_NOISE_PERIOD; z++)
+        for (y = 0; y < LAVA_NOISE_PERIOD; y++)
+            for (x = 0; x < LAVA_NOISE_PERIOD; x++)
+                lattice[(z * LAVA_NOISE_PERIOD + y) * LAVA_NOISE_PERIOD + x] = RB_LavaNoiseHash(x, y, z);
+    // texel centres sit at (i + 0.5) / LAVA_NOISE_RES into a cell
+    for (i = 0; i < LAVA_NOISE_RES; i++) {
+        float f = (i + 0.5f) / LAVA_NOISE_RES;
+        w[i] = f * f * (3.0f - 2.0f * f);
+    }
+    for (z = 0; z < LAVA_NOISE_PERIOD; z++) {
+        int z1 = (z + 1) % LAVA_NOISE_PERIOD;
+        for (y = 0; y < LAVA_NOISE_PERIOD; y++) {
+            int y1 = (y + 1) % LAVA_NOISE_PERIOD;
+            for (x = 0; x < LAVA_NOISE_PERIOD; x++) {
+                int x1 = (x + 1) % LAVA_NOISE_PERIOD;
+#define L(a, b, c) lattice[((c) * LAVA_NOISE_PERIOD + (b)) * LAVA_NOISE_PERIOD + (a)]
+                float c000 = L(x, y, z), c100 = L(x1, y, z), c010 = L(x, y1, z), c110 = L(x1, y1, z);
+                float c001 = L(x, y, z1), c101 = L(x1, y, z1), c011 = L(x, y1, z1), c111 = L(x1, y1, z1);
+#undef L
+                for (k = 0; k < LAVA_NOISE_RES; k++) {
+                    for (j = 0; j < LAVA_NOISE_RES; j++) {
+                        for (i = 0; i < LAVA_NOISE_RES; i++) {
+                            float a0 = c000 + (c100 - c000) * w[i], a1 = c010 + (c110 - c010) * w[i];
+                            float b0 = c001 + (c101 - c001) * w[i], b1 = c011 + (c111 - c011) * w[i];
+                            float a = a0 + (a1 - a0) * w[j], b = b0 + (b1 - b0) * w[j];
+                            float v = a + (b - a) * w[k];
+                            int tx = x * LAVA_NOISE_RES + i, ty = y * LAVA_NOISE_RES + j, tz = z * LAVA_NOISE_RES + k;
+                            texels[(tz * LAVA_NOISE_SIZE + ty) * LAVA_NOISE_SIZE + tx] = (byte)(v * 255.0f + 0.5f);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    qglGenTextures(1, &lavaNoiseTex);
+    qglBindMultiTextureEXT(GL_TEXTURE0 + LAVA_NOISE_TMU, GL_TEXTURE_3D, lavaNoiseTex);
+    // glTexImage3D has no DSA form in the loader: point the active unit at
+    // the texture for the calls.  With real DSA the renderer leaves the
+    // active unit at 0, so put it back (as tr_smoke.c does).
+    if (glRefConfig.directStateAccess) {
+        qglActiveTexture(GL_TEXTURE0 + LAVA_NOISE_TMU);
+    }
+    qglTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    qglTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    qglTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    qglTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    qglTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_REPEAT);
+    texImage3D(GL_TEXTURE_3D, 0, GL_R8, LAVA_NOISE_SIZE, LAVA_NOISE_SIZE, LAVA_NOISE_SIZE, 0, GL_RED, GL_UNSIGNED_BYTE, texels);
+    qglBindTexture(GL_TEXTURE_3D, 0);
+    if (glRefConfig.directStateAccess) {
+        qglActiveTexture(GL_TEXTURE0);
+    }
+    ri.Hunk_FreeTempMemory(texels);
+    ri.Hunk_FreeTempMemory(lattice);
+    lavaNoiseFailed = qfalse;
+    return qtrue;
 }
 
 /*
@@ -350,8 +483,9 @@ static qboolean RB_HeatViewUsable(FBO_t* fbo, ivec4_t box) {
 Smoke over lava, in the scene-referred image: before tone mapping.
 */
 void RB_LavaSmoke(FBO_t* fbo, ivec4_t box) {
-    static GLuint volumesProgram;
+    static GLuint volumesProgram, noiseProgram;
     static GLint volumesLocation = -1;
+    qboolean noise;
     mat4_t volumes[MAX_HEATVOLUMES];
     vec4_t corners;
     ivec4_t area;
@@ -370,10 +504,22 @@ void RB_LavaSmoke(FBO_t* fbo, ivec4_t box) {
         return;
     }
 
+    noise = RB_LavaNoiseTexture();
     timing = RB_HeatTimerBegin(&smokeTimer);
 
-    RB_HeatSetCommonUniforms(&tr.lavaSmokeShader, fbo, box, tanX, tanY, count, 0.0f);
+    // y: 1 when the noise comes from the texture
+    RB_HeatSetCommonUniforms(&tr.lavaSmokeShader, fbo, box, tanX, tanY, count, noise ? 1.0f : 0.0f);
     RB_HeatSetVolumes(&tr.lavaSmokeShader, &volumesProgram, &volumesLocation, volumes, count);
+    if (noise) {
+        if (noiseProgram != tr.lavaSmokeShader.program) {
+            GLint location = qglGetUniformLocation(tr.lavaSmokeShader.program, "u_NoiseMap");
+            noiseProgram = tr.lavaSmokeShader.program;
+            if (location >= 0) {
+                qglUniform1i(location, LAVA_NOISE_TMU);
+            }
+        }
+        qglBindMultiTextureEXT(GL_TEXTURE0 + LAVA_NOISE_TMU, GL_TEXTURE_3D, lavaNoiseTex);
+    }
 
     // Read the depth, add the smoke's light and cover the scene by its
     // opacity; the alpha channel stays as it is (screen capture reads it).
@@ -386,6 +532,9 @@ void RB_LavaSmoke(FBO_t* fbo, ivec4_t box) {
                         GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA);
     qglColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     GL_State(GLS_DEFAULT);
+    if (noise) {
+        qglBindMultiTextureEXT(GL_TEXTURE0 + LAVA_NOISE_TMU, GL_TEXTURE_3D, 0);
+    }
 
     if (timing) {
         RB_HeatTimerEnd(&smokeTimer);

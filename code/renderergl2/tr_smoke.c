@@ -556,6 +556,10 @@ static struct {
     GLuint velTex[2];
     GLuint scalarTex[2];
     int current;          // which of the pair holds the latest step
+    // the part of each of the pair that may hold anything but zeros (empty:
+    // min = max), so a step only has to clear what the last one it wrote
+    // there left outside the box that can hold smoke now
+    int dirtyMin[2][3], dirtyMax[2][3];
     GLuint noiseTex;
     GLuint obstacleTex;    // toroidal, in world voxels; 1x1x1 free until the volume is built
     GLuint emptyTex;       // a free 1x1x1 volume for samplers with nothing to read
@@ -1158,6 +1162,8 @@ static qboolean Smoke_InitVolume(void) {
     sq = &smokeQualities[q];
 
     for (i = 0; i < 2; i++) {
+        VectorClear(smoke.dirtyMin[i]);
+        VectorCopy(sq->size, smoke.dirtyMax[i]);
         smoke.velTex[i] = Smoke_NewTexture(GL_TEXTURE_3D, GL_LINEAR, GL_CLAMP_TO_BORDER);
         Smoke_Upload3D(smoke.velTex[i], GL_RGBA16F, sq->size[0], sq->size[1], sq->size[2], GL_RGBA, GL_HALF_FLOAT, NULL);
         smoke.scalarTex[i] = Smoke_NewTexture(GL_TEXTURE_3D, GL_LINEAR, GL_CLAMP_TO_BORDER);
@@ -3037,10 +3043,32 @@ static void Smoke_Barrier(void) {
     sMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
 }
 
+// the box around two boxes, either of which may be empty (min = max)
+static void Smoke_UnionBox(const int* aMin, const int* aMax, const int* bMin, const int* bMax, int* outMin, int* outMax) {
+    qboolean aEmpty = aMax[0] <= aMin[0] || aMax[1] <= aMin[1] || aMax[2] <= aMin[2];
+    qboolean bEmpty = bMax[0] <= bMin[0] || bMax[1] <= bMin[1] || bMax[2] <= bMin[2];
+    int i;
+
+    for (i = 0; i < 3; i++) {
+        if (aEmpty && bEmpty) {
+            outMin[i] = outMax[i] = 0;
+        } else if (aEmpty) {
+            outMin[i] = bMin[i];
+            outMax[i] = bMax[i];
+        } else if (bEmpty) {
+            outMin[i] = aMin[i];
+            outMax[i] = aMax[i];
+        } else {
+            outMin[i] = MIN(aMin[i], bMin[i]);
+            outMax[i] = MAX(aMax[i], bMax[i]);
+        }
+    }
+}
+
 /*
 The fixed steps of game time that came due this frame.  Each is an advection
-and forces pass over the whole grid, then a pressure projection over the
-part of it that can hold smoke.
+and forces pass over the part of the grid that can hold smoke (all of it when
+the grid moved), then a pressure projection over that part.
 */
 static void Smoke_RunSteps(void) {
     const smokeQuality_t* sq = &smokeQualities[smoke.quality];
@@ -3071,6 +3099,8 @@ static void Smoke_RunSteps(void) {
             sBindImageTexture(0, smoke.velTex[k], 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA16F);
             sBindImageTexture(1, smoke.scalarTex[k], 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RG16F);
             Smoke_Dispatch(p, zero, smoke.gridSize, 8);
+            VectorClear(smoke.dirtyMin[k]);
+            VectorClear(smoke.dirtyMax[k]);
         }
         // the curl of the last step too, through the velocity slot
         sBindImageTexture(0, smoke.curlTex, 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA16F);
@@ -3083,6 +3113,8 @@ static void Smoke_RunSteps(void) {
         const smokeStep_t* st = &smoke.steps[i];
         int src = smoke.current, dst = smoke.current ^ 1;
         qboolean moveOnly = i >= smoke.frameNumSteps;   // a grid that moved without a step
+        qboolean shift = i == 0 && (smoke.frameShift[0] || smoke.frameShift[1] || smoke.frameShift[2]);
+        int stepMin[3], stepMax[3];
 
         p = &smoke.simPrograms[SP_STEP];
         Smoke_SimCommon(p);
@@ -3118,7 +3150,20 @@ static void Smoke_RunSteps(void) {
         Smoke_BindTexture(STMU_CURL, GL_TEXTURE_3D, smoke.curlTex);
         sBindImageTexture(0, smoke.velTex[dst], 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA16F);
         sBindImageTexture(1, smoke.scalarTex[dst], 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RG16F);
-        Smoke_Dispatch(p, zero, smoke.gridSize, 8);
+        // A grid that moved carries everything over, so all of it is written.
+        // Otherwise the box that can hold smoke, and what the last write of
+        // this texture left outside it, which the step clears.
+        if (shift) {
+            VectorCopy(zero, stepMin);
+            VectorCopy(smoke.gridSize, stepMax);
+            VectorCopy(zero, smoke.dirtyMin[dst]);
+            VectorCopy(smoke.gridSize, smoke.dirtyMax[dst]);
+        } else {
+            Smoke_UnionBox(smoke.frameBoxMin, smoke.frameBoxMax, smoke.dirtyMin[dst], smoke.dirtyMax[dst], stepMin, stepMax);
+            VectorCopy(smoke.frameBoxMin, smoke.dirtyMin[dst]);
+            VectorCopy(smoke.frameBoxMax, smoke.dirtyMax[dst]);
+        }
+        Smoke_Dispatch(p, stepMin, stepMax, 8);
         Smoke_Barrier();
         smoke.current = dst;
         Smoke_Mark(ST_STEP);

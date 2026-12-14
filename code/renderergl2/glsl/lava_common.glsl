@@ -95,6 +95,31 @@ float PNoise(vec2 p, float period)
 #define LAVA_TILE      2048.0
 #define LAVA_FLOWCELL  512.0
 
+// Three octaves of PNoise: x in cells of the first, which repeats every
+// periods.x cells, the next every periods.y and periods.z; a tile holds a
+// whole number of cells of each.
+float FbmTile(vec2 x, vec3 periods)
+{
+	float s = 0.5 * PNoise(x, periods.x);
+	x = x * (periods.y / periods.x) + vec2(17.1, 9.3);
+	s += 0.25 * PNoise(x, periods.y);
+	x = x * (periods.z / periods.y) + vec2(17.1, 9.3);
+	return s + 0.125 * PNoise(x, periods.z);
+}
+
+// The field of floating crust of lava_fp.glsl (CrustField) over one tile of
+// LAVA_TILE units, uv 0..1, made to repeat: each of its scales rounded to a
+// whole number of cells a tile (210 units: 9.75 -> 10 a tile, and so on).
+// Baked once into a texture with mipmaps (tr_lava.c), which the surface
+// reads instead of working the field out for every pixel.
+float CrustFieldTile(vec2 uv)
+{
+	vec2 warp = vec2(FbmTile(uv * 10.0 + 3.7, vec3(10.0, 20.0, 40.0)), FbmTile(uv * 10.0 + 9.1, vec3(10.0, 20.0, 40.0))) - 0.47;
+	uv += warp * (120.0 / LAVA_TILE);
+	return FbmTile(uv * 8.0, vec3(8.0, 16.0, 32.0)) * 0.6 + FbmTile(uv * 32.0 + 5.0, vec3(32.0, 65.0, 132.0)) * 0.3 +
+	       PNoise(uv * 108.0, 108.0) * 0.1;
+}
+
 // Where hot melt wells up in a pool (0..1): it spreads from there, tears the
 // crust open and sinks where the flows meet.
 float LavaUpwelling(vec2 uv, float t)

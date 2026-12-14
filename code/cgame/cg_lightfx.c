@@ -118,6 +118,7 @@ static lfxLight_t lfx_lights[LFX_MAX_LIGHTS];
 static lfxBeam_t lfx_beams[LFX_MAX_BEAMS];
 static float lfx_cut;      // score of the budget's edge, eased (CG_LightFxFlush)
 static int lfx_cutTime;
+static int lfx_cutReal;    // trap_Milliseconds of the last ease
 static lfxHalo_t lfx_halos[MAX_CLIENTS];
 static lfxOut_t lfx_out[LFX_MAX_OUT];
 static int lfx_numOut;
@@ -344,6 +345,9 @@ two of about the same weight can swap every frame.  So the lights near the
 edge fade with how far they are above it (a soft knee), which reaches zero
 just where a light leaves, and the edge itself rises at once but falls back
 slowly when lights go, so the ones that were held down brighten smoothly.
+It falls back in game time, or in real time while the game time stands
+still (a paused or frozen demo), so a still settles instead of keeping the
+fade of the moment it stopped.
 
 The knee is LFX_KNEE times the edge wide, but never reaches above the light
 LFX_KNEE_SLOTS places over the edge: when many lights weigh about the same
@@ -356,7 +360,7 @@ only its last few places fade.
 #define LFX_CUT_EASE 150.0f // ms
 
 static void CG_LightFxFlush(void) {
-    int i, n, max, dt, slots;
+    int i, n, max, dt, slots, real;
     float target, knee;
 
     n = lfx_numOut;
@@ -367,6 +371,11 @@ static void CG_LightFxFlush(void) {
     target = n > max ? lfx_out[max].score : 0.0f;
     dt = cg.time - lfx_cutTime;
     lfx_cutTime = cg.time;
+    real = trap_Milliseconds();
+    if (dt == 0) {
+        dt = MIN(real - lfx_cutReal, 1000);
+    }
+    lfx_cutReal = real;
     if (target >= lfx_cut || dt < 0 || dt > 1000) {
         lfx_cut = target;
     } else if (dt > 0) {

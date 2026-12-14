@@ -77,9 +77,14 @@ extern const char* fallbackShader_lava_sim_fp;
 #endif
 
 // texture unit of the simulation state: 7 and up are private to effects
+#define LAVA_TMU_CRUST 12
 #define LAVA_TMU_SIM 13
 #define LAVA_TMU_DEPTH 14
 
+#ifndef GL_R16F
+#define GL_R16F 0x822D
+#endif
+#define LAVA_CRUST_SIZE 512 // texels across the crust field's tile: 4 units each
 #define LAVA_SIM_SIZE 512
 #define LAVA_SIM_TILE 2048.0f
 #define LAVA_SIM_RATE 30.0f
@@ -105,12 +110,13 @@ enum {
     LU_DIFFUSEMAP,
     LU_DEPTHMAP,
     LU_DEPTHINFO,
+    LU_CRUSTMAP,
     LU_COUNT
 };
 
 static const char* lavaUniformNames[LU_COUNT] = {
     "u_ModelViewProjectionMatrix", "u_Deform", "u_DeformInfo", "u_Time", "u_Params", "u_Flow", "u_Tint",
-    "u_ViewOrigin", "u_SimInfo", "u_SimMap", "u_State", "u_Step", "u_Tile", "u_DiffuseMap", "u_DepthMap", "u_DepthInfo"};
+    "u_ViewOrigin", "u_SimInfo", "u_SimMap", "u_State", "u_Step", "u_Tile", "u_DiffuseMap", "u_DepthMap", "u_DepthInfo", "u_CrustMap"};
 
 typedef struct {
     GLuint program;
@@ -144,6 +150,9 @@ static struct {
     lavaInfo_t info[MAX_SHADERS];
 
     // simulation (r_lava 3)
+    qboolean crustTried;
+    GLuint crustTex;     // the crust field over one tile, with mipmaps (0: worked out per pixel)
+
     qboolean simTried, simFailed, simValid;
     GLuint simTex[2];
     FBO_t simFbo[2];
@@ -195,13 +204,14 @@ static GLuint Lava_Compile(GLenum type, const char* header, const char* common, 
     return shader;
 }
 
-static qboolean Lava_Link(lavaProgram_t* p, const char* name, const char* vp, const char* fp, qboolean attribs) {
-    const char* header = "#version 150\n";
+static qboolean Lava_Link(lavaProgram_t* p, const char* name, const char* vp, const char* fp, qboolean attribs, const char* defines) {
+    char header[256];
     GLuint vs, fs;
     GLint status = 0;
     int i;
 
     Com_Memset(p, 0, sizeof(*p));
+    Com_sprintf(header, sizeof(header), "#version 150\n%s", defines ? defines : "");
 
     vs = Lava_Compile(GL_VERTEX_SHADER, header, NULL, vp, name);
     if (!vs)
@@ -249,6 +259,8 @@ static qboolean Lava_Link(lavaProgram_t* p, const char* name, const char* vp, co
         qglUniform1i(p->loc[LU_DIFFUSEMAP], TB_DIFFUSEMAP);
     if (p->loc[LU_DEPTHMAP] >= 0)
         qglUniform1i(p->loc[LU_DEPTHMAP], LAVA_TMU_DEPTH);
+    if (p->loc[LU_CRUSTMAP] >= 0)
+        qglUniform1i(p->loc[LU_CRUSTMAP], LAVA_TMU_CRUST);
     return qtrue;
 }
 
@@ -276,7 +288,7 @@ static qboolean Lava_InitGL(void) {
         return !lava.glFailed;
     lava.glTried = qtrue;
 
-    if (!Lava_Supported() || !Lava_Link(&lava.surface, "lava", fallbackShader_lava_vp, fallbackShader_lava_fp, qtrue)) {
+    if (!Lava_Supported() || !Lava_Link(&lava.surface, "lava", fallbackShader_lava_vp, fallbackShader_lava_fp, qtrue, NULL)) {
         lava.glFailed = qtrue;
         ri.Printf(PRINT_WARNING, "r_lava unavailable: it needs OpenGL 3.2 (GLSL 1.50)\n");
         return qfalse;
@@ -481,7 +493,7 @@ static qboolean Lava_InitSim(void) {
     lava.simTried = qtrue;
     lava.simFailed = qtrue;
 
-    if (!glRefConfig.framebufferObject || !Lava_Link(&lava.sim, "lava_sim", fallbackShader_lava_sim_vp, fallbackShader_lava_sim_fp, qfalse))
+    if (!glRefConfig.framebufferObject || !Lava_Link(&lava.sim, "lava_sim", fallbackShader_lava_sim_vp, fallbackShader_lava_sim_fp, qfalse, NULL))
         return qfalse;
 
     for (i = 0; i < 2; i++) {
@@ -512,6 +524,72 @@ static qboolean Lava_InitSim(void) {
 
     lava.simFailed = qfalse;
     return qtrue;
+}
+
+/*
+The floating crust's field (CrustFieldTile in lava_common.glsl) baked once
+into a texture with mipmaps: thirteen value noises a pixel become one read.
+Called while the main pass is drawing; what it changes is put back.  Without
+render targets the surface works the field out as before.
+*/
+static void Lava_BakeCrust(void) {
+    FBO_t* oldFbo = glState.currentFBO;
+    vao_t* oldVao = glState.currentVao;
+    int oldCull = glState.faceCulling;
+    lavaProgram_t bake;
+    FBO_t fbo;
+    GLuint vao = 0;
+    GLenum status;
+
+    if (lava.crustTried)
+        return;
+    lava.crustTried = qtrue;
+    if (!glRefConfig.framebufferObject ||
+        !Lava_Link(&bake, "lava_crust", fallbackShader_lava_sim_vp, fallbackShader_lava_sim_fp, qfalse, "#define LAVA_BAKE_CRUST\n"))
+        return;
+
+    qglGenTextures(1, &lava.crustTex);
+    GL_BindMultiTexture(GL_TEXTURE0 + LAVA_TMU_CRUST, GL_TEXTURE_2D, lava.crustTex);
+    qglTextureParameteriEXT(lava.crustTex, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    qglTextureParameteriEXT(lava.crustTex, GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    qglTextureParameteriEXT(lava.crustTex, GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    qglTextureParameteriEXT(lava.crustTex, GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    qglTextureImage2DEXT(lava.crustTex, GL_TEXTURE_2D, 0, GL_R16F, LAVA_CRUST_SIZE, LAVA_CRUST_SIZE, 0, GL_RED, GL_HALF_FLOAT, NULL);
+
+    Com_Memset(&fbo, 0, sizeof(fbo));
+    Q_strncpyz(fbo.name, "_lavaCrust", sizeof(fbo.name));
+    fbo.index = -1;
+    fbo.width = fbo.height = LAVA_CRUST_SIZE;
+    qglGenFramebuffers(1, &fbo.frameBuffer);
+    qglNamedFramebufferTexture2DEXT(fbo.frameBuffer, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, lava.crustTex, 0);
+    status = qglCheckNamedFramebufferStatusEXT(fbo.frameBuffer, GL_FRAMEBUFFER);
+    if (status == GL_FRAMEBUFFER_COMPLETE) {
+        R_BindNullVao();
+        qglGenVertexArrays(1, &vao);
+        qglBindVertexArray(vao);
+        GL_UseProgram(bake.program);
+        GL_State(GLS_DEPTHTEST_DISABLE);
+        GL_Cull(CT_TWO_SIDED);
+        FBO_Bind(&fbo);
+        qglViewport(0, 0, LAVA_CRUST_SIZE, LAVA_CRUST_SIZE);
+        qglScissor(0, 0, LAVA_CRUST_SIZE, LAVA_CRUST_SIZE);
+        qglDrawArrays(GL_TRIANGLES, 0, 3);
+        qglBindVertexArray(0);
+        qglDeleteVertexArrays(1, &vao);
+        FBO_Bind(oldFbo);
+        qglViewport(backEnd.viewParms.viewportX, backEnd.viewParms.viewportY, backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight);
+        qglScissor(backEnd.viewParms.viewportX, backEnd.viewParms.viewportY, backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight);
+        if (oldVao)
+            R_BindVao(oldVao);
+        GL_Cull(oldCull);
+        qglGenerateTextureMipmapEXT(lava.crustTex, GL_TEXTURE_2D);
+    } else {
+        ri.Printf(PRINT_WARNING, "lava crust target incomplete (0x%x): the crust is worked out per pixel\n", status);
+        qglDeleteTextures(1, &lava.crustTex);
+        lava.crustTex = 0;
+    }
+    qglDeleteFramebuffers(1, &fbo.frameBuffer);
+    Lava_DeleteProgram(&bake);
 }
 
 /*
@@ -750,6 +828,9 @@ qboolean RB_LavaSurface(shaderCommands_t* input, void (*original)(shaderCommands
         simOn = lava.simValid;
     }
 
+    if (r_lavaLook->integer >= 2 && li->kind == LAVA_LAVA)
+        Lava_BakeCrust();
+
     timer = RB_LavaTimerBegin();
 
     p = &lava.surface;
@@ -782,8 +863,10 @@ qboolean RB_LavaSurface(shaderCommands_t* input, void (*original)(shaderCommands
     Lava_SetVec4(p, LU_TINT, li->tint[0], li->tint[1], li->tint[2], li->tint[3]);
     if (p->loc[LU_VIEWORIGIN] >= 0)
         qglUniform3f(p->loc[LU_VIEWORIGIN], backEnd.or.viewOrigin[0], backEnd.or.viewOrigin[1], backEnd.or.viewOrigin[2]);
-    Lava_SetVec4(p, LU_SIMINFO, 1.0f / LAVA_SIM_TILE, simOn ? 1.0f : 0.0f, (float)r_lavaLook->integer, 0.0f);
+    Lava_SetVec4(p, LU_SIMINFO, 1.0f / LAVA_SIM_TILE, simOn ? 1.0f : 0.0f, (float)r_lavaLook->integer, lava.crustTex ? 1.0f : 0.0f);
     GL_BindToTMU(li->image ? li->image : tr.whiteImage, TB_DIFFUSEMAP);
+    if (lava.crustTex)
+        GL_BindMultiTexture(GL_TEXTURE0 + LAVA_TMU_CRUST, GL_TEXTURE_2D, lava.crustTex);
     if (simOn)
         GL_BindMultiTexture(GL_TEXTURE0 + LAVA_TMU_SIM, GL_TEXTURE_2D, lava.simTex[lava.simCurrent]);
 
@@ -837,6 +920,8 @@ void R_LavaInit(void) {
 
 void R_LavaShutdown(void) {
     Lava_DeleteSim();
+    if (lava.crustTex)
+        qglDeleteTextures(1, &lava.crustTex);
     if (lava.glTried)
         Lava_DeleteProgram(&lava.surface);
     if (lava.queries[0][0])
