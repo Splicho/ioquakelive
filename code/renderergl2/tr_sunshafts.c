@@ -742,7 +742,9 @@ static int SS_PickFogs(float reach, vec4_t mins[SS_MAX_FOGS], vec4_t maxs[SS_MAX
 
 /*
 The dynamic lights nearest the eye that can light the march's air, and
-one colour for their glow, weighted towards the near and the large.
+one colour for their glow, weighted towards the near and the large.  Only
+lights whose sphere reaches into the view count: one behind the camera
+lights no air the march sees, and would tint the glow of the others.
 */
 static int SS_PickDlights(float reach, vec4_t pos[SS_MAX_DLIGHTS], vec3_t color) {
     const float* eye = backEnd.viewParms.or.origin;
@@ -758,6 +760,8 @@ static int SS_PickDlights(float reach, vec4_t pos[SS_MAX_DLIGHTS], vec3_t color)
             continue;
         d = Distance(dl->origin, eye) - dl->radius;
         if (d > reach || (n == SS_MAX_DLIGHTS && d >= dists[n - 1]))
+            continue;
+        if (R_CullPointAndRadiusEx(dl->origin, dl->radius, backEnd.viewParms.frustum, 4) == CULL_OUT)
             continue;
 
         w = dl->radius / (dl->radius + MAX(d, 0.0f));
