@@ -502,6 +502,7 @@ vmCvar_t cg_voiceChatIndicator;
 
 vmCvar_t cg_flagPOIs;
 vmCvar_t cg_poiMaxWidth;
+vmCvar_t cg_poiMaxPixels;
 vmCvar_t cg_poiMinWidth;
 vmCvar_t cg_powerupPOIs;
 vmCvar_t cg_teammatePOIs;
@@ -947,6 +948,7 @@ static cvarTable_t cvarTable[] = {
 
     {&cg_flagPOIs, "cg_flagPOIs", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
     {&cg_poiMaxWidth, "cg_poiMaxWidth", "32.0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "16.0", "32.0"},
+    {&cg_poiMaxPixels, "cg_poiMaxPixels", "96.0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "8.0", "240.0"},
     {&cg_poiMinWidth, "cg_poiMinWidth", "16.0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "2.0", "16.0"},
     {&cg_powerupPOIs, "cg_powerupPOIs", "2", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "2"},
     {&cg_teammatePOIs, "cg_teammatePOIs", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
