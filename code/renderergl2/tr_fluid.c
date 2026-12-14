@@ -108,8 +108,17 @@ extern const char* fallbackShader_fluid_wet_fp;
 extern const char* fallbackShader_fluid_stain_fp;
 
 typedef void(APIENTRY* fluidUniform4fv_t)(GLint, GLsizei, const GLfloat*);
+typedef void(APIENTRY* fluidBlendEquation_t)(GLenum);
 
 static fluidUniform4fv_t fUniform4fv;
+static fluidBlendEquation_t fBlendEquation;
+
+#ifndef GL_FUNC_ADD
+#define GL_FUNC_ADD 0x8006
+#endif
+#ifndef GL_MAX
+#define GL_MAX 0x8008
+#endif
 
 cvar_t* r_fluidCaps;
 cvar_t* r_fluidStats;
@@ -118,7 +127,7 @@ static cvar_t* cg_goreQuality;
 
 #define FLUID_MAX_DROPS 2048
 #define FLUID_MAX_MIST 512
-#define FLUID_MAX_WET 1024
+#define FLUID_MAX_WET 2048
 #define FLUID_DROP_TEXELS 4
 #define FLUID_MIST_TEXELS 3
 #define FLUID_WET_TEXELS 5
@@ -281,9 +290,10 @@ void R_FluidInit(void) {
     Com_Memset(&fluid, 0, sizeof(fluid));
 
     fUniform4fv = (fluidUniform4fv_t)SDL_GL_GetProcAddress("glUniform4fv");
+    fBlendEquation = (fluidBlendEquation_t)SDL_GL_GetProcAddress("glBlendEquation");
 
     ok = glRefConfig.framebufferObject && glRefConfig.framebufferBlit && qglesMajorVersion == 0 &&
-         QGL_VERSION_ATLEAST(3, 2) && r_postProcess->integer && fUniform4fv;
+         QGL_VERSION_ATLEAST(3, 2) && r_postProcess->integer && fUniform4fv && fBlendEquation;
     ri.Cvar_Set("r_fluidCaps", ok ? "1" : "0");
 }
 
@@ -896,9 +906,10 @@ static void Fluid_Draw(int vertices) {
 }
 
 /*
-The stains: every stain adds its thickness, wetness and dryness to the stain
-layer (deferred decals over the depth copy), then one pass shades the sum
-over the scene, so overlapping stains are one pool.
+The stains: every stain writes its thickness, wetness and dryness into the
+stain layer (deferred decals over the depth copy) keeping the largest of
+each, so overlapping stains are one pool with one outline and no steps
+where one lies over another; then one pass shades the layer over the scene.
 */
 static void Fluid_DrawWet(FBO_t* fbo, const ivec4_t box, const mat4_t mvp) {
     const fluidProgram_t* p = &fluid.programs[FP_WET];
@@ -931,6 +942,7 @@ static void Fluid_DrawWet(FBO_t* fbo, const ivec4_t box, const mat4_t mvp) {
     qglClear(GL_COLOR_BUFFER_BIT);
     GL_State(GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE);
     GL_Cull(CT_TWO_SIDED);
+    fBlendEquation(GL_MAX);
 
     R_BindNullVao();
     qglBindVertexArray(fluid.vao);
@@ -944,6 +956,7 @@ static void Fluid_DrawWet(FBO_t* fbo, const ivec4_t box, const mat4_t mvp) {
         qglDrawArrays(GL_TRIANGLES, 0, (i - first) * 6);
     }
     qglBindVertexArray(0);
+    fBlendEquation(GL_FUNC_ADD);
 
     // shade the layer over the scene
     p = &fluid.programs[FP_STAIN];

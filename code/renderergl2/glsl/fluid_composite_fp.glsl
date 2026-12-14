@@ -96,7 +96,7 @@ void main()
 	vec3 T = exp(-sigma * thick);
 	vec2 bend = vec2(dot(N, u_ViewRight), dot(N, u_ViewUp)) * 0.018 * clamp(thick * 0.3, 0.0, 1.0) * clamp(200.0 / z, 0.3, 2.0);
 	vec3 behind = texture(u_SceneColor, FullTex(clamp(uv - bend, vec2(0.0), vec2(1.0)))).rgb;
-	vec3 albedo = vec3(0.24, 0.013, 0.011) * (1.0 - 0.5 * dark);
+	vec3 albedo = vec3(0.16, 0.016, 0.013) * (1.0 - 0.5 * dark);
 	vec3 body = albedo * diffuse;
 	vec3 through = behind * T + body * (1.0 - T);
 

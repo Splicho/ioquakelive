@@ -1495,7 +1495,7 @@ void CG_AddGoreBlood(localEntity_t* le) {
         alpha = le->color[3] * (1.0f - c) * (1.0f - c);
         if (CG_GoreFluidOn()) {
             /* FX-17: a lit volume instead of a sprite */
-            CG_GoreFluidMist(re->origin, re->radius, alpha * 0.3f * (1.0f - c), le->color[0], age,
+            CG_GoreFluidMist(re->origin, re->radius, alpha * 0.2f * (1.0f - c), le->color[0], age,
                              le->startTime ^ (int)(le->radius * 97.0f), qfalse);
             return;
         }
@@ -2218,6 +2218,11 @@ void CG_GoreSpray_f(void) {
         CG_GoreConeVelocity(forward, speed, spread, vel);
         CG_GoreChunk(origin, vel, (CG_GoreFluidOn() && goreMedia.chunks[i & 3]) ? goreMedia.chunks[i & 3] : goreMedia.flesh[i & 1],
                      0.9f + random() * 0.5f, 6000 + (rand() & 2047), 0, light);
+        /* FX-17: and as many gooey lumps */
+        if (CG_GoreFluidOn()) {
+            CG_GoreConeVelocity(forward, speed, spread, vel);
+            CG_GoreFluidSpawn(origin, vel, 3.0f + 2.0f * random(), FLUID_LUMP, light, GORE_STAIN_CHUNK, cg.time);
+        }
     }
 }
 

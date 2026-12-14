@@ -51,7 +51,7 @@ void main()
 
 	bool water = d2.y > 0.5;
 	// blood mist is a fine spray: deep red, lit; dye in water is darker
-	vec3 albedo = water ? vec3(0.14, 0.012, 0.012) : vec3(0.13, 0.03, 0.028);
+	vec3 albedo = water ? vec3(0.24, 0.02, 0.018) : vec3(0.10, 0.032, 0.03);
 	var_Color = vec4(albedo * light * d1.rgb, d1.a);
 	var_Center = d0;
 	var_Info = d2;

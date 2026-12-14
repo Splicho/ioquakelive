@@ -4,10 +4,10 @@
 // inside its shape (the alpha of the stain's texture) count, so it follows
 // grates, edges and corners and never lands on what is in front.
 //
-// Out (summed over all stains): x thickness, y wetness * thickness,
-// z dryness * thickness.  Overlapping stains add up into one pool; the
-// stain composite (fluid_stain_fp) shades the sum once, so they read as
-// one continuous liquid with no outlines where they meet.
+// Out (the largest over all stains, max blending): x thickness, y wetness
+// * thickness, z dryness * thickness.  Overlapping stains become one pool
+// with a single outline; the stain composite (fluid_stain_fp) shades it
+// once, so they read as one continuous liquid with no steps where they meet.
 
 uniform sampler2D u_Data;
 uniform sampler2D u_Mask;

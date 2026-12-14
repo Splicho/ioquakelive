@@ -66,9 +66,9 @@ going back (a seek) clears it.
 #define STAIN_MAX 512
 #define STAIN_VERTS 16
 #define DRIP_MAX 32
-#define DYE_MAX 192
+#define DYE_MAX 512
 #define FILM_MAX 32
-#define WET_MAX 768
+#define WET_MAX 2048
 
 #define STAIN_FADE_TIME 1000
 #define STAIN_DRY_DELAY 1500
@@ -178,12 +178,24 @@ void CG_GoreStainClear(void) {
 static goreWet_t* CG_GoreAllocWet(stainKind_t kind, qhandle_t shader, int time, int life, const vec3_t origin,
                                   const vec3_t normal, const vec3_t u, const vec3_t v) {
     goreWet_t* w;
+    int i;
 
     if (!CG_GoreFluidOn()) {
         return NULL;
     }
-    w = &gs.wets[gs.wetNext];
-    gs.wetNext = (gs.wetNext + 1) % WET_MAX;
+    // a free slot from the ring on; the oldest stains are faded out early
+    // (CG_GoreDrawWets) long before the ring has to take a live one
+    for (i = 0; i < WET_MAX; i++) {
+        w = &gs.wets[(gs.wetNext + i) % WET_MAX];
+        if (!w->shader) {
+            break;
+        }
+    }
+    if (i == WET_MAX) {
+        i = 0;
+    }
+    w = &gs.wets[(gs.wetNext + i) % WET_MAX];
+    gs.wetNext = (gs.wetNext + i + 1) % WET_MAX;
     memset(w, 0, sizeof(*w));
     w->kind = kind;
     w->shader = shader;
@@ -617,11 +629,21 @@ static float CG_GoreWaterTop(const vec3_t p) {
 
 static void CG_GoreAddDye(const vec3_t origin, const vec3_t vel, float r0, float r1, float alpha, float light, float top) {
     goreDye_t* d;
+    int i;
     vec3_t end;
     trace_t tr;
 
-    d = &gs.dye[gs.dyeNext];
-    gs.dyeNext = (gs.dyeNext + 1) % DYE_MAX;
+    for (i = 0; i < DYE_MAX; i++) {
+        d = &gs.dye[(gs.dyeNext + i) % DYE_MAX];
+        if (!d->time || cg.time >= d->time + d->life) {
+            break;
+        }
+    }
+    if (i == DYE_MAX) {
+        i = 0;
+    }
+    d = &gs.dye[(gs.dyeNext + i) % DYE_MAX];
+    gs.dyeNext = (gs.dyeNext + i + 1) % DYE_MAX;
     VectorCopy(origin, d->origin);
     VectorCopy(vel, d->vel);
     d->time = cg.time;
@@ -856,7 +878,7 @@ static void CG_GoreDrawDye(void) {
         a = d->alpha * (t < 0.3f ? t / 0.3f : 1.0f) * (float)pow(1.0f - t / life, 1.1f) * (float)pow(d->r0 / r, 0.35f);
         if (CG_GoreFluidOn()) {
             /* FX-17: a lit volume, clipped by the floor and the walls around it */
-            CG_GoreFluidMist(re.origin, r * 1.3f, (a < 0.0f ? 0.0f : a) * 0.9f, d->light, t, i * 37, qtrue);
+            CG_GoreFluidMist(re.origin, r * 1.3f, (a < 0.0f ? 0.0f : a) * 1.6f, d->light, t, i * 37, qtrue);
             continue;
         }
         re.radius = r;
@@ -906,10 +928,29 @@ static void CG_GoreDrawFilms(void) {
 
 /* FX-17: the wet films of the stains, drying with them. */
 static void CG_GoreDrawWets(void) {
-    int i, age;
+    int i, age, live = 0, oldest;
     float wet, dry, fade, drain, k, g, h, L, x;
     vec3_t origin, u, v;
     float off[2], scale[2];
+
+    // nearly full: the oldest stain that is not fading yet starts to
+    for (i = 0; i < WET_MAX; i++) {
+        live += gs.wets[i].shader ? 1 : 0;
+    }
+    if (live > WET_MAX * 3 / 4) {
+        oldest = -1;
+        for (i = 0; i < WET_MAX; i++) {
+            goreWet_t* w = &gs.wets[i];
+
+            if (w->shader && w->life - (cg.time - w->time) > STAIN_FADE_TIME &&
+                (oldest < 0 || w->time < gs.wets[oldest].time)) {
+                oldest = i;
+            }
+        }
+        if (oldest >= 0) {
+            gs.wets[oldest].life = cg.time - gs.wets[oldest].time + STAIN_FADE_TIME;
+        }
+    }
 
     for (i = 0; i < WET_MAX; i++) {
         goreWet_t* w = &gs.wets[i];

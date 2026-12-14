@@ -57,7 +57,7 @@ back (a seek) clears it.
 =============================================================================
 */
 
-#define GF_MAX 1536
+#define GF_MAX 2048
 #define GF_FLY 0
 #define GF_STUCK 1
 #define GF_WATER 2
@@ -427,11 +427,12 @@ static void CG_GoreFluidWater(gfDrop_t* d, float dt) {
     rate = d->kind == FLUID_LUMP ? 1.1f + 0.15f * d->radius : 2.2f;
     d->radius -= rate * dt;
     d->squash = 0.15f + 0.1f * (float)sin((cg.time - d->stateTime) * 0.004f + d->seed);
-    if (cg.time - d->lastPuff >= 140 || d->radius < 0.45f) {
+    if (cg.time - d->lastPuff >= 140 || d->radius < 0.1f) {
         d->lastPuff = cg.time;
         CG_GoreWaterPuff(d->pos, d->vel, 0.25f + 0.3f * d->radius, d->light);
     }
-    if (d->radius < 0.45f || !CG_GoreUnderWater(d->pos)) {
+    // shrinks away to nothing in the cloud
+    if (d->radius < 0.1f || !CG_GoreUnderWater(d->pos)) {
         CG_GoreFluidKill(d);
     }
 }
@@ -510,13 +511,13 @@ static void CG_GoreFluidDraw(const gfDrop_t* d) {
         float k = (float)(cg.time - d->stateTime) / d->life;
 
         if (k > 0.3f) {
-            r *= 1.0f - 0.8f * (k - 0.3f) / 0.7f;
+            r *= 1.0f - (k - 0.3f) / 0.7f;
         }
         VectorScale(d->normal, d->squash, re.axis[0]);
     } else {
         VectorScale(d->normal, d->squash, re.axis[0]);
     }
-    if (r < 0.2f) {
+    if (r < 0.05f) {
         return;
     }
     re.radius = r;
@@ -566,7 +567,10 @@ void CG_AddGoreFluid(void) {
                 case GF_FLY:
                     CG_GoreFluidFly(d, dt);
                     if (cg.time - d->stateTime > d->life) {
-                        CG_GoreFluidKill(d);
+                        d->radius -= dt * 6.0f;
+                        if (d->radius < 0.1f) {
+                            CG_GoreFluidKill(d);
+                        }
                     }
                     break;
                 case GF_STUCK: CG_GoreFluidStuck(d, dt); break;

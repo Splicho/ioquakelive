@@ -29,6 +29,11 @@ float ThickAt(ivec2 p)
 	return texelFetch(u_Thick, clamp(p, ivec2(u_Clamp.xy), ivec2(u_Clamp.zw)), 0).x;
 }
 
+vec3 SceneAt(vec2 uv)
+{
+	return texture(u_SceneColor, FullTex(uv)).rgb;
+}
+
 float Lum(vec2 uv)
 {
 	return dot(texture(u_SceneColor, FullTex(uv)).rgb, vec3(0.3, 0.55, 0.15));
@@ -99,11 +104,17 @@ void main()
 	Dlights(P + N0, N, V, rough, 0.0, diffuse, spec);
 
 	// the floor through the blood
-	vec3 sigma = mix(vec3(0.85, 5.5, 6.0), vec3(1.5, 4.2, 4.8), dry);
+	// thin: a dark brownish red over the floor; thick: deep maroon to black
+	vec3 sigma = mix(vec3(1.5, 4.2, 4.6), vec3(2.1, 3.3, 3.6), dry);
 	vec3 T = exp(-sigma * t);
 	vec3 base = texture(u_SceneColor, FullTex(uv)).rgb;
-	vec3 albedo = mix(vec3(0.16, 0.010, 0.009), vec3(0.075, 0.026, 0.018), dry);
-	vec3 color = base * T + albedo * diffuse * (1.0 - T);
+	// the light that reaches this spot: what the surface around it shows,
+	// lightmap shadows and dynamic lights included, over a typical albedo
+	// (the light grid alone misses the shadows of the lightmap)
+	vec3 around = 0.25 * (SceneAt(uv + fx * 6.0) + SceneAt(uv - fx * 6.0) + SceneAt(uv + fy * 6.0) + SceneAt(uv - fy * 6.0));
+	vec3 irradiance = around / 0.3;
+	vec3 albedo = mix(vec3(0.11, 0.016, 0.012), vec3(0.05, 0.022, 0.016), dry);
+	vec3 color = base * T + albedo * irradiance * (1.0 - T);
 
 	// wet sheen: grazing reflections and soft highlights, not on the rim
 	float NdotV = max(dot(N, V), 0.0);
@@ -114,6 +125,10 @@ void main()
 	env = mix(env, ssr.rgb, ssr.a);
 	// steep slopes (edges, steps) get none either: they would only glint
 	float slope = length(N - N0 * dot(N, N0));
+	// highlights only as bright as the spot is lit (no sheen in shadow)
+	float litRatio = clamp(dot(around, vec3(0.33)) / max(dot(ambient + directed, vec3(0.33)) * 0.3, 0.002), 0.0, 1.0);
+	spec *= litRatio;
+	env *= mix(0.25, 1.0, litRatio);
 	float sheen = wet * smoothstep(0.12, 0.5, t) * smoothstep(0.08, 0.35, inner) * (1.0 - smoothstep(0.08, 0.3, slope));
 	color += (env * fres + spec * 0.3) * sheen;
 
