@@ -1924,8 +1924,8 @@ static void Smoke_ParticleState(const smokeParticle_t* p, float age, vec3_t pos,
         *radius = 8.0f + p->radius * (0.3f + 0.7f * pow(x, 0.5f));
         *alpha = Com_Clamp(0.0f, 1.0f, age / 0.12f) * pow(1.0f - x, 1.5f) * 0.3f;
     } else {
-        *radius = 10.0f + p->radius * (0.25f + 1.3f * pow(x, 0.5f));
-        *alpha = Com_Clamp(0.0f, 1.0f, age / 0.12f) * pow(1.0f - x, 1.5f) * 0.45f;
+        *radius = 8.0f + p->radius * (0.15f + 1.4f * pow(x, 0.5f));
+        *alpha = Com_Clamp(0.0f, 1.0f, age / 0.12f) * pow(1.0f - x, 1.5f) * 0.5f;
     }
     *rotation = s1 * 6.2831853f + (s2 - 0.5f) * 1.4f * age;
     *heat = grenade ? 0.0f : exp(-age / 0.05f);
