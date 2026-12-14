@@ -247,6 +247,8 @@ vmCvar_t cg_gibStepTime;
 vmCvar_t cg_gibBounceFactor;
 vmCvar_t cg_gibGravity;
 vmCvar_t cg_gibSparksSize;
+vmCvar_t cg_gore;
+vmCvar_t cg_goreMetal;
 vmCvar_t cg_gibSparksColor;
 vmCvar_t cg_gibSparksHighlight;
 vmCvar_t cg_gibFloatingVelocity;
@@ -647,6 +649,8 @@ static cvarTable_t cvarTable[] = {
     {&cg_gibBounceFactor, "cg_gibBounceFactor", "0.6", CVAR_ARCHIVE},
     {&cg_gibGravity, "cg_gibGravity", "800", CVAR_ARCHIVE},
     {&cg_gibSparksSize, "cg_gibSparksSize", "3.5", CVAR_ARCHIVE},
+    {&cg_gore, "cg_gore", "0", CVAR_ARCHIVE},
+    {&cg_goreMetal, "cg_goreMetal", "2", CVAR_ARCHIVE},
     {&cg_gibSparksColor, "cg_gibSparksColor", "", CVAR_ARCHIVE},
     {&cg_gibSparksHighlight, "cg_gibSparksHighlight", "", CVAR_ARCHIVE},
     {&cg_gibFloatingVelocity, "cg_gibFloatingVelocity", "125", CVAR_ARCHIVE},
@@ -2248,6 +2252,8 @@ static void CG_RegisterGraphics(void) {
         cgs.media.gibLeg = trap_R_RegisterModel("dlc_gibs/leg.md3");
         cgs.media.gibFoot = trap_R_RegisterModel("dlc_gibs/foot.md3");
     }
+
+    CG_RegisterGore();
 
     cgs.media.iceShardModel = trap_R_RegisterModel("models/gibs/sphere.md3");
     cgs.media.gibSphere = cgs.media.iceShardModel;

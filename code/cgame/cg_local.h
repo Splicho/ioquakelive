@@ -229,7 +229,9 @@ typedef enum {
     LE_KAMIKAZE,
     LE_INVULIMPACT,
     LE_INVULJUICED,
-    LE_SHOWREFENTITY
+    LE_SHOWREFENTITY,
+    LE_GORE_BLOOD,
+    LE_GORE_CHUNK
 } leType_t;
 
 typedef enum {
@@ -240,7 +242,10 @@ typedef enum {
     LEF_PUFF_DONT_SCALE_NOT_KIDDING_MAN = 0x0010,
     LEF_REAL_TIME = 0x0020,
     LEF_ALREADY_ADDED = 0x0040,
-    LEF_ALREADY_ADDED_FX = 0x0080
+    LEF_ALREADY_ADDED_FX = 0x0080,
+    LEF_GORE_MIST = 0x0100,
+    LEF_GORE_METAL = 0x0200,
+    LEF_GORE_EYE = 0x0400
 } leFlag_t;
 
 typedef enum {
@@ -1736,6 +1741,8 @@ extern vmCvar_t cg_gibStepTime;
 extern vmCvar_t cg_gibBounceFactor;
 extern vmCvar_t cg_gibGravity;
 extern vmCvar_t cg_gibSparksSize;
+extern vmCvar_t cg_gore;
+extern vmCvar_t cg_goreMetal;
 extern vmCvar_t cg_gibSparksColor;
 extern vmCvar_t cg_gibSparksHighlight;
 extern vmCvar_t cg_gibFloatingVelocity;
@@ -2249,6 +2256,12 @@ void CG_PlayBloodSound(vec3_t origin);
 
 void CG_GibPlayer(vec3_t playerOrigin, vec3_t dir);
 qboolean CG_Q3GibsEnabled(void);
+void CG_RegisterGore(void);
+qboolean CG_GoreActive(void);
+qboolean CG_GoreGibPlayer(centity_t* cent, const vec3_t dir);
+void CG_GoreTest_f(void);
+void CG_AddGoreBlood(localEntity_t* le);
+void CG_AddGoreChunk(localEntity_t* le);
 qboolean CG_Q3BloodEnabled(void);
 qhandle_t CG_ElectroGibSparkShader(vec4_t color);
 void CG_BigExplode(vec3_t playerOrigin);
