@@ -2377,6 +2377,9 @@ void RB_SurfaceEdgeChip(srfEdgeChip_t* surf);
 void RB_EdgeChipDraw(void);
 void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheader_t* header);
 qboolean R_EdgeChipNear(const msurface_t* surf);
+extern cvar_t* r_edgeChipDebug;
+qboolean R_EdgeChipSweepView(const refdef_t* fd, refdef_t* out, qboolean* worldOnly);
+void RB_EdgeChipCapture(void);
 
 /* ambient occlusion (tr_ao.c) */
 #define AO_TMU 7 /* the main pass reads the occlusion here; bound again before each draw */

@@ -55,11 +55,17 @@ marks and everything else that reads the map keep the original surfaces.
 
 #include <SDL3/SDL.h>  // performance counter (r_edgeChipProfile)
 #include <stdlib.h>  // work buffers: far more than the zone holds, all freed before the load ends
+#include <ctype.h>  // isalnum (edgechip_sweep tags)
 
 cvar_t* r_edgeChip;
 cvar_t* r_edgeChipDistance;
 cvar_t* r_edgeChipDepth;
 cvar_t* r_edgeChipProfile;
+cvar_t* r_edgeChipDebug;
+cvar_t* r_edgeChipDebugPoint;
+
+static void R_EdgeChipSweep_f(void);
+static void R_EdgeChipView_f(void);
 
 void R_EdgeChipInit(void) {
     r_edgeChip = ri.Cvar_Get("r_edgeChip", "0", CVAR_ARCHIVE | CVAR_LATCH);
@@ -70,6 +76,12 @@ void R_EdgeChipInit(void) {
     ri.Cvar_SetDescription(r_edgeChipDepth, "Scale of the chips' depth (1: 1 to 4 units, deeper chips up to ~8), 0.25 to 3. Needs vid_restart.");
     r_edgeChipProfile = ri.Cvar_Get("r_edgeChipProfile", "0", CVAR_TEMP);
     ri.Cvar_SetDescription(r_edgeChipProfile, "Measuring aid: prints the GPU time, back end CPU time and frame interval of the next N frames (best, median, worst), then goes back to 0.");
+    r_edgeChipDebug = ri.Cvar_Get("r_edgeChipDebug", "0", CVAR_TEMP | CVAR_LATCH);
+    ri.Cvar_SetDescription(r_edgeChipDebug, "Checking aid (bits, needs vid_restart): 1 prints the load times, 2 writes edgechip/<map>_cams.txt, camera views of the chipped edges, and keeps what edgechip_sweep needs.");
+    r_edgeChipDebugPoint = ri.Cvar_Get("r_edgeChipDebugPoint", "", CVAR_TEMP);
+    ri.Cvar_SetDescription(r_edgeChipDebugPoint, "Checking aid: \"x y z radius\": at load, writes edgechip/<map>_near.obj, the plain and the chipped triangles of the surfaces there.");
+    ri.Cmd_AddCommand("edgechip_sweep", R_EdgeChipSweep_f);
+    ri.Cmd_AddCommand("edgechip_view", R_EdgeChipView_f);
 }
 
 /*
@@ -166,10 +178,17 @@ void RB_EdgeChipProfileEnd(void) {
     ecp.active = qfalse;
 }
 
+static int ecs_framePhase = -1;  // see-through sweep: 0, 2 plain, 1 chipped, -1 no sweep this frame
+static qboolean ecs_natural;     // chipped as r_edgeChipDistance says, not everything
+
 qboolean R_EdgeChipNear(const msurface_t* surf) {
     const float* o = tr.viewParms.or.origin;
     float d, dist2 = 0.0f, max;
     int i;
+
+    if (ecs_framePhase == 0 || ecs_framePhase == 2 || (ecs_framePhase == 1 && !ecs_natural))
+        return ecs_framePhase == 1;
+
 
     max = r_edgeChipDistance->value;
     if (max <= 0.0f)
@@ -2394,13 +2413,391 @@ void RB_EdgeChipDraw(void) {
         R_BindVao(prev);
 }
 
+/*
+=============================================================================
+r_edgeChipDebug 2: camera views of the chipped edges, for edgechip_sweep
+(from open space, with a clear line to a point of the edge, at the stretch's
+ends and along it, from every side of the edge's open wedge)
+=============================================================================
+*/
+
+#define EC_DEBUG_CAMS 2400
+
+static qboolean EC_ClearLine(const vec3_t from, const vec3_t to) {
+    vec3_t d, p;
+    float len, x;
+
+    VectorSubtract(to, from, d);
+    len = VectorNormalize(d);
+    for (x = 0.0f; x < len - 3.0f; x += 4.0f) {
+        VectorMA(from, x, d, p);
+        if (EC_PointInSolid(p))
+            return qfalse;
+    }
+    return qtrue;
+}
+
+static void EC_WriteCams(void) {
+    char* buf;
+    int size = 0, maxSize = EC_DEBUG_CAMS * 96 + 256, e, k, numCams = 0;
+    float keep;
+    char name[MAX_QPATH];
+
+    if (!ec.numEdges)
+        return;
+    buf = malloc(maxSize);
+    if (!buf)
+        return;
+    keep = MIN(1.0f, (float)EC_DEBUG_CAMS / (4.0f * ec.numEdges));
+
+    for (e = 0; e < ec.numEdges && numCams < EC_DEBUG_CAMS; e++) {
+        const ecEdge_t* ed = &ec.edges[e];
+        vec3_t e1, e2;
+        float amax;
+
+        if (EC_Rand(ed->seed + 991, e) >= keep)
+            continue;
+
+        // the open wedge around the edge, from face 0's plane to face 1's
+        VectorCopy(ed->n[0], e1);
+        VectorScale(ed->t[0], -1.0f, e2);
+        amax = atan2(DotProduct(ed->t[1], e2), DotProduct(ed->t[1], e1));
+        if (amax < 0.0f)
+            amax += 2.0f * M_PI;
+
+        for (k = 0; k < 4 && numCams < EC_DEBUG_CAMS; k++) {
+            float r0 = EC_Rand(ed->seed + 1001, e * 8 + k), r1 = EC_Rand(ed->seed + 1003, e * 8 + k);
+            float r2 = EC_Rand(ed->seed + 1007, e * 8 + k), r3 = EC_Rand(ed->seed + 1009, e * 8 + k);
+            float u, a, tilt, dist, fov;
+            vec3_t target, dir, cam, ang;
+            int tries;
+
+            u = (k == 0) ? ed->ua + 2.0f : (k == 1) ? ed->ub - 2.0f : ed->ua + (ed->ub - ed->ua) * r0;
+            VectorMA(ed->org, u, ed->dir, target);
+            VectorMA(target, 0.25f, ed->bis, target);
+            fov = (k & 1) ? 100.0f : 70.0f;
+
+            for (tries = 0; tries < 4; tries++) {
+                a = (float)(-M_PI / 2.0) + 0.12f + (amax + (float)(M_PI / 2.0) - 0.24f) * fmodf(r1 + 0.37f * tries, 1.0f);
+                tilt = (r2 - 0.5f) * 1.1f;
+                dist = 32.0f + 128.0f * fmodf(r3 + 0.29f * tries, 1.0f);
+                VectorScale(e1, cos(a) * cos(tilt), dir);
+                VectorMA(dir, sin(a) * cos(tilt), e2, dir);
+                VectorMA(dir, sin(tilt), ed->dir, dir);
+                VectorMA(target, dist, dir, cam);
+                if (EC_PointInSolid(cam) || !EC_ClearLine(cam, target))
+                    continue;
+                {
+                    vec3_t look;
+                    VectorSubtract(target, cam, look);
+                    vectoangles(look, ang);
+                }
+                if (size + 96 < maxSize) {
+                    size += Com_sprintf(buf + size, maxSize - size, "%.2f %.2f %.2f %.2f %.2f %.0f\n", cam[0], cam[1], cam[2], ang[PITCH], ang[YAW], fov);
+                    numCams++;
+                }
+                break;
+            }
+        }
+    }
+
+    Com_sprintf(name, sizeof(name), "edgechip/%s_cams.txt", ec.w->baseName);
+    ri.FS_WriteFile(name, buf, size);
+    ri.Printf(PRINT_ALL, "edgechip: %d cameras written to %s\n", numCams, name);
+    free(buf);
+}
+
+/*
+r_edgeChipDebug 2 also keeps copies of the brush data and the open stretches
+after the load, so edgechip_sweep can tell a chip's own notch (open space
+within reach of a chipped edge) from a hole (a ray through solid elsewhere).
+*/
+
+#define ECK_HASH 65536
+#define ECK_CELL 32.0f
+
+static struct {
+    qboolean valid;
+    dnode_t* nodes;
+    dleaf_t* leafs;
+    int* leafBrushes;
+    dbrush_t* brushes;
+    dbrushside_t* sides;
+    byte* brushSolid;
+    int numNodes, numLeafs, numLeafBrushes, numBrushes, numBrushSides;
+    float* st;  // per stretch: org, dir, ua, ub, reach
+    int numSt;
+    int head[ECK_HASH];
+    int* entSt;
+    int* entCell[3];
+    int* entNext;
+    int numEnt, maxEnt;
+} eck;
+
+static void ECK_Free(void) {
+    int i;
+
+    EC_FREE(eck.nodes);
+    EC_FREE(eck.leafs);
+    EC_FREE(eck.leafBrushes);
+    EC_FREE(eck.brushes);
+    EC_FREE(eck.sides);
+    EC_FREE(eck.brushSolid);
+    EC_FREE(eck.st);
+    EC_FREE(eck.entSt);
+    EC_FREE(eck.entNext);
+    for (i = 0; i < 3; i++)
+        EC_FREE(eck.entCell[i]);
+    eck.numEnt = eck.maxEnt = 0;
+    eck.valid = qfalse;
+}
+
+static void* ECK_Copy(const void* src, size_t size) {
+    void* p = malloc(size + 1);
+    if (p && size)
+        Com_Memcpy(p, src, size);
+    return p;
+}
+
+static unsigned ECK_CellHash(int x, int y, int z) {
+    return EC_Hash((unsigned)x * 73856093U ^ (unsigned)y * 19349663U ^ (unsigned)z * 83492791U) & (ECK_HASH - 1);
+}
+
+static void ECK_AddEnt(int st, int x, int y, int z) {
+    unsigned h = ECK_CellHash(x, y, z);
+    int i;
+
+    if (eck.numEnt + 1 > eck.maxEnt) {
+        int newMax = eck.maxEnt ? eck.maxEnt * 2 : 65536;
+        int** arrays[5] = {&eck.entSt, &eck.entCell[0], &eck.entCell[1], &eck.entCell[2], &eck.entNext};
+        for (i = 0; i < 5; i++) {
+            int* np = malloc(newMax * sizeof(int));
+            if (!np)
+                return;
+            if (*arrays[i]) {
+                Com_Memcpy(np, *arrays[i], eck.numEnt * sizeof(int));
+                free(*arrays[i]);
+            }
+            *arrays[i] = np;
+        }
+        eck.maxEnt = newMax;
+    }
+    eck.entSt[eck.numEnt] = st;
+    eck.entCell[0][eck.numEnt] = x;
+    eck.entCell[1][eck.numEnt] = y;
+    eck.entCell[2][eck.numEnt] = z;
+    eck.entNext[eck.numEnt] = eck.head[h];
+    eck.head[h] = eck.numEnt;
+    eck.numEnt++;
+}
+
+static void EC_KeepForSweep(void) {
+    int e, i, k;
+
+    ECK_Free();
+    eck.nodes = ECK_Copy(ec.nodes, ec.numNodes * sizeof(dnode_t));
+    eck.leafs = ECK_Copy(ec.leafs, ec.numLeafs * sizeof(dleaf_t));
+    eck.leafBrushes = ECK_Copy(ec.leafBrushes, ec.numLeafBrushes * sizeof(int));
+    eck.brushes = ECK_Copy(ec.brushes, ec.numBrushes * sizeof(dbrush_t));
+    eck.sides = ECK_Copy(ec.sides, ec.numBrushSides * sizeof(dbrushside_t));
+    // only brushes that hide what is behind them: a side drawn, none translucent (clip, caulk only, glass do not)
+    eck.brushSolid = ECK_Copy(ec.brushSolid, ec.numBrushes);
+    if (eck.brushSolid) {
+        int b;
+        for (b = 0; b < ec.numBrushes; b++) {
+            const dbrush_t* brush = &ec.brushes[b];
+            int shows = 0, clear = 0;
+            if (!eck.brushSolid[b])
+                continue;
+            for (i = 0; i < brush->numSides; i++) {
+                int sh = ec.sides[brush->firstSide + i].shaderNum;
+                if (sh < 0 || sh >= ec.w->numShaders)
+                    continue;
+                if (ec.w->shaders[sh].surfaceFlags & (SURF_NODRAW | SURF_SKY))
+                    continue;
+                {
+                    // drawn: opaque, or something can be seen through it (blended, alpha tested)
+                    const shader_t* rs = R_FindShaderByName(ec.w->shaders[sh].shader);
+                    int st;
+                    qboolean see = (ec.w->shaders[sh].contentFlags & CONTENTS_TRANSLUCENT) || !rs || rs->defaultShader || rs->sort != SS_OPAQUE;
+                    for (st = 0; rs && st < MAX_SHADER_STAGES && rs->stages[st] && !see; st++) {
+                        if (rs->stages[st]->stateBits & GLS_ATEST_BITS)
+                            see = qtrue;
+                    }
+                    if (see)
+                        clear = 1;
+                    else
+                        shows = 1;
+                }
+            }
+            eck.brushSolid[b] = shows && !clear;
+        }
+    }
+    eck.st = malloc((ec.numEdges + 1) * 9 * sizeof(float));
+    if (!eck.nodes || !eck.leafs || !eck.leafBrushes || !eck.brushes || !eck.sides || !eck.brushSolid || !eck.st) {
+        ECK_Free();
+        return;
+    }
+    eck.numNodes = ec.numNodes;
+    eck.numLeafs = ec.numLeafs;
+    eck.numLeafBrushes = ec.numLeafBrushes;
+    eck.numBrushes = ec.numBrushes;
+    eck.numBrushSides = ec.numBrushSides;
+    for (i = 0; i < ECK_HASH; i++)
+        eck.head[i] = -1;
+
+    eck.numSt = ec.numEdges;
+    for (e = 0; e < ec.numEdges; e++) {
+        const ecEdge_t* ed = &ec.edges[e];
+        float* st = eck.st + e * 9;
+        float reach = 0.0f;
+        vec3_t mins, maxs, p;
+        int x, y, z, lo[3], hi[3];
+
+        for (k = 0; k < ed->numSamples; k++) {
+            int si = ed->firstSample + k;
+            reach = MAX(reach, MAX(ec.sd[0][si], ec.sd[1][si]) + MAX(ec.sr[si], ec.sr2[si]));
+        }
+        reach += 1.0f;
+        VectorCopy(ed->org, st);
+        VectorCopy(ed->dir, st + 3);
+        st[6] = ed->ua;
+        st[7] = ed->ub;
+        st[8] = reach;
+
+        ClearBounds(mins, maxs);
+        VectorMA(ed->org, ed->ua, ed->dir, p);
+        AddPointToBounds(p, mins, maxs);
+        VectorMA(ed->org, ed->ub, ed->dir, p);
+        AddPointToBounds(p, mins, maxs);
+        for (i = 0; i < 3; i++) {
+            lo[i] = (int)floor((mins[i] - reach - 1.0f) / ECK_CELL);
+            hi[i] = (int)floor((maxs[i] + reach + 1.0f) / ECK_CELL);
+        }
+        for (x = lo[0]; x <= hi[0]; x++)
+            for (y = lo[1]; y <= hi[1]; y++)
+                for (z = lo[2]; z <= hi[2]; z++)
+                    ECK_AddEnt(e, x, y, z);
+    }
+    eck.valid = qtrue;
+}
+
+// within reach of a chipped edge: open space a chip may have made
+static qboolean ECK_NearChip(const vec3_t p) {
+    int x = (int)floor(p[0] / ECK_CELL), y = (int)floor(p[1] / ECK_CELL), z = (int)floor(p[2] / ECK_CELL);
+    int i;
+
+    for (i = eck.head[ECK_CellHash(x, y, z)]; i >= 0; i = eck.entNext[i]) {
+        const float* st;
+        vec3_t d;
+        float u, r2;
+
+        if (eck.entCell[0][i] != x || eck.entCell[1][i] != y || eck.entCell[2][i] != z)
+            continue;
+        st = eck.st + eck.entSt[i] * 9;
+        VectorSubtract(p, st, d);
+        u = DotProduct(d, st + 3);
+        if (u < st[6] - 1.0f || u > st[7] + 1.0f)
+            continue;
+        r2 = DotProduct(d, d) - u * u;
+        if (r2 <= st[8] * st[8])
+            return qtrue;
+    }
+    return qfalse;
+}
+
+// EC_PointInSolid on the kept copies (brushes that show)
+static qboolean ECK_PointInSolid(const vec3_t p) {
+    qboolean r;
+
+    ec.w = tr.world;
+    ec.nodes = eck.nodes;
+    ec.numNodes = eck.numNodes;
+    ec.leafs = eck.leafs;
+    ec.numLeafs = eck.numLeafs;
+    ec.leafBrushes = eck.leafBrushes;
+    ec.numLeafBrushes = eck.numLeafBrushes;
+    ec.brushes = eck.brushes;
+    ec.numBrushes = eck.numBrushes;
+    ec.sides = eck.sides;
+    ec.numBrushSides = eck.numBrushSides;
+    ec.brushSolid = eck.brushSolid;
+    r = EC_PointInSolid(p);
+    ec.nodes = NULL;
+    ec.numNodes = 0;
+    ec.brushSolid = NULL;
+    return r;
+}
+
+// r_edgeChipDebugPoint: the plain and chipped triangles of the surfaces near a point, as an OBJ
+static void EC_DumpNear(void) {
+    vec3_t c;
+    float r;
+    char* buf;
+    int size = 0, maxSize = 32 * 1024 * 1024, s, i, base = 1;
+    char name[MAX_QPATH];
+
+    if (sscanf(r_edgeChipDebugPoint->string, "%f %f %f %f", &c[0], &c[1], &c[2], &r) != 4)
+        return;
+    buf = malloc(maxSize);
+    if (!buf)
+        return;
+
+    for (s = 0; s < ec.w->numsurfaces && size < maxSize - 65536; s++) {
+        msurface_t* surf = &ec.w->surfaces[s];
+        srfBspSurface_t* cv = (srfBspSurface_t*)surf->data;
+        srfEdgeChip_t* chip = (srfEdgeChip_t*)surf->chipData;
+        int k;
+
+        if (!ec.surfOk[s])
+            continue;
+        for (k = 0; k < 3; k++) {
+            if (c[k] < surf->cullinfo.bounds[0][k] - r || c[k] > surf->cullinfo.bounds[1][k] + r)
+                break;
+        }
+        if (k < 3)
+            continue;
+
+        size += Com_sprintf(buf + size, maxSize - size, "g plain_%d\n", s);
+        for (i = 0; i < cv->numVerts && size < maxSize - 256; i++)
+            size += Com_sprintf(buf + size, maxSize - size, "v %.4f %.4f %.4f\n", cv->verts[i].xyz[0], cv->verts[i].xyz[1], cv->verts[i].xyz[2]);
+        for (i = 0; i + 2 < cv->numIndexes && size < maxSize - 256; i += 3)
+            size += Com_sprintf(buf + size, maxSize - size, "f %d %d %d\n", base + cv->indexes[i], base + cv->indexes[i + 1], base + cv->indexes[i + 2]);
+        base += cv->numVerts;
+
+        if (!chip)
+            continue;
+        {
+            int lo = 0x7fffffff, hi = -1;
+            for (i = 0; i < chip->numIndexes; i++) {
+                lo = MIN(lo, (int)ecv_indexes[chip->firstIndex + i]);
+                hi = MAX(hi, (int)ecv_indexes[chip->firstIndex + i]);
+            }
+            size += Com_sprintf(buf + size, maxSize - size, "g chip_%d\n", s);
+            for (i = lo; i <= hi && size < maxSize - 256; i++)
+                size += Com_sprintf(buf + size, maxSize - size, "v %.4f %.4f %.4f\n", ecv_verts[i].xyz[0], ecv_verts[i].xyz[1], ecv_verts[i].xyz[2]);
+            for (i = 0; i + 2 < chip->numIndexes && size < maxSize - 256; i += 3)
+                size += Com_sprintf(buf + size, maxSize - size, "f %d %d %d\n", base + ecv_indexes[chip->firstIndex + i] - lo,
+                                    base + ecv_indexes[chip->firstIndex + i + 1] - lo, base + ecv_indexes[chip->firstIndex + i + 2] - lo);
+            base += hi - lo + 1;
+        }
+    }
+
+    Com_sprintf(name, sizeof(name), "edgechip/%s_near.obj", ec.w->baseName);
+    ri.FS_WriteFile(name, buf, size);
+    ri.Printf(PRINT_ALL, "edgechip: wrote %s\n", name);
+    free(buf);
+}
+
 void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheader_t* header) {
     const dmodel_t* model;
     int startTime, i, b, e, s, numChipped = 0, addedTris = 0, origTris = 0;
+    int tEdges, tCut, tStrips, tFinish;
     long long numSides = 0;
     int numModels;
 
     ec_vao = NULL;
+    ECK_Free();
     if (!r_edgeChip->integer)
         return;
 
@@ -2464,9 +2861,15 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
     ec.numBSides = (int)numSides;
 
     EC_BuildSides();
+    tEdges = ri.Milliseconds();
     EC_FindCandidates();
     EC_FindEdges();
+    if (r_edgeChipDebug->integer & 2) {
+        EC_WriteCams();
+        EC_KeepForSweep();
+    }
 
+    tCut = ri.Milliseconds();
     // which bands touch which surface
     ec.surfFirstBand = malloc(sizeof(int) * (w->numsurfaces + 1));
     ec.surfNumBands = malloc(sizeof(int) * (w->numsurfaces + 1));
@@ -2555,6 +2958,7 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
         EC_PolysFree(&polys[1]);
     }
 
+    tStrips = ri.Milliseconds();
     // close the gaps
     if (ec.numSegs)
         qsort(ec.segs, ec.numSegs, sizeof(*ec.segs), EC_SegCmp);
@@ -2572,6 +2976,7 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
         EC_BuildStrip(edge, firstSeg, numSeg);
     }
 
+    tFinish = ri.Milliseconds();
     ecv_numVerts = ecv_numIndexes = 0;
     for (s = 0; s < w->numsurfaces; s++) {
         if (!ec.builds[s].numIndexes)
@@ -2582,10 +2987,16 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
             numChipped++;
     }
     EC_CreateVao();
+    if (r_edgeChipDebugPoint->string[0])
+        EC_DumpNear();
 
     ri.Printf(PRINT_ALL, "r_edgeChip %d: %d convex edges, %d open stretches (%d closed, %d against a plain face, %d not cut), %d surfaces chipped, %d -> %d triangles (+%d, chamfers %d), static buffer %.1f MB, %d ms\n",
               ec.level, ec.numEdgesFound, ec.numEdgesExposed, ec_stripsBuilt, ec_stripsPatched, ec_stripsSkipped, numChipped, origTris, origTris + addedTris, addedTris, ec_stripTris,
               (ecv_numVerts * sizeof(srfVert_t) + ecv_numIndexes * sizeof(unsigned)) / (1024.0f * 1024.0f), ri.Milliseconds() - startTime);
+
+    if (r_edgeChipDebug->integer & 1)
+        ri.Printf(PRINT_ALL, "edgechip: load times: sides %d ms, edges %d ms, faces %d ms, chamfers %d ms, buffer %d ms\n", tEdges - startTime, tCut - tEdges,
+                  tStrips - tCut, tFinish - tStrips, ri.Milliseconds() - tFinish);
 
     // free
     EC_FREE(ecv_verts);
@@ -2611,4 +3022,422 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
     EC_FREE(ec.bsides);
     EC_FREE(ec.brushFirstSide);
     EC_FREE(ec.brushSolid);
+}
+/*
+=============================================================================
+edgechip_sweep <cams file> [tag] [threshold] [natural]: a see-through check.  Every
+camera of the file is rendered three times (plain edges, chipped, plain
+again) with only the world in view, and the depth buffers are read back: a
+pixel where the chipped world is farther than the plain one by more than the
+threshold (default 16 units) while both plain renders agree shows something
+the plain wall hides.  With "natural" the chipped render chips only what
+r_edgeChipDistance asks for (neighbours drawn plain).  The counts go to
+edgechip/<map>_sweep_<tag>.txt.
+
+edgechip_view <x y z pitch yaw [fov]> | off: holds the view there (world only
+is not forced), for screenshots of what the sweep found.
+=============================================================================
+*/
+
+typedef struct {
+    vec3_t org;
+    vec3_t angles;
+    float fov;
+} ecCam_t;
+
+static struct {
+    ecCam_t* cams;
+    int numCams, cur, phase;
+    qboolean active;
+    float threshold;
+    char tag[64];
+    float* lin[3];
+    byte* mask;
+    int w, h, maxPixels, numMasks;
+    int camsSeeThrough, camsFarther, camsDone, camsSkipped;
+    long long pixels, holePixels;
+    char* report;
+    int reportLen, reportMax;
+    qboolean hold;
+    ecCam_t holdCam;
+} ecs;
+
+static void ECS_Report(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+static void ECS_Report(const char* fmt, ...) {
+    va_list ap;
+    int n;
+
+    if (ecs.reportLen + 512 > ecs.reportMax) {
+        int newMax = ecs.reportMax ? ecs.reportMax * 2 : 65536;
+        char* nr = malloc(newMax);
+        if (!nr)
+            return;
+        if (ecs.report) {
+            Com_Memcpy(nr, ecs.report, ecs.reportLen);
+            free(ecs.report);
+        }
+        ecs.report = nr;
+        ecs.reportMax = newMax;
+    }
+    va_start(ap, fmt);
+    n = Q_vsnprintf(ecs.report + ecs.reportLen, 511, fmt, ap);
+    va_end(ap);
+    if (n > 0)
+        ecs.reportLen += MIN(n, 510);
+}
+
+static void ECS_Stop(void) {
+    int i;
+
+    for (i = 0; i < 3; i++)
+        EC_FREE(ecs.lin[i]);
+    EC_FREE(ecs.mask);
+    EC_FREE(ecs.cams);
+    EC_FREE(ecs.report);
+    ecs.reportLen = ecs.reportMax = 0;
+    ecs.maxPixels = 0;
+    ecs.active = qfalse;
+}
+
+static void ECS_Finish(void) {
+    char name[MAX_QPATH];
+    const char* map = tr.world ? tr.world->baseName : "none";
+
+    ECS_Report("summary: %d cameras, %d skipped, %d with farther pixels (%lld), %d with holes through solid (%lld pixels), threshold %.1f%s\n",
+               ecs.camsDone, ecs.camsSkipped, ecs.camsFarther, ecs.pixels, ecs.camsSeeThrough, ecs.holePixels, ecs.threshold,
+               eck.valid ? "" : ", no solid data (r_edgeChipDebug 2 at load)");
+    ri.Printf(PRINT_ALL, "edgechip_sweep %s %s: %d cameras, %d skipped, %d with farther pixels (%lld), %d with holes through solid (%lld pixels)\n", map,
+              ecs.tag, ecs.camsDone, ecs.camsSkipped, ecs.camsFarther, ecs.pixels, ecs.camsSeeThrough, ecs.holePixels);
+    Com_sprintf(name, sizeof(name), "edgechip/%s_sweep_%s.txt", map, ecs.tag);
+    if (ecs.report)
+        ri.FS_WriteFile(name, ecs.report, ecs.reportLen);
+    ECS_Stop();
+}
+
+static void R_EdgeChipSweep_f(void) {
+    char* text = NULL;
+    const char* p;
+    int len, maxCams;
+
+    if (ri.Cmd_Argc() < 2) {
+        ri.Printf(PRINT_ALL, "usage: edgechip_sweep <cams file | stop> [tag] [threshold] [natural]\n");
+        return;
+    }
+    if (!Q_stricmp(ri.Cmd_Argv(1), "stop")) {
+        if (ecs.active)
+            ECS_Finish();
+        return;
+    }
+    if (!tr.world || !r_edgeChip->integer) {
+        ri.Printf(PRINT_ALL, "edgechip_sweep: needs a map and r_edgeChip\n");
+        return;
+    }
+
+    ECS_Stop();
+    len = ri.FS_ReadFile(ri.Cmd_Argv(1), (void**)&text);
+    if (len <= 0 || !text) {
+        ri.Printf(PRINT_ALL, "edgechip_sweep: can't read %s\n", ri.Cmd_Argv(1));
+        return;
+    }
+
+    maxCams = len / 12 + 1;
+    ecs.cams = malloc(sizeof(*ecs.cams) * maxCams);
+    ecs.numCams = 0;
+    p = text;
+    while (ecs.cams && *p && ecs.numCams < maxCams) {
+        ecCam_t* c = &ecs.cams[ecs.numCams];
+        char line[256];
+        int n = 0;
+
+        // one line at a time: no number is read across a line end
+        while (p[n] && p[n] != '\n' && n < (int)sizeof(line) - 1) {
+            line[n] = p[n];
+            n++;
+        }
+        line[n] = 0;
+        if (sscanf(line, "%f %f %f %f %f %f", &c->org[0], &c->org[1], &c->org[2], &c->angles[PITCH], &c->angles[YAW], &c->fov) == 6) {
+            c->angles[ROLL] = 0.0f;
+            ecs.numCams++;
+        }
+        while (*p && *p != '\n')
+            p++;
+        if (*p)
+            p++;
+    }
+    ri.FS_FreeFile(text);
+
+    if (!ecs.numCams) {
+        ECS_Stop();
+        ri.Printf(PRINT_ALL, "edgechip_sweep: no cameras in %s\n", ri.Cmd_Argv(1));
+        return;
+    }
+
+    Q_strncpyz(ecs.tag, ri.Cmd_Argc() > 2 ? ri.Cmd_Argv(2) : "run", sizeof(ecs.tag));
+    // the tag goes into a file name: letters, digits, '-' and '_' only
+    for (p = ecs.tag; *p; p++) {
+        if (!isalnum((unsigned char)*p) && *p != '-' && *p != '_')
+            ecs.tag[p - ecs.tag] = '_';
+    }
+    ecs.threshold = ri.Cmd_Argc() > 3 ? atof(ri.Cmd_Argv(3)) : 16.0f;
+    // natural: the chipped render chips what r_edgeChipDistance says (the plain one stays plain)
+    ecs_natural = ri.Cmd_Argc() > 4 && !Q_stricmp(ri.Cmd_Argv(4), "natural");
+    ecs.cur = ecs.phase = 0;
+    ecs.numMasks = 0;
+    ecs.camsSeeThrough = ecs.camsFarther = ecs.camsDone = ecs.camsSkipped = 0;
+    ecs.pixels = ecs.holePixels = 0;
+    ecs.active = qtrue;
+    ECS_Report("# edgechip_sweep %s, %d cameras, threshold %.1f\n# cam x y z pitch yaw fov fartherPixels maxExcess px py plainHit(x y z) chippedHit(x y z) holes holePixels hx hy holeSolidPoint(x y z)\n",
+               ri.Cmd_Argv(1), ecs.numCams, ecs.threshold);
+    ri.Printf(PRINT_ALL, "edgechip_sweep: %d cameras\n", ecs.numCams);
+}
+
+static void R_EdgeChipView_f(void) {
+    ecCam_t* c = &ecs.holdCam;
+
+    if (ri.Cmd_Argc() < 6) {
+        ecs.hold = qfalse;
+        return;
+    }
+    VectorSet(c->org, atof(ri.Cmd_Argv(1)), atof(ri.Cmd_Argv(2)), atof(ri.Cmd_Argv(3)));
+    VectorSet(c->angles, atof(ri.Cmd_Argv(4)), atof(ri.Cmd_Argv(5)), 0.0f);
+    c->fov = ri.Cmd_Argc() > 6 ? atof(ri.Cmd_Argv(6)) : 90.0f;
+    ecs.hold = qtrue;
+}
+
+static void ECS_SetView(refdef_t* fd, const ecCam_t* c) {
+    float fovX = Com_Clamp(10.0f, 150.0f, c->fov);
+    float x = fd->width / tan(fovX / 360.0f * M_PI);
+
+    VectorCopy(c->org, fd->vieworg);
+    AnglesToAxis(c->angles, fd->viewaxis);
+    fd->fov_x = fovX;
+    fd->fov_y = atan2(fd->height, x) * 360.0f / M_PI;
+    // the extra block (sun) sits after the caller's refdef: not in this copy
+    fd->rdflags &= ~(RDF_EXTRA | RDF_SUNLIGHT);
+}
+
+/*
+Front end, for each scene: the sweep's (or the held) view in a copy of the
+refdef.  Returns qtrue when the copy is to be used; *worldOnly then asks for
+the scene's entities, lights and polygons to be dropped.
+*/
+qboolean R_EdgeChipSweepView(const refdef_t* fd, refdef_t* out, qboolean* worldOnly) {
+    ecs_framePhase = -1;
+    *worldOnly = qfalse;
+    if (fd->rdflags & RDF_NOWORLDMODEL)
+        return qfalse;
+
+    if (ecs.active) {
+        if (!tr.world || ecs.cur >= ecs.numCams) {
+            ECS_Finish();
+            return qfalse;
+        }
+        *out = *fd;
+        ECS_SetView(out, &ecs.cams[ecs.cur]);
+        ecs_framePhase = ecs.phase;
+        *worldOnly = qtrue;
+        return qtrue;
+    }
+    if (ecs.hold) {
+        *out = *fd;
+        ECS_SetView(out, &ecs.holdCam);
+        return qtrue;
+    }
+    return qfalse;
+}
+
+/*
+A pixel where the chipped world is seen farther away is a hole when its ray,
+from the plain hit on, runs through solid that no chipped edge reaches: the
+chips' own notches (and the bit more they show around a corner) are not.
+*/
+static qboolean ECS_Hole(const vec3_t org, const vec3_t ray, float ta, float tc, vec3_t where) {
+    float t, end = MIN(tc, ta + 512.0f);
+    int open = 0;
+    qboolean wasSolid = qfalse;
+
+    for (t = MAX(ta - 1.0f, 0.0f); t < end; t += 0.5f) {
+        vec3_t p;
+
+        VectorMA(org, t, ray, p);
+        if (!ECK_PointInSolid(p)) {
+            if (wasSolid && ++open > 4)
+                return qfalse;  // out of the first solid run: the rest is open in both worlds
+            if (!wasSolid && t > ta + 2.0f)
+                return qfalse;  // the plain hit is not a brush face (sky, models): no chip there
+            continue;
+        }
+        wasSolid = qtrue;
+        open = 0;
+        if (!ECK_NearChip(p)) {
+            VectorCopy(p, where);
+            return qtrue;
+        }
+    }
+    return qfalse;
+}
+
+static void ECS_Compare(void) {
+    const ecCam_t* c = &ecs.cams[ecs.cur];
+    int x, y, count = 0, valid = 0, bx = 0, by = 0, holes = 0, stride, hx = -1, hy = -1;
+    float best = 0.0f;
+    float tx = tan(c->fov / 360.0f * M_PI);
+    float ty = tx * ecs.h / (float)ecs.w;
+    vec3_t axis[3], holeAt = {0, 0, 0};
+
+    AnglesToAxis(c->angles, axis);
+    Com_Memset(ecs.mask, 0, ecs.w * ecs.h);
+
+    for (y = 0; y < ecs.h; y++) {
+        for (x = 0; x < ecs.w; x++) {
+            int i = y * ecs.w + x;
+            float a = ecs.lin[0][i], b = ecs.lin[2][i], ch = ecs.lin[1][i];
+
+            if (fabs(a - b) > 0.25f + 0.002f * a)
+                continue;
+            valid++;
+            if (ch - a > ecs.threshold) {
+                ecs.mask[i] = 100;
+                count++;
+                if (ch - a > best) {
+                    best = ch - a;
+                    bx = x;
+                    by = y;
+                }
+            }
+        }
+    }
+
+    // the farther pixels, through solid or not (every pixel, or every other one when there are many)
+    stride = (count > 40000) ? 2 : 1;
+    if (count && eck.valid) {
+        for (y = 0; y < ecs.h; y += stride) {
+            for (x = 0; x < ecs.w; x += stride) {
+                int i = y * ecs.w + x;
+                float a = ecs.lin[0][i], b = ecs.lin[2][i], ch = ecs.lin[1][i];
+                vec3_t ray, where;
+                float len;
+
+                if (fabs(a - b) > 0.25f + 0.002f * a || ch - a <= ecs.threshold)
+                    continue;
+                VectorCopy(axis[0], ray);
+                VectorMA(ray, -(2.0f * (x + 0.5f) / ecs.w - 1.0f) * tx, axis[1], ray);
+                VectorMA(ray, (2.0f * (y + 0.5f) / ecs.h - 1.0f) * ty, axis[2], ray);
+                len = VectorNormalize(ray);
+                if (ECS_Hole(c->org, ray, a * len, ch * len, where)) {
+                    ecs.mask[i] = 255;
+                    holes += stride * stride;
+                    if (hx < 0) {
+                        hx = x;
+                        hy = y;
+                        VectorCopy(where, holeAt);
+                    }
+                }
+            }
+        }
+    }
+
+    ecs.camsDone++;
+    if (valid < ecs.w * ecs.h / 2)
+        ecs.camsSkipped++;
+    if (count) {
+        vec3_t ray, hitA, hitC;
+        float sx = (2.0f * (bx + 0.5f) / ecs.w - 1.0f) * tx;
+        float sy = (2.0f * (by + 0.5f) / ecs.h - 1.0f) * ty;
+
+        VectorCopy(axis[0], ray);
+        VectorMA(ray, -sx, axis[1], ray);
+        VectorMA(ray, sy, axis[2], ray);
+        VectorMA(c->org, ecs.lin[0][by * ecs.w + bx], ray, hitA);
+        VectorMA(c->org, ecs.lin[1][by * ecs.w + bx], ray, hitC);
+
+        ecs.camsFarther++;
+        ecs.pixels += count;
+        if (holes) {
+            ecs.camsSeeThrough++;
+            ecs.holePixels += holes;
+            // the first cameras with holes: a mask (255 hole, 100 farther, 0 same), top row first
+            if (ecs.numMasks < 60 && tr.world) {
+                int hdr, row;
+                char name[MAX_QPATH];
+                byte* pgm = malloc(ecs.w * ecs.h + 64);
+
+                if (pgm) {
+                    hdr = Com_sprintf((char*)pgm, 64, "P5\n%d %d\n255\n", ecs.w, ecs.h);
+                    for (row = 0; row < ecs.h; row++)
+                        Com_Memcpy(pgm + hdr + row * ecs.w, ecs.mask + (ecs.h - 1 - row) * ecs.w, ecs.w);
+                    Com_sprintf(name, sizeof(name), "edgechip/masks/%s_%s_%d.pgm", tr.world->baseName, ecs.tag, ecs.cur);
+                    ri.FS_WriteFile(name, pgm, hdr + ecs.w * ecs.h);
+                    free(pgm);
+                    ecs.numMasks++;
+                }
+            }
+        }
+        ECS_Report("%d %.2f %.2f %.2f %.2f %.2f %.0f %d %.1f %d %d %.1f %.1f %.1f %.1f %.1f %.1f holes %d %d %d %.1f %.1f %.1f\n", ecs.cur, c->org[0],
+                   c->org[1], c->org[2], c->angles[PITCH], c->angles[YAW], c->fov, count, best, bx, by, hitA[0], hitA[1], hitA[2], hitC[0], hitC[1],
+                   hitC[2], holes, hx, hy, holeAt[0], holeAt[1], holeAt[2]);
+    }
+}
+
+/*
+Back end, after the opaque world of the main view: reads its depth, as
+distances along the view axis.
+*/
+void RB_EdgeChipCapture(void) {
+    const viewParms_t* vp = &backEnd.viewParms;
+    FBO_t* fbo = glState.currentFBO;
+    float* lin;
+    int i, n, phase = ecs_framePhase;
+    float p10, p14;
+
+    if (phase < 0 || !ecs.active)
+        return;
+    if (vp->isPortal || (vp->flags & (VPF_SHADOWMAP | VPF_DEPTHSHADOW)) || (backEnd.refdef.rdflags & RDF_NOWORLDMODEL) || (vp->targetFbo && vp->targetFbo == tr.renderCubeFbo))
+        return;
+    ecs_framePhase = -1;
+
+    n = vp->viewportWidth * vp->viewportHeight;
+    if (n > ecs.maxPixels) {
+        for (i = 0; i < 3; i++) {
+            EC_FREE(ecs.lin[i]);
+            ecs.lin[i] = malloc(n * sizeof(float));
+        }
+        EC_FREE(ecs.mask);
+        ecs.mask = malloc(n + 32);
+        ecs.maxPixels = n;
+    }
+    if (!ecs.lin[0] || !ecs.lin[1] || !ecs.lin[2] || !ecs.mask) {
+        ECS_Stop();
+        return;
+    }
+    ecs.w = vp->viewportWidth;
+    ecs.h = vp->viewportHeight;
+    lin = ecs.lin[phase];
+
+    if (tr.msaaResolveFbo && fbo == tr.renderFbo) {
+        FBO_FastBlit(tr.renderFbo, NULL, tr.msaaResolveFbo, NULL, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+        FBO_Bind(tr.msaaResolveFbo);
+    }
+    qglReadPixels(vp->viewportX, vp->viewportY, ecs.w, ecs.h, GL_DEPTH_COMPONENT, GL_FLOAT, lin);
+    FBO_Bind(fbo);
+
+    // window depth to the distance along the view axis
+    p10 = vp->projectionMatrix[10];
+    p14 = vp->projectionMatrix[14];
+    for (i = 0; i < n; i++) {
+        float zn = 2.0f * lin[i] - 1.0f;
+        lin[i] = (fabs(zn + p10) > 1e-7f) ? p14 / (zn + p10) : vp->zFar;
+        if (lin[i] < 0.0f || lin[i] > vp->zFar)
+            lin[i] = vp->zFar;
+    }
+
+    if (phase < 2) {
+        ecs.phase++;
+        return;
+    }
+    ECS_Compare();
+    ecs.phase = 0;
+    ecs.cur++;
+    if (ecs.cur % 200 == 0)
+        ri.Printf(PRINT_ALL, "edgechip_sweep: %d / %d\n", ecs.cur, ecs.numCams);
 }

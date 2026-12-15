@@ -1518,6 +1518,8 @@ void RE_Shutdown(qboolean destroyWindow) {
     ri.Cmd_RemoveCommand("screenshotJPEG");
     ri.Cmd_RemoveCommand("screenshotPNG");
     ri.Cmd_RemoveCommand("gfxinfo");
+    ri.Cmd_RemoveCommand("edgechip_sweep");
+    ri.Cmd_RemoveCommand("edgechip_view");
     ri.Cmd_RemoveCommand("minimize");
     ri.Cmd_RemoveCommand("gfxmeminfo");
     ri.Cmd_RemoveCommand("exportCubemaps");
