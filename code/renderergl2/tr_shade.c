@@ -22,11 +22,17 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "tr_local.h"
 
 void R_DrawElements(int numIndexes, int firstIndex) {
-    if (tess.useCacheVao) {
-        VaoCache_DrawElements(numIndexes, firstIndex);
-    } else {
-        qglDrawElements(GL_TRIANGLES, numIndexes, GL_INDEX_TYPE, BUFFER_OFFSET(firstIndex * sizeof(glIndex_t)));
+    if (numIndexes > 0) {
+        if (tess.useCacheVao) {
+            VaoCache_DrawElements(numIndexes, firstIndex);
+        } else {
+            qglDrawElements(GL_TRIANGLES, numIndexes, GL_INDEX_TYPE, BUFFER_OFFSET(firstIndex * sizeof(glIndex_t)));
+        }
     }
+
+    // chipped world surfaces of this batch (r_edgeChip), from their static VAO
+    if (RB_EdgeChipPending())
+        RB_EdgeChipDraw();
 }
 
 shaderCommands_t tess;
@@ -102,6 +108,7 @@ void RB_BeginSurface(shader_t* shader, int fogNum, int cubemapIndex) {
     tess.currentStageIteratorFunc = state->optimalStageIteratorFunc;
     tess.useInternalVao = qtrue;
     tess.useCacheVao = qfalse;
+    RB_EdgeChipReset();
 
     tess.shaderTime = backEnd.refdef.floatTime - tess.shader->timeOffset;
     if (tess.shader->clampTime && tess.shaderTime >= tess.shader->clampTime) {
@@ -1454,7 +1461,7 @@ void RB_StageIteratorGeneric(void) {
 
     input = &tess;
 
-    if (!input->numVertexes || !input->numIndexes) {
+    if ((!input->numVertexes || !input->numIndexes) && !RB_EdgeChipPending()) {
         return;
     }
 
@@ -1549,7 +1556,7 @@ void RB_EndSurface(void) {
 
     input = &tess;
 
-    if (input->numIndexes == 0 || input->numVertexes == 0) {
+    if ((input->numIndexes == 0 || input->numVertexes == 0) && !RB_EdgeChipPending()) {
         return;
     }
 
@@ -1574,9 +1581,9 @@ void RB_EndSurface(void) {
     }
 
     backEnd.pc.c_shaders++;
-    backEnd.pc.c_vertexes += tess.numVertexes;
-    backEnd.pc.c_indexes += tess.numIndexes;
-    backEnd.pc.c_totalIndexes += tess.numIndexes * tess.numPasses;
+    backEnd.pc.c_vertexes += tess.numVertexes + RB_EdgeChipPendingVerts();
+    backEnd.pc.c_indexes += tess.numIndexes + RB_EdgeChipPendingIndexes();
+    backEnd.pc.c_totalIndexes += (tess.numIndexes + RB_EdgeChipPendingIndexes()) * tess.numPasses;
 
     tess.currentStageIteratorFunc();
 
@@ -1591,6 +1598,7 @@ void RB_EndSurface(void) {
     tess.firstIndex = 0;
     tess.useCacheVao = qfalse;
     tess.useInternalVao = qfalse;
+    RB_EdgeChipReset();
 
     GLimp_LogComment("----------\n");
 }

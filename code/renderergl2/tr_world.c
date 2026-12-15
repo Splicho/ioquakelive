@@ -249,6 +249,15 @@ static void R_AddWorldSurface(msurface_t* surf, int dlightBits, int pshadowBits)
         pshadowBits = (pshadowBits != 0);
     }
 
+    // shadow maps keep the plain surfaces: chips of a few units do not show in them
+    if (surf->chipData && !(tr.viewParms.flags & (VPF_SHADOWMAP | VPF_DEPTHSHADOW)) && R_EdgeChipNear(surf)) {
+        // the chipped copy (r_edgeChip) takes the light bits worked out above
+        ((srfEdgeChip_t*)surf->chipData)->dlightBits = ((srfBspSurface_t*)surf->data)->dlightBits;
+        ((srfEdgeChip_t*)surf->chipData)->pshadowBits = ((srfBspSurface_t*)surf->data)->pshadowBits;
+        R_AddDrawSurf(surf->chipData, surf->shader, surf->fogIndex, dlightBits, pshadowBits, surf->cubemapIndex);
+        return;
+    }
+
     R_AddDrawSurf(surf->data, surf->shader, surf->fogIndex, dlightBits, pshadowBits, surf->cubemapIndex);
 }
 

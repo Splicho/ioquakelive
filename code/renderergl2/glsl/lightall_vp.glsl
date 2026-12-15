@@ -18,7 +18,13 @@ attribute vec4 attr_BoneWeights;
 #endif
 
 #if defined(USE_LIGHT) && !defined(USE_LIGHT_VECTOR)
+  #if defined(USE_EDGECHIP)
+// w: darkening of the chamfers of r_edgeChip (tr_edgechip.c), 0 elsewhere
+attribute vec4 attr_LightDirection;
+varying float  var_EdgeShade;
+  #else
 attribute vec3 attr_LightDirection;
+  #endif
 #endif
 
 #if defined(USE_DELUXEMAP)
@@ -224,7 +230,7 @@ void main()
 #if defined(USE_LIGHT_VECTOR)
 	vec3 L = u_LightOrigin.xyz - (position * u_LightOrigin.w);
 #elif defined(USE_LIGHT) && !defined(USE_FAST_LIGHT)
-	vec3 L = attr_LightDirection;
+	vec3 L = attr_LightDirection.xyz;
   #if defined(USE_MODELMATRIX)
 	L = (u_ModelMatrix * vec4(L, 0.0)).xyz;
   #endif
@@ -235,6 +241,10 @@ void main()
 #endif
 
 	var_Color = u_VertColor * attr_Color + u_BaseColor;
+
+#if defined(USE_EDGECHIP) && defined(USE_LIGHT) && !defined(USE_LIGHT_VECTOR)
+	var_EdgeShade = 1.0 - attr_LightDirection.w;
+#endif
 
 #if defined(USE_LIGHT_VECTOR)
   #if defined(USE_FAST_LIGHT)

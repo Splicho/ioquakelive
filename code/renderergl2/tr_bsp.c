@@ -2427,6 +2427,8 @@ void RE_LoadWorldMap(const char* name) {
 
     R_CalcVertexLightDirs();
 
+    R_EdgeChipWorld(&s_worldData, fileBase, header);
+
     if (0) {
         world_t* w;
         uint8_t *primaryLightGrid, *data;

@@ -1035,6 +1035,8 @@ void GLSL_InitGPUShaders(void) {
             switch (lightType) {
                 case LIGHTDEF_USE_LIGHTMAP:
                     Q_strcat(extradefines, 1024, "#define USE_LIGHTMAP\n");
+                    if (r_edgeChip->integer)
+                        Q_strcat(extradefines, 1024, "#define USE_EDGECHIP\n");
                     if (r_deluxeMapping->integer && !fastLight)
                         Q_strcat(extradefines, 1024, "#define USE_DELUXEMAP\n");
                     attribs |= ATTR_LIGHTCOORD | ATTR_LIGHTDIRECTION;
