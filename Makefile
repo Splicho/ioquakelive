@@ -1196,9 +1196,12 @@ else
 endif
 
 .PHONY: git_version_header
+# Prefer python3: on Apple Silicon a bare `python` is often an Intel (x86_64)
+# Homebrew build that runs under Rosetta, and a wedged Rosetta daemon makes it
+# hang forever in this step. Override with `make PYTHON=...`.
+PYTHON ?= $(firstword $(shell command -v python3 2>/dev/null) $(shell command -v python 2>/dev/null) python3)
 git_version_header:
-	@python code/tools/make_git_version_header.py code/qcommon/git_version.h \
-	  || python3 code/tools/make_git_version_header.py code/qcommon/git_version.h
+	@$(PYTHON) code/tools/make_git_version_header.py code/qcommon/git_version.h
 
 targets: git_version_header makedirs
 	@echo ""
@@ -1445,6 +1448,7 @@ Q3R2OBJ = \
   $(B)/renderergl2/tr_image_tga.o \
   $(B)/renderergl2/tr_image_dds.o \
   $(B)/renderergl2/tr_init.o \
+  $(B)/renderergl2/tr_lava.o \
   $(B)/renderergl2/tr_light.o \
   $(B)/renderergl2/tr_main.o \
   $(B)/renderergl2/tr_marks.o \
@@ -1454,13 +1458,20 @@ Q3R2OBJ = \
   $(B)/renderergl2/tr_noise.o \
   $(B)/renderergl2/tr_postprocess.o \
   $(B)/renderergl2/tr_refract.o \
+  $(B)/renderergl2/tr_shockwave.o \
+  $(B)/renderergl2/tr_heathaze.o \
   $(B)/renderergl2/tr_qlpost.o \
   $(B)/renderergl2/tr_scene.o \
   $(B)/renderergl2/tr_shade.o \
   $(B)/renderergl2/tr_shade_calc.o \
   $(B)/renderergl2/tr_shader.o \
   $(B)/renderergl2/tr_shadows.o \
+  $(B)/renderergl2/tr_smoke.o \
+  $(B)/renderergl2/tr_fluid.o \
   $(B)/renderergl2/tr_sky.o \
+  $(B)/renderergl2/tr_ssr.o \
+  $(B)/renderergl2/tr_ao.o \
+  $(B)/renderergl2/tr_sunshafts.o \
   $(B)/renderergl2/tr_surface.o \
   $(B)/renderergl2/tr_vbo.o \
   $(B)/renderergl2/tr_world.o \
@@ -1483,6 +1494,11 @@ Q3R2STRINGOBJ = \
   $(B)/renderergl2/glsl/down4x_fp.o \
   $(B)/renderergl2/glsl/down4x_vp.o \
   $(B)/renderergl2/glsl/film_fp.o \
+  $(B)/renderergl2/glsl/lava_common.o \
+  $(B)/renderergl2/glsl/lava_fp.o \
+  $(B)/renderergl2/glsl/lava_sim_fp.o \
+  $(B)/renderergl2/glsl/lava_sim_vp.o \
+  $(B)/renderergl2/glsl/lava_vp.o \
   $(B)/renderergl2/glsl/fogpass_fp.o \
   $(B)/renderergl2/glsl/fogpass_vp.o \
   $(B)/renderergl2/glsl/generic_fp.o \
@@ -1495,7 +1511,32 @@ Q3R2STRINGOBJ = \
   $(B)/renderergl2/glsl/shadowfill_vp.o \
   $(B)/renderergl2/glsl/shadowmask_fp.o \
   $(B)/renderergl2/glsl/shadowmask_vp.o \
+  $(B)/renderergl2/glsl/fluid_common_fp.o \
+  $(B)/renderergl2/glsl/fluid_composite_fp.o \
+  $(B)/renderergl2/glsl/fluid_drop_fp.o \
+  $(B)/renderergl2/glsl/fluid_drop_vp.o \
+  $(B)/renderergl2/glsl/fluid_mist_fp.o \
+  $(B)/renderergl2/glsl/fluid_mist_vp.o \
+  $(B)/renderergl2/glsl/fluid_smooth_fp.o \
+  $(B)/renderergl2/glsl/fluid_stain_fp.o \
+  $(B)/renderergl2/glsl/fluid_wet_fp.o \
+  $(B)/renderergl2/glsl/fluid_wet_vp.o \
+  $(B)/renderergl2/glsl/smoke_composite_fp.o \
+  $(B)/renderergl2/glsl/smoke_fullscreen_vp.o \
+  $(B)/renderergl2/glsl/smoke_march_fp.o \
+  $(B)/renderergl2/glsl/smoke_particle_fp.o \
+  $(B)/renderergl2/glsl/smoke_particle_vp.o \
+  $(B)/renderergl2/glsl/smoke_sim_cp.o \
   $(B)/renderergl2/glsl/ssao_fp.o \
+  $(B)/renderergl2/glsl/ssr_fp.o \
+  $(B)/renderergl2/glsl/ao_fp.o \
+  $(B)/renderergl2/glsl/ao_vp.o \
+  $(B)/renderergl2/glsl/ssr_vp.o \
+  $(B)/renderergl2/glsl/ssrgbuffer_fp.o \
+  $(B)/renderergl2/glsl/ssrgbuffer_vp.o \
+  $(B)/renderergl2/glsl/sunshafts_march_fp.o \
+  $(B)/renderergl2/glsl/sunshafts_post_fp.o \
+  $(B)/renderergl2/glsl/sunshafts_vp.o \
   $(B)/renderergl2/glsl/ssao_vp.o \
   $(B)/renderergl2/glsl/texturecolor_fp.o \
   $(B)/renderergl2/glsl/texturecolor_vp.o \
@@ -1503,6 +1544,9 @@ Q3R2STRINGOBJ = \
   $(B)/renderergl2/glsl/tonemap_vp.o \
   $(B)/renderergl2/glsl/qlpost_vp.o \
   $(B)/renderergl2/glsl/refract_fp.o \
+  $(B)/renderergl2/glsl/shockwave_fp.o \
+  $(B)/renderergl2/glsl/heathaze_fp.o \
+  $(B)/renderergl2/glsl/lavasmoke_fp.o \
   $(B)/renderergl2/glsl/qlcolorcorrect_fp.o \
   $(B)/renderergl2/glsl/qlbrightpass_fp.o \
   $(B)/renderergl2/glsl/qlblur_fp.o \
@@ -1938,13 +1982,23 @@ Q3CGOBJ_ = \
   $(B)/$(BASEGAME)/cgame/cg_hudedit.o \
   $(B)/$(BASEGAME)/cgame/cg_draw.o \
   $(B)/$(BASEGAME)/cgame/cg_drawtools.o \
+  $(B)/$(BASEGAME)/cgame/cg_demolog.o \
+  $(B)/$(BASEGAME)/cgame/cg_director.o \
   $(B)/$(BASEGAME)/cgame/cg_effects.o \
+  $(B)/$(BASEGAME)/cgame/cg_gorestain.o \
+  $(B)/$(BASEGAME)/cgame/cg_gorefluid.o \
+  $(B)/$(BASEGAME)/cgame/cg_shockwave.o \
+  $(B)/$(BASEGAME)/cgame/cg_lightfx.o \
+  $(B)/$(BASEGAME)/cgame/cg_eventfx.o \
   $(B)/$(BASEGAME)/cgame/cg_ents.o \
   $(B)/$(BASEGAME)/cgame/cg_event.o \
   $(B)/$(BASEGAME)/cgame/cg_info.o \
   $(B)/$(BASEGAME)/cgame/cg_localents.o \
   $(B)/$(BASEGAME)/cgame/cg_marks.o \
   $(B)/$(BASEGAME)/cgame/cg_particles.o \
+  $(B)/$(BASEGAME)/cgame/cg_smoke.o \
+  $(B)/$(BASEGAME)/cgame/cg_ambient.o \
+  $(B)/$(BASEGAME)/cgame/cg_lavafx.o \
   $(B)/$(BASEGAME)/cgame/cg_players.o \
   $(B)/$(BASEGAME)/cgame/cg_playerstate.o \
   $(B)/$(BASEGAME)/cgame/cg_predict.o \

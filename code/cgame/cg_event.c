@@ -240,6 +240,21 @@ static void CG_Obituary(entityState_t* ent) {
         cg.killerName[0] = 0;
     }
 
+    /* Tooling: one line per kill, to find action in demos from a script. */
+    if (cg.demoPlayback && (int)trap_Cvar_VariableValue("cg_demoKillLog")) {
+        centity_t* t = &cg_entities[target];
+        centity_t* a = (attacker >= 0 && attacker < MAX_CLIENTS) ? &cg_entities[attacker] : t;
+        int air = target == cg.snap->ps.clientNum ? cg.snap->ps.groundEntityNum == ENTITYNUM_NONE
+                                                  : t->currentState.groundEntityNum == ENTITYNUM_NONE;
+
+        CG_Printf("KILLLOG pos=%d target=%d attacker=%d mod=%d air=%d pov=%d tpos=%.0f,%.0f,%.0f apos=%.0f,%.0f,%.0f "
+                  "vpos=%.0f,%.0f,%.0f vyaw=%.0f\n",
+                  (int)trap_Cvar_VariableValue("cl_demoPos"), target, attacker, mod, air, cg.snap->ps.clientNum,
+                  t->lerpOrigin[0], t->lerpOrigin[1], t->lerpOrigin[2], a->lerpOrigin[0], a->lerpOrigin[1],
+                  a->lerpOrigin[2], cg.refdef.vieworg[0], cg.refdef.vieworg[1], cg.refdef.vieworg[2],
+                  cg.refdefViewAngles[YAW]);
+    }
+
     if (cg_drawDeadFriendTime.value != 0.0f && cgs.gametype >= GT_TEAM &&
         cg.snap->ps.persistant[PERS_TEAM] == cgs.clientinfo[target].team && target != cg.clientNum &&
         cgs.gametype != GT_RR && cgs.gametype != GT_FREEZE) {
@@ -809,6 +824,8 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
         return;
     }
 
+    CG_DemoLogEvent(cent, event, position);
+
     clientNum = es->clientNum;
     if (clientNum < 0 || clientNum >= MAX_CLIENTS) {
         clientNum = 0;
@@ -883,6 +900,7 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
             if (CG_FX_RunScript(EffectScripts.jumpPad, cent, cent->lerpOrigin, NULL, NULL)) {
                 break;
             }
+            CG_EventFxJumpPad(cent);
             {
                 vec3_t up = {0, 0, 1};
 
@@ -1141,6 +1159,7 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
             if (CG_FX_RunScript(EffectScripts.playerTeleportIn, cent, position, NULL, NULL)) {
                 break;
             }
+            CG_EventFxTeleport(es->clientNum, position, qfalse);
             trap_S_StartSound(NULL, es->number, CHAN_AUTO, cgs.media.teleInSound);
             CG_SpawnEffect(position);
             break;
@@ -1150,6 +1169,7 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
             if (CG_FX_RunScript(EffectScripts.playerTeleportOut, cent, position, NULL, NULL)) {
                 break;
             }
+            CG_EventFxTeleport(es->clientNum, position, qtrue);
             trap_S_StartSound(NULL, es->number, CHAN_AUTO, cgs.media.teleOutSound);
             CG_SpawnEffect(position);
             break;
@@ -1227,18 +1247,21 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
             DEBUGNAME("EV_MISSILE_HIT");
             ByteToDir(es->eventParm, dir);
             CG_MissileHitPlayer(es->weapon, position, dir, es->otherEntityNum);
+            CG_ShockwaveImpact(es->weapon, position, dir);
             break;
 
         case EV_MISSILE_MISS:
             DEBUGNAME("EV_MISSILE_MISS");
             ByteToDir(es->eventParm, dir);
             CG_MissileHitWall(es->weapon, 0, position, dir, IMPACTSOUND_DEFAULT);
+            CG_ShockwaveImpact(es->weapon, position, dir);
             break;
 
         case EV_MISSILE_MISS_METAL:
             DEBUGNAME("EV_MISSILE_MISS_METAL");
             ByteToDir(es->eventParm, dir);
             CG_MissileHitWall(es->weapon, 0, position, dir, IMPACTSOUND_METAL);
+            CG_ShockwaveImpact(es->weapon, position, dir);
             break;
 
         case EV_RAILTRAIL:
@@ -1257,6 +1280,7 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
             if (es->eventParm != 255) {
                 ByteToDir(es->eventParm, dir);
                 CG_MissileHitWall(es->weapon, es->clientNum, es->pos.trBase, dir, IMPACTSOUND_DEFAULT);
+                CG_ShockwaveImpact(WP_RAILGUN, es->pos.trBase, dir);
             }
             break;
 
@@ -1601,6 +1625,7 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
         case EV_PAIN:
             DEBUGNAME("EV_PAIN");
             CG_PainEvent(cent, es->eventParm);
+            CG_EventFxPain(cent);
             break;
 
         case EV_DEATH1:
@@ -1661,7 +1686,7 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
                 break;
             }
             if (!(es->eFlags & EF_KAMIKAZE)) {
-                if (CG_Q3GibsEnabled()) {
+                if (CG_Q3GibsEnabled() || (CG_GoreActive() && cgs.media.gibSound)) {
                     trap_S_StartSound(NULL, es->number, CHAN_BODY,
                                       cgs.media.gibSound);
                 } else {
@@ -1674,6 +1699,9 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
                 VectorSet(dir, 0, 0, 1);
             } else {
                 dir[2] += 0.6f;
+            }
+            if (CG_GoreGibPlayer(cent, dir)) {
+                break;
             }
             CG_GibPlayer(cent->lerpOrigin, dir);
             break;
@@ -1732,6 +1760,7 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
             DEBUGNAME("EV_MISSILE_MISS_DMGTHROUGH");
             ByteToDir(es->eventParm, dir);
             CG_MissileHitWall_DmgThrough(position, dir, es->weapon);
+            CG_ShockwaveImpact(es->weapon, position, dir);
             break;
         case EV_THAW_PLAYER:
             DEBUGNAME("EV_THAW_PLAYER");

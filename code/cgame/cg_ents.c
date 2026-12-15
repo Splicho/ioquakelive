@@ -890,7 +890,7 @@ static void CG_Missile(centity_t* cent) {
     if (weapon->missileTrailFunc) {
         weapon->missileTrailFunc(cent, weapon);
     }
-    if (weapon->missileDlight) {
+    if (weapon->missileDlight && !CG_LightFxMissile(cent->lerpOrigin, weapon->missileDlight, weapon->missileDlightColor)) {
         CG_AddEffectLight(cent->lerpOrigin, weapon->missileDlight,
                                weapon->missileDlightColor[0], weapon->missileDlightColor[1], weapon->missileDlightColor[2]);
     }
@@ -1247,6 +1247,20 @@ static void CG_CalcEntityLerpPositions(centity_t* cent) {
         CG_AdjustPositionForMover(cent->lerpOrigin, cent->currentState.groundEntityNum,
                                   cg.snap->serverTime, cg.time, cent->lerpOrigin, cent->lerpAngles, cent->lerpAngles);
     }
+}
+
+/*
+Tooling: where an entity is drawn this frame, for the demo camera director,
+which places the camera before the packet entities are added.
+*/
+void CG_DirectorLerpEntity(centity_t* cent) {
+    if (cg.nextSnap && cg.nextSnap->serverTime != cg.snap->serverTime) {
+        cg.frameInterpolation = ((float)(cg.time - cg.snap->serverTime) + cg.timeFraction) /
+                                (cg.nextSnap->serverTime - cg.snap->serverTime);
+    } else {
+        cg.frameInterpolation = 0;
+    }
+    CG_CalcEntityLerpPositions(cent);
 }
 
 static void CG_TeamBase(centity_t* cent) {

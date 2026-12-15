@@ -129,6 +129,7 @@ cvar_t* r_deluxeMapping;
 cvar_t* r_parallaxMapping;
 cvar_t* r_parallaxMapOffset;
 cvar_t* r_parallaxMapShadows;
+cvar_t* r_parallaxGrazing;
 cvar_t* r_cubeMapping;
 cvar_t* r_cubemapSize;
 cvar_t* r_deluxeSpecular;
@@ -1110,11 +1111,11 @@ qboolean R_EffectActive(const cvar_t* cv) {
 }
 
 /*
-The film look, depth of field and water refraction each rewrite the finished
-scene, which takes an off screen render target and a scratch copy of it.
+The film look, depth of field, water refraction, shock waves and heat haze each rewrite the
+finished scene, which takes an off screen render target and a scratch copy of it.
 */
 qboolean R_ScenePassWanted(void) {
-    return r_film->integer || r_dof->integer || r_waterRefraction->integer;
+    return r_film->integer || r_dof->integer || r_waterRefraction->integer || r_shockwave->integer || r_heatHaze->integer || r_ao->integer;
 }
 
 void R_Register(void) {
@@ -1192,6 +1193,7 @@ void R_Register(void) {
 
     r_depthPrepass = ri.Cvar_Get("r_depthPrepass", "0", CVAR_ARCHIVE);
     r_ssao = ri.Cvar_Get("r_ssao", "0", CVAR_LATCH | CVAR_ARCHIVE);
+    R_AoInit();
 
     r_normalMapping = ri.Cvar_Get("r_normalMapping", "0", CVAR_ARCHIVE | CVAR_LATCH);
     r_specularMapping = ri.Cvar_Get("r_specularMapping", "0", CVAR_ARCHIVE | CVAR_LATCH);
@@ -1199,6 +1201,8 @@ void R_Register(void) {
     r_parallaxMapping = ri.Cvar_Get("r_parallaxMapping", "0", CVAR_ARCHIVE | CVAR_LATCH);
     r_parallaxMapOffset = ri.Cvar_Get("r_parallaxMapOffset", "0", CVAR_ARCHIVE | CVAR_LATCH);
     r_parallaxMapShadows = ri.Cvar_Get("r_parallaxMapShadows", "0", CVAR_ARCHIVE | CVAR_LATCH);
+    r_parallaxGrazing = ri.Cvar_Get("r_parallaxGrazing", "0", CVAR_ARCHIVE | CVAR_LATCH);
+    ri.Cvar_SetDescription(r_parallaxGrazing, "Fades parallax mapping out at grazing view angles, where it smears.\n0 off (stock behaviour); e.g. 0.35 = full depth only when looking at the surface more steeply than ~20 degrees.");
     r_cubeMapping = ri.Cvar_Get("r_cubeMapping", "0", CVAR_ARCHIVE | CVAR_LATCH);
     r_cubemapSize = ri.Cvar_Get("r_cubemapSize", "128", CVAR_ARCHIVE | CVAR_LATCH);
     r_deluxeSpecular = ri.Cvar_Get("r_deluxeSpecular", "0.3", CVAR_ARCHIVE | CVAR_LATCH);
@@ -1452,6 +1456,14 @@ void R_Init(void) {
     R_FilmInit();
     R_DofInit();
     R_WaterRefractionInit();
+    R_SmokeInit();
+    R_FluidInit();
+    R_MarkInit();
+    R_ShockwaveInit();
+    R_HeatHazeInit();
+    R_SunShaftsInit();
+    R_SsrInit();
+    R_LavaInit();
 
     R_QLPostInit();
 
@@ -1461,6 +1473,8 @@ void R_Init(void) {
         FBO_Init();
 
     GLSL_InitGPUShaders();
+
+    R_AoStartup();
 
     R_InitVaos();
 
@@ -1498,10 +1512,20 @@ void RE_Shutdown(qboolean destroyWindow) {
     ri.Cmd_RemoveCommand("minimize");
     ri.Cmd_RemoveCommand("gfxmeminfo");
     ri.Cmd_RemoveCommand("exportCubemaps");
+    ri.Cmd_RemoveCommand("filmLutReload");
 
     if (tr.registered) {
         R_IssuePendingRenderCommands();
+        R_FluidShutdown();
+        R_SmokeShutdown();
+        R_MarkShutdown();
         R_ShutDownQueries();
+        R_ShockwaveShutdown();
+        R_HeatHazeShutdown();
+        R_SunShaftsShutdown();
+        R_SsrShutdown();
+        R_LavaShutdown();
+        R_AoShutdown();
         if (glRefConfig.framebufferObject)
             FBO_Shutdown();
         R_DeleteTextures();

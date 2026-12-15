@@ -255,6 +255,8 @@ void RE_BeginFrame(stereoFrame_t stereoFrame) {
     tr.frameCount++;
     tr.frameSceneNum = 0;
 
+    R_FilmUpdateLut();
+
     if (r_measureOverdraw->integer) {
         if (qglesMajorVersion >= 1 && !glRefConfig.readStencil) {
             ri.Printf(PRINT_WARNING, "OpenGL ES needs GL_NV_read_stencil to read stencil bits to measure overdraw\n");

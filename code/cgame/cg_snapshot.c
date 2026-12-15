@@ -196,6 +196,8 @@ static void CG_TransitionSnapshot(void) {
         CG_ReloadOtherClients();
         CG_LoadDeferredPlayers();
     }
+
+    CG_DemoLogSnapshot();
 }
 
 static void CG_SetNextSnap(snapshot_t* snap) {

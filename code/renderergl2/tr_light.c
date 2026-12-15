@@ -288,16 +288,25 @@ void R_SetupEntityLighting(const trRefdef_t* refdef, trRefEntity_t* ent) {
     d = VectorLength(ent->directedLight);
     VectorScale(ent->lightDir, d, lightDir);
 
+    // Dynamic lights reach as far as their radius, as on the world (the
+    // attenuation of lightall_fp.glsl): the 1 / d^2 falls to 0 at the radius
+    // instead of lighting models from across the map.
     for (i = 0; i < refdef->num_dlights; i++) {
         dl = &refdef->dlights[i];
         VectorSubtract(dl->origin, lightOrigin, dir);
         d = VectorNormalize(dir);
+        if (d >= dl->radius) {
+            continue;
+        }
 
         power = DLIGHT_AT_RADIUS * (dl->radius * dl->radius);
         if (d < DLIGHT_MINIMUM_RADIUS) {
             d = DLIGHT_MINIMUM_RADIUS;
         }
-        d = power / (d * d);
+        d = power / (d * d) - DLIGHT_AT_RADIUS;
+        if (d <= 0.0f) {
+            continue;
+        }
 
         VectorMA(ent->directedLight, d, dl->color, ent->directedLight);
         VectorMA(lightDir, d, dir, lightDir);

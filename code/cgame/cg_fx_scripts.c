@@ -607,6 +607,24 @@ static const char *PrintShort (const char *s, int len)
  * both source position and filename mode (slashes/minus signs tokenize differently).
  * Own token strings here so reloads do not leak into the UI string pool.
  */
+#define FX_MAX_EXTRA_RANGES 4
+static const char *fxExtraBegin[FX_MAX_EXTRA_RANGES], *fxExtraEnd[FX_MAX_EXTRA_RANGES];
+
+/* Each buffer (ambient particles, event effects) registers its own range;
+   calling again with the same begin updates it. */
+void CG_FX_SetExtraScriptRange (const char *begin, const char *end)
+{
+	int i;
+
+	for (i = 0; i < FX_MAX_EXTRA_RANGES; i++) {
+		if (fxExtraBegin[i] == begin || !fxExtraBegin[i]) {
+			fxExtraBegin[i] = begin;
+			fxExtraEnd[i] = end;
+			return;
+		}
+	}
+}
+
 static const char *CG_GetFxTokenExt (const char *inputString, char *token,
                                    qboolean isFilename, qboolean *newLine,
                                    int *tokenId, float *tokenValue)
@@ -627,6 +645,13 @@ static const char *CG_GetFxTokenExt (const char *inputString, char *token,
         return NULL;
     }
     canCompile = address >= begin && address < end;
+    for (i = 0; !canCompile && i < FX_MAX_EXTRA_RANGES && fxExtraBegin[i]; i++) {
+        if (address >= (uintptr_t)fxExtraBegin[i] && address < (uintptr_t)fxExtraEnd[i]) {
+            // Ambient and event scripts: the cache is keyed by address, any base will do.
+            begin = (uintptr_t)fxExtraBegin[i];
+            canCompile = qtrue;
+        }
+    }
     if (canCompile) {
         uintptr_t offset = address - begin;
         bucket = (unsigned int)((offset ^ (offset >> 12) ^ (unsigned int)isFilename)
@@ -3976,6 +4001,179 @@ static void CG_FX_LoopSound (void)
 	}
 }
 
+/*
+particle [{ settings }]
+
+Hands the current script state to the native particle pool (cg_ambient.c):
+origin, velocity, color, alpha, size and shader set the particle at birth,
+the optional block the rest. Cheap enough for hundreds of particles a second,
+since only the birth runs the script.
+*/
+static qboolean CG_FX_ParticleValue (const char **script, float *v)
+{
+	int err = 0;
+
+	*script = CG_Q3mmeMath(*script, v, &err);
+	if (err) {
+		Com_Printf("^1particle: math error\n");
+		return qfalse;
+	}
+	return qtrue;
+}
+
+static const char *CG_FX_Particle (const char *script)
+{
+	static const struct {
+		const char *name;
+		size_t offset;
+	} settings[] = {
+		{ "endred", offsetof(fxParticleDef_t, endColor[0]) },
+		{ "endgreen", offsetof(fxParticleDef_t, endColor[1]) },
+		{ "endblue", offsetof(fxParticleDef_t, endColor[2]) },
+		{ "endalpha", offsetof(fxParticleDef_t, endColor[3]) },
+		{ "endsize", offsetof(fxParticleDef_t, endSize) },
+		{ "glow", offsetof(fxParticleDef_t, glow) },
+		{ "endglow", offsetof(fxParticleDef_t, endGlow) },
+		{ "life", offsetof(fxParticleDef_t, life) },
+		{ "fadein", offsetof(fxParticleDef_t, fadeIn) },
+		{ "fadeout", offsetof(fxParticleDef_t, fadeOut) },
+		{ "alphacurve", offsetof(fxParticleDef_t, alphaCurve) },
+		{ "gravity", offsetof(fxParticleDef_t, gravity) },
+		{ "drag", offsetof(fxParticleDef_t, drag) },
+		{ "turbulence", offsetof(fxParticleDef_t, turbulence) },
+		{ "turbulencefreq", offsetof(fxParticleDef_t, turbulenceFreq) },
+		{ "turbulencez", offsetof(fxParticleDef_t, turbulenceZ) },
+		{ "drift", offsetof(fxParticleDef_t, drift) },
+		{ "driftfreq", offsetof(fxParticleDef_t, driftFreq) },
+		{ "breeze", offsetof(fxParticleDef_t, breeze) },
+		{ "flicker", offsetof(fxParticleDef_t, flicker) },
+		{ "flickerfreq", offsetof(fxParticleDef_t, flickerFreq) },
+		{ "twinkle", offsetof(fxParticleDef_t, twinkle) },
+		{ "twinklefreq", offsetof(fxParticleDef_t, twinkleFreq) },
+		{ "stretch", offsetof(fxParticleDef_t, stretch) },
+		{ "minpixels", offsetof(fxParticleDef_t, minPixels) },
+		{ "minpixelsdim", offsetof(fxParticleDef_t, minPixelsDim) },
+		{ "rate", offsetof(fxParticleDef_t, rate) },
+		{ "collide", offsetof(fxParticleDef_t, collide) },
+		{ "swirl", offsetof(fxParticleDef_t, swirl) },
+		{ "spin", offsetof(fxParticleDef_t, spin) },
+		{ "lit", offsetof(fxParticleDef_t, lit) },
+		{ "flat", offsetof(fxParticleDef_t, flat) },
+		{ "school", offsetof(fxParticleDef_t, school) },
+		{ "flee", offsetof(fxParticleDef_t, flee) },
+		{ "tumble", offsetof(fxParticleDef_t, tumble) },
+		{ "flake", offsetof(fxParticleDef_t, flake) },
+		{ "curl", offsetof(fxParticleDef_t, curl) },
+		{ "cool", offsetof(fxParticleDef_t, cool) },
+	};
+	fxParticleDef_t def;
+	char token[MAX_QPATH];
+	qboolean newLine;
+	int tokenId, i;
+	const char *p;
+	qboolean haveEndColor = qfalse, haveEndAlpha = qfalse, haveEndSize = qfalse, haveEndGlow = qfalse;
+
+	memset(&def, 0, sizeof(def));
+	Q_strncpyz(def.shader, ScriptVars.shader, sizeof(def.shader));
+	VectorCopy(ScriptVars.origin, def.origin);
+	VectorCopy(ScriptVars.velocity, def.velocity);
+	Vector4Copy(ScriptVars.color, def.color);
+	def.size = ScriptVars.size;
+	def.glow = 1.0f;
+	def.life = 1.0f;
+	def.alphaCurve = 1.0f;
+	def.turbulenceFreq = 1.0f;
+	def.driftFreq = 1.0f;
+	def.flickerFreq = 10.0f;
+	def.twinkleFreq = 1.0f;
+	def.minPixels = 1.0f;
+	def.minPixelsDim = 2.0f;
+	def.rate = 1.0f;
+	def.collide = 1.0f;
+
+	p = script;
+	while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') {
+		p++;
+	}
+	if (*p == '{') {
+		script = p + 1;
+		while (1) {
+			float *dst = NULL;
+
+			script = CG_GetFxToken(script, token, qfalse, &newLine, &tokenId);
+			if (!script || (!token[0] && !script[0])) {
+				Com_Printf("^1particle: missing '}'\n");
+				return NULL;
+			}
+			if (!token[0]) {
+				continue;
+			}
+			if (token[0] == '}') {
+				break;
+			}
+			if (!Q_stricmp(token, "endcolor")) {
+				for (i = 0; i < 3; i++) {
+					script = CG_GetFxToken(script, token, qfalse, &newLine, &tokenId);
+					def.endColor[i] = atof(token);
+				}
+				haveEndColor = qtrue;
+				continue;
+			}
+			if (!Q_stricmp(token, "shader")) {
+				script = CG_GetFxToken(script, def.shader, qtrue, &newLine, &tokenId);
+				continue;
+			}
+			for (i = 0; i < ARRAY_LEN(settings); i++) {
+				if (!Q_stricmp(token, settings[i].name)) {
+					dst = (float *)((byte *)&def + settings[i].offset);
+					break;
+				}
+			}
+			if (!dst) {
+				float ignored;
+				Com_Printf("^3particle: unknown setting '%s'\n", token);
+				if (!CG_FX_ParticleValue(&script, &ignored)) {
+					return NULL;
+				}
+				continue;
+			}
+			if (!CG_FX_ParticleValue(&script, dst)) {
+				return NULL;
+			}
+			if (i < 3) {
+				haveEndColor = qtrue;
+			} else if (i == 3) {
+				haveEndAlpha = qtrue;
+			} else if (i == 4) {
+				haveEndSize = qtrue;
+			} else if (i == 6) {
+				haveEndGlow = qtrue;
+			}
+		}
+	}
+
+	if (!haveEndColor) {
+		VectorCopy(def.color, def.endColor);
+	}
+	if (!haveEndAlpha) {
+		def.endColor[3] = def.color[3];
+	}
+	if (!haveEndSize) {
+		def.endSize = def.size;
+	}
+	if (!haveEndGlow) {
+		def.endGlow = def.glow;
+	}
+
+	// Like the other render commands: nothing while an emitter block is
+	// only being parsed or replayed.
+	if (ScriptJustParsing || (EmitterScript && !PlainScript)) {
+		return script;
+	}
+	CG_AmbientParticle(&def);
+	return script;
+}
+
 static const char *CG_ParseRenderTokens (const char *script)
 {
     char token[MAX_QPATH];
@@ -5717,7 +5915,7 @@ qboolean CG_RunQ3mmeScript (const char *script, const char *emitterEnd)
 			if (parsingEmitterScriptLevel == 0) {
 			if (cg.time - ScriptVars.lastIntervalTime >= (f * 1000.0)) {
 				if (DebugInterval) {
-					Com_Printf("^3interval %f  client %d  cgtime %f\n", cg.time - ScriptVars.lastIntervalTime, ScriptVars.clientNum, cg.time);
+					Com_Printf("^3interval %f  client %d  cgtime %d\n", cg.time - ScriptVars.lastIntervalTime, ScriptVars.clientNum, cg.time);
 				}
                 runBlock = qtrue;
             }
@@ -5756,7 +5954,7 @@ qboolean CG_RunQ3mmeScript (const char *script, const char *emitterEnd)
 						//break;
 					}
 					if (DebugInterval) {
-						Com_Printf("  count: %d  %f < %f  f:%f  new iv start: %f  wait for: %f\n", count, ftimeStart, cgftimeOrig, f, cg.time, cg.time + (f * 1000.0));
+						Com_Printf("  count: %d  %f < %f  f:%f  new iv start: %d  wait for: %f\n", count, ftimeStart, cgftimeOrig, f, cg.time, cg.time + (f * 1000.0));
 					}
 				}
 
@@ -6728,6 +6926,12 @@ qboolean CG_RunQ3mmeScript (const char *script, const char *emitterEnd)
 			trap_autoWriteConfig(qtrue);
 			}
 			goto handledToken;
+        } else if (!Q_stricmpt(token, "particle")) {
+			script = CG_FX_Particle(script);
+			if (!script) {
+				return qtrue;
+			}
+			goto handledToken;
         } else if (!Q_stricmpt(token, "animframe")) {
 		animframetoken:
             //Com_Printf("script size\n");
@@ -6766,7 +6970,7 @@ handledToken:
 
 }
 
-static void CG_SetQ3mmeFXScript (const char *name, char *dest, int destSize, fileHandle_t handle, char *lastLine)
+static void CG_ReadQ3mmeFXBlock (char *dest, int destSize, fileHandle_t handle, char *lastLine)
 {
     int len;
     int braceCount;
@@ -6774,15 +6978,6 @@ static void CG_SetQ3mmeFXScript (const char *name, char *dest, int destSize, fil
     char *p;
 	qboolean skipLine = qfalse;
 	qboolean skippedOpeningBrace = qfalse;
-
-	if (EffectScripts.numEffects >= MAX_FX) {
-		Com_Printf("CG_SetQ3mmeFXScripts() couldn't set >= MAX_FX\n");
-		return;
-	}
-
-	Q_strncpyz(EffectScripts.names[EffectScripts.numEffects], name, sizeof(EffectScripts.names[EffectScripts.numEffects]));
-	EffectScripts.ptr[EffectScripts.numEffects] = dest;
-	EffectScripts.numEffects++;
 
     //braceCount = 1;
 	braceCount = 0;
@@ -6863,6 +7058,65 @@ static void CG_SetQ3mmeFXScript (const char *name, char *dest, int destSize, fil
     //Com_Printf("%s script:\n%s\n\n", name, dest);
 
     return;
+}
+
+static void CG_SetQ3mmeFXScript (const char *name, char *dest, int destSize, fileHandle_t handle, char *lastLine)
+{
+	if (EffectScripts.numEffects >= MAX_FX) {
+		Com_Printf("CG_SetQ3mmeFXScripts() couldn't set >= MAX_FX\n");
+		return;
+	}
+
+	Q_strncpyz(EffectScripts.names[EffectScripts.numEffects], name, sizeof(EffectScripts.names[EffectScripts.numEffects]));
+	EffectScripts.ptr[EffectScripts.numEffects] = dest;
+	EffectScripts.numEffects++;
+
+	CG_ReadQ3mmeFXBlock(dest, destSize, handle, lastLine);
+}
+
+int CG_FX_LoadBlockFile (const char *fileName, fxBlockDest_t destFunc)
+{
+	static char skip[MAX_FX_SCRIPT_SIZE];
+	fileHandle_t handle;
+	char token[MAX_QPATH];
+	char *line;
+	char *dest;
+	int len, destSize, count = 0;
+	qboolean newLine;
+
+	trap_FS_FOpenFile(fileName, &handle, FS_READ);
+	if (!handle) {
+		return -1;
+	}
+	while (1) {
+		line = CG_FS_ReadLine(handle, &len);
+		if (!len) {
+			break;
+		}
+		CG_CleanString(line);
+		CG_LStrip(&line);
+		CG_StripSlashComments(line);
+		SC_Lowercase(line);
+		if (line[0] == '\n') {
+			continue;
+		}
+		line = (char *)CG_GetToken(line, token, qtrue, &newLine);
+		if (token[0] == '\0') {
+			continue;
+		}
+		destSize = 0;
+		dest = destFunc(token, &destSize);
+		if (!dest || destSize <= 1) {
+			dest = skip;
+			destSize = sizeof(skip);
+		} else {
+			count++;
+		}
+		dest[0] = '\0';
+		CG_ReadQ3mmeFXBlock(dest, destSize, handle, line);
+	}
+	trap_FS_FCloseFile(handle);
+	return count;
 }
 
 static void CG_ParseQ3mmeEffect (const char *name, char *lastLine, fileHandle_t handle)

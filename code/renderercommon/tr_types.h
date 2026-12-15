@@ -52,6 +52,26 @@ typedef struct {
     byte modulate[4];
 } polyVert_t;
 
+/*
+Options a cgame may or into the numPoints of CM_MarkFragments, only when the
+renderer sets bit 0 of the read only cvar r_markCaps (renderergl2 does; other
+renderers never see them).
+
+  MARKF_OPAQUE  no fragments on blended surfaces (glass, water, energy) nor on
+                decals and sky; alpha tested surfaces (grates, fences) keep
+                only the parts over their opaque texels.
+  MARKF_PROBE   write nothing and return what stops a drop under the quad:
+                one of MARKPROBE_*.
+*/
+#define MARKF_POINTS 0x0000ffff
+#define MARKF_OPAQUE 0x00010000
+#define MARKF_PROBE 0x00020000
+
+#define MARKPROBE_NONE 0     // no drawn surface (nodraw, sky, nothing)
+#define MARKPROBE_HOLE 1     // only the transparent texels of alpha tested surfaces
+#define MARKPROBE_OPAQUE 2   // an opaque surface or opaque texels
+#define MARKPROBE_BLENDED 3  // a blended surface
+
 typedef struct poly_s {
     qhandle_t hShader;
     int numVerts;
@@ -73,8 +93,60 @@ typedef enum {
     RT_BEAM_Q3MME,
     RT_RAIL_RINGS_Q3MME,
 
+    // Missile smoke event for cg_smoke 1 and 2, consumed by renderergl2 (only
+    // sent when r_smokeCaps says the renderer takes it).  origin: puff
+    // position, oldorigin: missile velocity, radius: trail radius, frame:
+    // game time of the puff in ms, oldframe: lifetime in ms, skinNum: trail
+    // id (entity number), hModel: 1 rocket, 2 grenade.
+    // With cg_smoke 2 it also tells the volume what moves through it
+    // (frame: game time, skinNum: id): hModel 3 a player (origin,
+    // oldorigin: velocity, axis[0]/axis[1]: box), 4 a missile (origin,
+    // oldorigin: velocity, radius, oldframe: weapon), 5 an explosion
+    // (origin, radius, oldframe: weapon), 6 a rail shot (origin to
+    // oldorigin, radius).
+    RT_SMOKE,
+
+    // Not drawn: tells renderers with a screen space distortion pass that a
+    // shock wave is at origin.  radius is the ring radius now, width its
+    // thickness, both in world units; shaderTexCoord[0] is the strength,
+    // 0 to 1, already faded; frame is 0 for a ring, 1 for a heat shimmer.
+    // Frame 2 is a box of hot air over lava instead: origin its mins (z the
+    // lava surface), oldorigin its maxs (z as high as the heat reaches),
+    // shaderTexCoord[0] the shimmer strength and [1] the smoke density,
+    // shaderRGBA the lava's light on the smoke, radius the soft edge.
+    // Renderers without that pass ignore it.
+    RT_SHOCKWAVE,
+
+    // Liquid gore for the screen space fluid pass of renderergl2 (only sent
+    // when r_fluidCaps is set; other renderers never see it).  frame is the
+    // kind, FLUID_*.  Drops and lumps: origin, radius, oldorigin: velocity
+    // (stretches it), axis[0]: squash direction scaled by how flat it is
+    // (0..0.9), shaderRGBA[0]: darkness, [1]: wobble, [3]: amount,
+    // skinNum: noise seed, shaderTime: age in seconds.  Mist: origin,
+    // radius, shaderRGBA rgb: light, [3]: density, skinNum: seed,
+    // oldframe: 1 under water (dye).  Wet film: a deferred decal over what
+    // is already on the opaque scene, origin: centre, axis[0]: surface
+    // normal, axis[1]/axis[2]: half extents along the surface, customShader:
+    // the stain whose first stage alpha is its shape, shaderTexCoord: uv
+    // scale and oldorigin xy: uv offset (uv = offset + scale * [-1..1]),
+    // shaderRGBA[3]: wetness, [0]: thickness (0..2), [1]: dryness, width:
+    // runs down a wall 1 + how far they have drained from the top (0..1),
+    // wall splats -(1 + the same), else 0.  The renderer keeps the wet films
+    // from frame to frame (r_fluidCaps & 2): skinNum is the film's slot
+    // (0..2047) and only what changed is sent, thickness 0 frees the slot.
+    // FLUID_WET_SCENE (radius 1): draw the kept films in this scene;
+    // oldframe 1: forget them all first.
+    RT_FLUID,
+
     RT_MAX_REF_ENTITY_TYPE
 } refEntityType_t;
+
+// RT_FLUID kinds (frame)
+#define FLUID_DROP 0
+#define FLUID_LUMP 1
+#define FLUID_MIST 2
+#define FLUID_WET 3
+#define FLUID_WET_SCENE 4
 
 typedef struct {
     refEntityType_t reType;

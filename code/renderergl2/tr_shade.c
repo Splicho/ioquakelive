@@ -295,8 +295,76 @@ static void ComputeDeformValues(int* deformGen, vec5_t deformParams) {
     }
 }
 
+/*
+=================
+RB_DlightScissor
+
+The pixels a dynamic light can reach: the screen rectangle of its sphere
+(radius * scale), conservative (a box around the sphere in eye space, its
+nearest and farthest depth).  Returns 0 when the light reaches no pixel of
+the view, 1 when it set a scissor (RB_DlightScissorEnd restores the view's),
+2 when the whole view may be lit (nothing to do).
+=================
+*/
+static int RB_DlightScissor(const dlight_t* dl, float scale) {
+    const float* m = backEnd.viewParms.world.modelMatrix;
+    const float* p = backEnd.viewParms.projectionMatrix;
+    const float* o = dl->origin;
+    float r = dl->radius * scale, ex, ey, d, lo, hi, x0, x1, y0, y1;
+    int vx = backEnd.viewParms.viewportX, vy = backEnd.viewParms.viewportY;
+    int vw = backEnd.viewParms.viewportWidth, vh = backEnd.viewParms.viewportHeight;
+    int box[4];
+
+    // only the usual perspective projection (no stereo shift, no ortho)
+    if (p[11] != -1.0f || p[15] != 0.0f || p[12] != 0.0f || p[13] != 0.0f || p[1] != 0.0f || p[4] != 0.0f ||
+        p[0] <= 0.0f || p[5] <= 0.0f) {
+        return 2;
+    }
+    ex = m[0] * o[0] + m[4] * o[1] + m[8] * o[2] + m[12];
+    ey = m[1] * o[0] + m[5] * o[1] + m[9] * o[2] + m[13];
+    d = -(m[2] * o[0] + m[6] * o[1] + m[10] * o[2] + m[14]);
+    if (d + r <= 0.0f) {
+        return 0;  // all behind the eye
+    }
+    if (d - r < 1.0f) {
+        return 2;  // reaches the eye
+    }
+
+    // x/d over the box: the largest numerator over the smallest positive depth
+    hi = ex + r;
+    lo = ex - r;
+    x1 = p[0] * (hi >= 0.0f ? hi / (d - r) : hi / (d + r)) - p[8];
+    x0 = p[0] * (lo >= 0.0f ? lo / (d + r) : lo / (d - r)) - p[8];
+    hi = ey + r;
+    lo = ey - r;
+    y1 = p[5] * (hi >= 0.0f ? hi / (d - r) : hi / (d + r)) - p[9];
+    y0 = p[5] * (lo >= 0.0f ? lo / (d + r) : lo / (d - r)) - p[9];
+    if (x1 <= -1.0f || x0 >= 1.0f || y1 <= -1.0f || y0 >= 1.0f) {
+        return 0;
+    }
+    if (x0 <= -1.0f && x1 >= 1.0f && y0 <= -1.0f && y1 >= 1.0f) {
+        return 2;
+    }
+
+    box[0] = vx + MAX(0, (int)floor((Com_Clamp(-1.0f, 1.0f, x0) * 0.5f + 0.5f) * vw) - 1);
+    box[1] = vy + MAX(0, (int)floor((Com_Clamp(-1.0f, 1.0f, y0) * 0.5f + 0.5f) * vh) - 1);
+    box[2] = vx + MIN(vw, (int)ceil((Com_Clamp(-1.0f, 1.0f, x1) * 0.5f + 0.5f) * vw) + 1) - box[0];
+    box[3] = vy + MIN(vh, (int)ceil((Com_Clamp(-1.0f, 1.0f, y1) * 0.5f + 0.5f) * vh) + 1) - box[1];
+    if (box[2] <= 0 || box[3] <= 0) {
+        return 0;
+    }
+    qglScissor(box[0], box[1], box[2], box[3]);
+    return 1;
+}
+
+static void RB_DlightScissorEnd(void) {
+    qglScissor(backEnd.viewParms.viewportX, backEnd.viewParms.viewportY, backEnd.viewParms.viewportWidth,
+               backEnd.viewParms.viewportHeight);
+}
+
 static void ProjectDlightTexture(void) {
     int l;
+    qboolean scissored = qfalse;
     vec3_t origin;
     float scale;
     float radius;
@@ -313,12 +381,25 @@ static void ProjectDlightTexture(void) {
         dlight_t* dl;
         shaderProgram_t* sp;
         vec4_t vector;
+        int scissor;
 
         if (!(tess.dlightBits & (1 << l))) {
             continue;
         }
 
         dl = &backEnd.refdef.dlights[l];
+        // the projected texture reaches |xy| <= r / 2 and |z| <= r around the
+        // light: inside 1.25 r (a scaled model's local space: no scissor)
+        scissor = backEnd.currentEntity && backEnd.currentEntity->e.nonNormalizedAxes ? 2 : RB_DlightScissor(dl, 1.25f);
+        if (!scissor) {
+            continue;
+        }
+        if (scissor == 1) {
+            scissored = qtrue;
+        } else if (scissored) {
+            RB_DlightScissorEnd();  // this one may light all of the view
+            scissored = qfalse;
+        }
         VectorCopy(dl->transformed, origin);
         radius = dl->radius;
         scale = 1.0f / radius;
@@ -366,6 +447,9 @@ static void ProjectDlightTexture(void) {
         backEnd.pc.c_totalIndexes += tess.numIndexes;
         backEnd.pc.c_dlightIndexes += tess.numIndexes;
         backEnd.pc.c_dlightVertexes += tess.numVertexes;
+    }
+    if (scissored) {
+        RB_DlightScissorEnd();
     }
 }
 
@@ -576,8 +660,11 @@ static void ComputeFogColorMask(shaderStage_t* pStage, vec4_t fogColorMask) {
     }
 }
 
+static void RB_SetAoParams(shaderProgram_t* sp, qboolean on);
+
 static void ForwardDlight(void) {
     int l;
+    qboolean scissored = qfalse;
     float radius;
 
     int deformGen;
@@ -602,6 +689,7 @@ static void ForwardDlight(void) {
         shaderProgram_t* sp;
         vec4_t vector;
         vec4_t texMatrix[8];
+        int scissor;
 
         if (!(tess.dlightBits & (1 << l))) {
             continue;
@@ -609,6 +697,17 @@ static void ForwardDlight(void) {
 
         dl = &backEnd.refdef.dlights[l];
         radius = dl->radius;
+        // no light past the radius (CalcLightAttenuation): only its pixels
+        scissor = RB_DlightScissor(dl, 1.0f);
+        if (!scissor) {
+            continue;
+        }
+        if (scissor == 1) {
+            scissored = qtrue;
+        } else if (scissored) {
+            RB_DlightScissorEnd();  // this one may light all of the view
+            scissored = qfalse;
+        }
 
         {
             int index = pStage->glslShaderIndex;
@@ -622,6 +721,9 @@ static void ForwardDlight(void) {
         backEnd.pc.c_lightallDraws++;
 
         GLSL_BindProgram(sp);
+
+        // a dynamic light is direct light: no ambient occlusion
+        RB_SetAoParams(sp, qfalse);
 
         GLSL_SetUniformMat4(sp, UNIFORM_MODELVIEWPROJECTIONMATRIX, glState.modelviewProjection);
         GLSL_SetUniformVec3(sp, UNIFORM_VIEWORIGIN, backEnd.viewParms.or.origin);
@@ -723,6 +825,9 @@ static void ForwardDlight(void) {
         backEnd.pc.c_totalIndexes += tess.numIndexes;
         backEnd.pc.c_dlightIndexes += tess.numIndexes;
         backEnd.pc.c_dlightVertexes += tess.numVertexes;
+    }
+    if (scissored) {
+        RB_DlightScissorEnd();
     }
 }
 
@@ -862,6 +967,10 @@ static void RB_FogPass(void) {
 static unsigned int RB_CalcShaderVertexAttribs(shaderCommands_t* input) {
     unsigned int vertexAttribs = input->shader->vertexAttribs;
 
+    // the material pass of the screen space reflections needs the normals of every surface
+    if (backEnd.ssrFill)
+        vertexAttribs |= ATTR_NORMAL;
+
     if (glState.vertexAnimation) {
         vertexAttribs |= ATTR_POSITION2;
         if (vertexAttribs & ATTR_NORMAL) {
@@ -871,6 +980,51 @@ static unsigned int RB_CalcShaderVertexAttribs(shaderCommands_t* input) {
     }
 
     return vertexAttribs;
+}
+
+/*
+Whether the ambient occlusion (tr_ao.c) darkens this stage: only light that
+is ambient, the lightmap and the light grid, on opaque surfaces of the main
+view.  Dynamic lights, the sun of r_sunlightMode 2 and anything added on top
+(glows, additive passes) keep their full strength.
+*/
+static qboolean RB_AoStage(const shaderCommands_t* input, const shaderStage_t* pStage) {
+    if (!R_AoActive() || backEnd.depthFill || input->shader->sort > SS_OPAQUE || r_lightmap->integer)
+        return qfalse;
+    // the view weapon is drawn squashed into the near depth range
+    if (backEnd.currentEntity && (backEnd.currentEntity->e.renderfx & RF_DEPTHHACK))
+        return qfalse;
+    if (pStage->glslShaderGroup == tr.lightallShader)
+        return (pStage->glslShaderIndex & LIGHTDEF_LIGHTTYPE_MASK) != 0;
+    if ((pStage->stateBits & GLS_DSTBLEND_BITS) == GLS_DSTBLEND_ONE)
+        return qfalse;
+    if (pStage->bundle[0].isLightmap)
+        return qtrue;
+    switch (pStage->rgbGen) {
+        case CGEN_LIGHTING_DIFFUSE:
+        case CGEN_EXACT_VERTEX:
+        case CGEN_VERTEX:
+        case CGEN_EXACT_VERTEX_LIT:
+        case CGEN_VERTEX_LIT:
+            return qtrue;
+        default:
+            return qfalse;
+    }
+}
+
+static void RB_SetAoParams(shaderProgram_t* sp, qboolean on) {
+    vec4_t params;
+
+    if (!r_ao->integer)
+        return;
+    VectorSet4(params, 0.0f, 0.0f, 0.0f, 0.0f);
+    if (on) {
+        RB_AoBindResult();
+        params[0] = 1.0f;
+        params[1] = Com_Clamp(0.0f, 1.0f, r_aoDetail->value);
+        params[2] = r_aoMultiBounce->integer ? 1.0f : 0.0f;
+    }
+    GLSL_SetUniformVec4(sp, UNIFORM_AOPARAMS, params);
 }
 
 static void RB_IterateStagesGeneric(shaderCommands_t* input) {
@@ -892,12 +1046,23 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
         shaderStage_t* pStage = input->xstages[stage];
         shaderProgram_t* sp;
         vec4_t texMatrix[8];
+        qboolean ssrWorld = qfalse, ssrLit = qfalse;
+        vec4_t ssrParams;
 
         if (!pStage) {
             break;
         }
 
-        if (backEnd.depthFill) {
+        if (backEnd.ssrFill) {
+            // the material pass of the screen space reflections (tr_ssr.c) draws
+            // only what may reflect; it tests against the prepass depth, so
+            // whatever stands in front still hides it
+            ssrWorld = !backEnd.currentEntity || backEnd.currentEntity == &tr.worldEntity;
+            ssrLit = R_SsrStageLit(pStage);
+            if (!R_SsrMaterialParams(input->shader, pStage, ssrWorld, ssrLit, ssrParams))
+                break;
+            sp = RB_SsrMaterialProgram();
+        } else if (backEnd.depthFill) {
             if (pStage->glslShaderGroup == tr.lightallShader) {
                 int index = 0;
 
@@ -963,6 +1128,9 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
 
         GLSL_BindProgram(sp);
 
+        if (!backEnd.depthFill)
+            RB_SetAoParams(sp, RB_AoStage(input, pStage));
+
         GLSL_SetUniformMat4(sp, UNIFORM_MODELVIEWPROJECTIONMATRIX, glState.modelviewProjection);
         GLSL_SetUniformVec3(sp, UNIFORM_VIEWORIGIN, backEnd.viewParms.or.origin);
         GLSL_SetUniformVec3(sp, UNIFORM_LOCALVIEWORIGIN, backEnd.or.viewOrigin);
@@ -985,7 +1153,7 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
             GLSL_SetUniformFloat(sp, UNIFORM_FOGEYET, eyeT);
         }
 
-        GL_State(backEnd.waterMask ? GLS_DEPTHMASK_TRUE : pStage->stateBits);
+        GL_State(backEnd.ssrFill ? 0 : backEnd.waterMask ? GLS_DEPTHMASK_TRUE : pStage->stateBits);
         if ((pStage->stateBits & GLS_ATEST_BITS) == GLS_ATEST_GT_0) {
             GLSL_SetUniformInt(sp, UNIFORM_ALPHATEST, 1);
         } else if ((pStage->stateBits & GLS_ATEST_BITS) == GLS_ATEST_LT_80) {
@@ -1090,7 +1258,35 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
             GLSL_SetUniformVec4(sp, UNIFORM_SPECULARSCALE, specularScale);
         }
 
-        if (backEnd.depthFill) {
+        if (backEnd.ssrFill) {
+            static const mat4_t identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+            vec4_t enableTextures;
+
+            // the world is drawn untransformed, and its matrix is left unset
+            if (ssrWorld)
+                GLSL_SetUniformMat4(sp, UNIFORM_MODELMATRIX, identity);
+
+            if (pStage->bundle[TB_DIFFUSEMAP].image[0])
+                R_BindAnimatedImageToTMU(&pStage->bundle[TB_DIFFUSEMAP], TB_DIFFUSEMAP);
+            else
+                GL_BindToTMU(tr.whiteImage, TB_DIFFUSEMAP);
+
+            VectorSet4(enableTextures, 0.0f, 0.0f, 0.0f, 0.0f);
+            if (ssrParams[2] > 0.5f) {
+                R_BindAnimatedImageToTMU(&pStage->bundle[TB_SPECULARMAP], TB_SPECULARMAP);
+                enableTextures[2] = 1.0f;
+            }
+            // only where lightall adds a cube map reflection itself
+            if (ssrLit && r_cubeMapping->integer && !r_pbr->integer && !(tr.viewParms.flags & VPF_NOCUBEMAPS) && input->cubemapIndex)
+                enableTextures[3] = 1.0f;
+            GLSL_SetUniformVec4(sp, UNIFORM_ENABLETEXTURES, enableTextures);
+
+            GLSL_SetUniformVec4(sp, UNIFORM_EFFECTPARAMS, ssrParams);
+
+            // pass the prepass depth where the single sample raster and the
+            // multisampled one disagree by a fraction of a pixel
+            qglEnable(GL_POLYGON_OFFSET_FILL);
+        } else if (backEnd.depthFill) {
             if (!(pStage->stateBits & GLS_ATEST_BITS))
                 GL_BindToTMU(tr.whiteImage, TB_COLORMAP);
             else if (pStage->bundle[TB_COLORMAP].image[0] != 0)
@@ -1323,7 +1519,9 @@ void RB_StageIteratorGeneric(void) {
         return;
     }
 
-    RB_IterateStagesGeneric(input);
+    // lava and slime: one procedural program instead of the stages (tr_lava.c)
+    if (!RB_LavaSurface(input, RB_IterateStagesGeneric))
+        RB_IterateStagesGeneric(input);
 
     if (glRefConfig.framebufferObject && (r_shadows->integer == 4 || R_EffectActive(r_playerShadows)) && tess.pshadowBits && tess.shader->sort <= SS_OPAQUE && !(tess.shader->surfaceFlags & (SURF_NODLIGHT | SURF_SKY))) {
         ProjectPshadowVBOGLSL();

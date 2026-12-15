@@ -204,6 +204,7 @@ typedef struct centity_s {
 
     vec3_t lerpOrigin;
     vec3_t lerpAngles;
+    qboolean demoLogged; /* tooling: missile launch already logged */
 } centity_t;
 
 typedef struct markPoly_s {
@@ -229,7 +230,9 @@ typedef enum {
     LE_KAMIKAZE,
     LE_INVULIMPACT,
     LE_INVULJUICED,
-    LE_SHOWREFENTITY
+    LE_SHOWREFENTITY,
+    LE_GORE_BLOOD,
+    LE_GORE_CHUNK
 } leType_t;
 
 typedef enum {
@@ -240,7 +243,12 @@ typedef enum {
     LEF_PUFF_DONT_SCALE_NOT_KIDDING_MAN = 0x0010,
     LEF_REAL_TIME = 0x0020,
     LEF_ALREADY_ADDED = 0x0040,
-    LEF_ALREADY_ADDED_FX = 0x0080
+    LEF_ALREADY_ADDED_FX = 0x0080,
+    LEF_GORE_MIST = 0x0100,
+    LEF_GORE_METAL = 0x0200,
+    LEF_GORE_EYE = 0x0400,
+    LEF_GORE_ROLL = 0x0800,   // FX-17: a chunk rolling or sliding on the floor
+    LEF_GORE_WATER = 0x1000   // FX-17: a chunk sinking in water
 } leFlag_t;
 
 typedef enum {
@@ -1646,6 +1654,11 @@ extern vmCvar_t cg_showmiss;
 extern vmCvar_t cg_footsteps;
 extern vmCvar_t cg_addMarks;
 extern vmCvar_t cg_brassTime;
+extern vmCvar_t cg_ambientParticles;
+extern vmCvar_t cg_ambientParticleDensity;
+extern vmCvar_t cg_ambientParticleSize;
+extern vmCvar_t cg_ambientParticleBrightness;
+extern vmCvar_t cg_ambientEmbers;
 extern vmCvar_t cg_bob;
 extern vmCvar_t cg_gun_frame;
 extern vmCvar_t cg_gun_x;
@@ -1731,6 +1744,21 @@ extern vmCvar_t cg_gibStepTime;
 extern vmCvar_t cg_gibBounceFactor;
 extern vmCvar_t cg_gibGravity;
 extern vmCvar_t cg_gibSparksSize;
+extern vmCvar_t cg_gore;
+extern vmCvar_t cg_goreMetal;
+extern vmCvar_t cg_goreMask;
+extern vmCvar_t cg_goreMarkTime;
+extern vmCvar_t cg_goreRun;
+extern vmCvar_t cg_goreWater;
+extern vmCvar_t cg_goreQuality;
+extern vmCvar_t cg_goreMaxDrops;
+extern vmCvar_t cg_goreMaxStains;
+extern vmCvar_t cg_goreStainLayer;
+extern vmCvar_t cg_goreDropLife;
+extern vmCvar_t cg_goreAmount;
+extern vmCvar_t cg_goreLodNear;
+extern vmCvar_t cg_goreLodFar;
+extern vmCvar_t cg_goreStats;
 extern vmCvar_t cg_gibSparksColor;
 extern vmCvar_t cg_gibSparksHighlight;
 extern vmCvar_t cg_gibFloatingVelocity;
@@ -1913,6 +1941,7 @@ extern vmCvar_t cg_rocketStyle;
 
 void CG_ProjectileLeadOffset(const centity_t* cent, vec3_t offset);
 extern vmCvar_t cg_smoke_SG;
+extern vmCvar_t cg_smoke;
 extern vmCvar_t cg_specFov;
 extern vmCvar_t cg_switchOnEmpty;
 extern vmCvar_t cg_switchToEmpty;
@@ -2178,6 +2207,8 @@ void CG_DropWeaponChange(int dropped);
 
 void CG_InitMarkPolys(void);
 void CG_AddMarks(void);
+void CG_ImpactMarkEx(qhandle_t markShader, const vec3_t origin, const vec3_t dir, float orientation, float red, float green,
+                     float blue, float alpha, qboolean alphaFade, float radius, qboolean temporary, int markFlags);
 void CG_ImpactMark(qhandle_t markShader,
                    const vec3_t origin,
                    const vec3_t dir,
@@ -2245,12 +2276,105 @@ void CG_PlayBloodSound(vec3_t origin);
 
 void CG_GibPlayer(vec3_t playerOrigin, vec3_t dir);
 qboolean CG_Q3GibsEnabled(void);
+void CG_RegisterGore(void);
+qboolean CG_GoreActive(void);
+qboolean CG_GoreGibPlayer(centity_t* cent, const vec3_t dir);
+void CG_GoreTest_f(void);
+void CG_GoreSpray_f(void);
+void CG_GoreDrop(const vec3_t origin, const vec3_t velocity, float radius, float light, int startTime);
+
+// cg_gorestain.c
+#define GORE_STAIN_DROP 0
+#define GORE_STAIN_CHUNK 1
+#define GORE_STAIN_POOL 2
+#define GORE_STAIN_TRAIL 3  // what a blob of liquid blood leaves running down a wall: as thick as the blob
+void CG_GoreStainRegister(void);
+void CG_GoreStainClear(void);
+int CG_GoreMarkFlags(void);
+int CG_GoreSurfaceAt(const vec3_t point, const vec3_t normal);
+qboolean CG_GorePassThrough(localEntity_t* le, const trace_t* trace, const vec3_t from, const vec3_t to);
+void CG_GoreStainMark(qhandle_t shader, const vec3_t origin, const vec3_t normal, float radius, float light, int kind);
+qboolean CG_GoreWaterOn(void);
+void CG_GoreWaterBurst(const vec3_t surface, const vec3_t vel, float amount, float light);
+void CG_GoreWaterPuff(const vec3_t p, const vec3_t vel, float amount, float light);
+qboolean CG_GoreWaterEntry(const vec3_t from, const vec3_t to, vec3_t surface);
+qboolean CG_GoreUnderWater(const vec3_t p);
+void CG_AddGoreStains(void);
+void CG_GoreFluidMark(const vec3_t origin, const vec3_t normal, float radius, int kind);
+void CG_GoreFluidMarkLit(const vec3_t origin, const vec3_t normal, float radius, int kind, float light);
+int CG_GoreNextBit(const unsigned int* bits, int words, int i);
+
+// cg_gorefluid.c
+qboolean CG_GoreFluidOn(void);
+qboolean CG_GoreStainLayerOn(void);
+void CG_GoreFluidClear(void);
+double CG_GoreMicroseconds(void);
+qboolean CG_GoreFluidMistAllowed(const vec3_t origin);
+void CG_GoreStatsBurst(double us);
+void CG_GoreStatsFrame(double us);
+void CG_GoreStatsWets(double us);
+void CG_GoreFluidSpawn(const vec3_t origin, const vec3_t velocity, float radius, int kind, float light, int markKind,
+                       int startTime);
+void CG_AddGoreFluid(void);
+void CG_GoreFluidMist(const vec3_t origin, float radius, float density, float light, float age, int seed, qboolean water);
+void CG_GoreFluidWet(int slot, qhandle_t shader, const vec3_t origin, const vec3_t normal, const vec3_t u, const vec3_t v,
+                     const float* uvOffset, const float* uvScale, const byte* bytes, float drain);
+void CG_GoreFluidWetScene(qboolean clear);
+void CG_GoreSoak(const vec3_t origin, const vec3_t normal, float radius, float light, int growTime);
+void CG_GoreTrail(int* slot, int* serial, const vec3_t pos, const vec3_t normal, float radius, float light);
+
+// cg_shockwave.c
+void CG_ShockwaveImpact(int weapon, const vec3_t origin, const vec3_t dir);
+void CG_AddShockwaves(void);
+void CG_ShockwaveTest_f(void);
+void CG_ShockwaveShakeView(vec3_t angles);
+
+// cg_lightfx.c
+qboolean CG_LightFxImpact(int weapon, const vec3_t origin, const vec3_t dir, const float* railColor);
+void CG_LightFxPlayer(centity_t* cent, qboolean enemy, const byte* tint);
+void CG_AddLightFx(void);
+qboolean CG_LightFxMuzzle(int clientNum, const vec3_t origin, float radius, const float* color, qboolean on);
+qboolean CG_LightFxMuzzleLive(int clientNum);
+qboolean CG_LightFxMissile(const vec3_t origin, float radius, const float* color);
+void CG_LightFxRailBeam(const vec3_t start, const vec3_t end, const float* railColor, qboolean spiral);
+void CG_LightFxTest_f(void);
+void CG_LightFxStats_f(void);
+qboolean CG_SphereInView(const vec3_t origin, float radius);
+qboolean CG_LightFxAmbient(const vec3_t origin, float radius, float r, float g, float b);
+
+// cg_eventfx.c
+qboolean CG_EventFxTeleport(int clientNum, const vec3_t origin, qboolean out);
+qboolean CG_EventFxJumpPad(centity_t* cent);
+void CG_EventFxImpact(int weapon, int clientNum, const vec3_t origin, const vec3_t dir, qboolean metal,
+                      const float* railColor);
+void CG_EventFxLightningHit(int shooter, int target, const vec3_t point, const vec3_t forward);
+void CG_EventFxRailLine(const vec3_t start, const vec3_t end);
+void CG_EventFxPain(centity_t* cent);
+void CG_EventFxReload_f(void);
+void CG_EventFxList_f(void);
+void CG_EventFxTest_f(void);
+void CG_EventFxInit(void);
+enum { EFXP_BIRTH, EFXP_EMITTERS, EFXP_PARTICLES, EFXP_NUM };
+double CG_EventFxClock(void);
+void CG_EventFxProfileAdd(int what, double t0);
+void CG_EventFxProfileCount(int emitters, int particles);
+void CG_EventFxProfileFrame(void);
+void CG_EventFxProfile_f(void);
+void CG_EventFxShutdown(void);
+qboolean CG_EventFxOwnsScript(const char* script);
+qboolean CG_EventFxSkipLight(void);
+qboolean CG_EventFxDrawRef(const refEntity_t* re);
+void CG_EventFxFlush(void);
+void CG_AddGoreBlood(localEntity_t* le);
+void CG_AddGoreChunk(localEntity_t* le);
 qboolean CG_Q3BloodEnabled(void);
 qhandle_t CG_ElectroGibSparkShader(vec4_t color);
 void CG_BigExplode(vec3_t playerOrigin);
 
 void CG_Bleed(vec3_t origin, int entityNum);
 void CG_BloodSplatEffect(vec3_t origin, int entityNum);
+void CG_BloodSplatEffectDir(vec3_t origin, const vec3_t dir, int entityNum);
+void CG_GoreSplash(const vec3_t origin, const vec3_t dir, int entityNum);
 void CG_SpawnParticleEffect(vec3_t origin, vec3_t vel, float size, float r, float g, float b, float a, float lifetime, int startTime, int flags, qhandle_t shader);
 void CG_SpecAutoFollow(int clientNum, int mode);
 void CG_AddGameEvent(int clientNum, qhandle_t icon, const char* what);
@@ -2329,6 +2453,21 @@ void trap_Cvar_Update(vmCvar_t* vmCvar);
 void trap_Cvar_Set(const char* var_name, const char* value);
 void trap_Cvar_VariableStringBuffer(const char* var_name, char* buffer, int bufsize);
 float trap_Cvar_VariableValue(const char* var_name);
+
+/* cg_demolog.c (tooling) */
+void CG_DemoLogSnapshot(void);
+void CG_DemoLogEvent(centity_t* cent, int event, const vec3_t position);
+void CG_DemoLogClients(void);
+
+/* cg_director.c (tooling) */
+qboolean CG_DirectorActive(void);
+qboolean CG_DirectorThirdPerson(void);
+void CG_DirectorView(void);
+void CG_DirectorDraw2D(void);
+void CG_Director_f(void);
+qboolean CG_DirectorHidesClient(int clientNum);
+int CG_DirectorListener(int fallback);
+void CG_DirectorLerpEntity(centity_t* cent);
 
 int trap_Argc(void);
 void trap_Argv(int n, char* buffer, int bufferLength);
@@ -2499,6 +2638,17 @@ qboolean trap_GetEntityToken(char* buffer, int bufferSize);
 
 void CG_ClearParticles(void);
 void CG_AddParticles(void);
+
+//
+// cg_ambient.c
+//
+void CG_AmbientInit(void);
+void CG_AmbientReset(void);
+void CG_AddAmbientParticles(void);
+
+// cg_lavafx.c
+void CG_LavaFxInit(void);
+void CG_AddLavaFx(void);
 void CG_ParticleSnow(qhandle_t pshader, vec3_t origin, vec3_t origin2, int turb, float range, int snum);
 void CG_ParticleSmoke(qhandle_t pshader, centity_t* cent);
 void CG_AddParticleShrapnel(localEntity_t* le);
@@ -2510,5 +2660,24 @@ void CG_ParticleMisc(qhandle_t pshader, vec3_t origin, int size, int duration, f
 void CG_ParticleExplosion(char* animStr, vec3_t origin, vec3_t vel, int duration, int sizeStart, int sizeEnd);
 extern qboolean initparticles;
 int CG_NewParticleArea(int num);
+
+//
+// cg_smoke.c
+//
+typedef enum {
+    SMOKE_TRAIL_ROCKET = 1,
+    SMOKE_TRAIL_GRENADE = 2,
+    // what moves through volumetric smoke (cg_smoke 2)
+    SMOKE_MOVER_PLAYER = 3,
+    SMOKE_MOVER_MISSILE = 4,
+    SMOKE_EVENT_EXPLOSION = 5,
+    SMOKE_EVENT_RAIL = 6
+} smokeTrailType_t;
+
+int CG_SmokeMode(void);
+void CG_SmokeTrailPuff(const vec3_t origin, const vec3_t velocity, int time, int life, float radius, int trail, smokeTrailType_t type);
+void CG_SmokeAddInteractions(void);
+void CG_SmokeExplosion(int weapon, const vec3_t origin);
+void CG_SmokeRail(const vec3_t start, const vec3_t end);
 
 #endif // CG_LOCAL_H

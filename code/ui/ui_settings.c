@@ -1756,6 +1756,14 @@ static int ST_OptionCount(int i) {
         case ST_CROSSHAIR:
             return NUM_CROSSHAIRS;
         default:
+            // offer only the smoke the renderer can draw: r_smokeCaps is 1
+            // without compute shaders (OpenGL 4.1 on macOS), so no Volumetric
+            if (stCvars[i].cvar && !Q_stricmp(stCvars[i].cvar, "cg_smoke")) {
+                int caps = (int)trap_Cvar_VariableValue("r_smokeCaps");
+                if (caps >= 0 && caps + 1 < stCvars[i].numOptions) {
+                    return caps + 1;
+                }
+            }
             return stCvars[i].numOptions;
     }
 }
@@ -2700,6 +2708,11 @@ void UI_Settings_Open(void) {
     itemDef_t* item;
 
     if (!st.loaded) {
+        int i;
+
+        for (i = 0; i < (int)ARRAY_LEN(stLateCvars); i++) {
+            trap_Cvar_Register(NULL, stLateCvars[i].name, stLateCvars[i].value, CVAR_ARCHIVE);
+        }
         st.tab = ST_TAB_BASIC;
         st.previewYaw[0] = 150;
         st.previewYaw[1] = 210;

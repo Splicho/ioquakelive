@@ -2440,7 +2440,10 @@ void CG_Player(centity_t* cent) {
     }
 
     renderfx = 0;
-    if (cent->currentState.number == cg.snap->ps.clientNum) {
+    if (CG_DirectorHidesClient(clientNum)) {
+        /* Tooling: the director looks through this player's eyes. */
+        renderfx = RF_THIRD_PERSON;
+    } else if (cent->currentState.number == cg.snap->ps.clientNum) {
         if (!cg.renderingThirdPerson) {
             renderfx = RF_THIRD_PERSON;
         } else {
@@ -2525,6 +2528,9 @@ void CG_Player(centity_t* cent) {
 
     CG_AddRefEntityWithPowerups(&torso, &cent->currentState, ci->team);
     CG_AddEnemyOutline(&torso, cent, enemy);
+    if (!(renderfx & RF_THIRD_PERSON)) {
+        CG_LightFxPlayer(cent, enemy, torso.shaderRGBA);
+    }
 
     if (cent->currentState.eFlags & EF_KAMIKAZE) {
         memset(&skull, 0, sizeof(skull));

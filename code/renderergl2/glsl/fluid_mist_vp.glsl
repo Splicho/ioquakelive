@@ -1,0 +1,58 @@
+// Liquid gore (tr_fluid.c): blood mist and dye clouds in water.  A camera
+// facing quad around each gaussian volume; the light at its centre (grid
+// and dynamic lights) is gathered here once.
+
+uniform sampler2D u_Data;   // 3 texels per puff: centre + radius, colour + density, seed, water, age
+
+out vec3 var_World;
+flat out vec4 var_Center;
+flat out vec4 var_Color;    // lit colour, density
+flat out vec4 var_Info;     // seed, water, age
+
+void main()
+{
+	int id = gl_VertexID / 6;
+	int corner = gl_VertexID - id * 6;
+
+	vec4 d0 = texelFetch(u_Data, ivec2(0, id), 0);
+	vec4 d1 = texelFetch(u_Data, ivec2(1, id), 0);
+	vec4 d2 = texelFetch(u_Data, ivec2(2, id), 0);
+
+	vec2 c;
+	if (corner == 0)      c = vec2(-1.0, -1.0);
+	else if (corner == 1) c = vec2( 1.0, -1.0);
+	else if (corner == 2) c = vec2( 1.0,  1.0);
+	else if (corner == 3) c = vec2(-1.0, -1.0);
+	else if (corner == 4) c = vec2( 1.0,  1.0);
+	else                  c = vec2(-1.0,  1.0);
+
+	vec3 center = d0.xyz;
+	float bound = d0.w;
+	vec3 toCam = u_ViewOrigin - center;
+	float dist = length(toCam);
+	vec3 right = u_ViewRight, up = u_ViewUp;
+	if (dist < bound * 1.3)
+	{
+		// around the camera: a quad right in front of it, over everything
+		center = u_ViewOrigin + u_ViewForward * 8.0;
+		bound = 256.0;
+	}
+	var_World = center + (c.x * right + c.y * up) * bound;
+	gl_Position = u_MVP * vec4(var_World, 1.0);
+
+	vec3 ambient, directed, L;
+	GridLight(d0.xyz, ambient, directed, L);
+	// a cloud is not a surface: light from any side counts, a little more
+	// when it comes from behind the cloud (forward scattering)
+	vec3 V = normalize(u_ViewOrigin - d0.xyz);
+	vec3 light = ambient + directed * (0.55 + 0.35 * max(dot(-L, V), 0.0));
+	vec3 dspec = vec3(0.0);
+	Dlights(d0.xyz, V, V, 1.0, 1.0, light, dspec);
+
+	bool water = d2.y > 0.5;
+	// blood mist is a fine spray: deep red, lit; dye in water is darker
+	vec3 albedo = water ? vec3(0.11, 0.014, 0.012) : vec3(0.08, 0.028, 0.026);
+	var_Color = vec4(albedo * light * d1.rgb, d1.a);
+	var_Center = d0;
+	var_Info = d2;
+}
