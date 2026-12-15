@@ -186,6 +186,9 @@ static uniformInfo_t uniformsInfo[] =
 
         {"u_AoMap", GLSL_INT},
         {"u_AoParams", GLSL_VEC4},
+
+        {"u_SoftDepthMap", GLSL_INT},
+        {"u_SoftParams", GLSL_VEC4},
 };
 
 typedef enum {
@@ -925,6 +928,7 @@ void GLSL_InitGPUShaders(void) {
         GLSL_SetUniformInt(&tr.genericShader[i], UNIFORM_DIFFUSEMAP, TB_DIFFUSEMAP);
         GLSL_SetUniformInt(&tr.genericShader[i], UNIFORM_LIGHTMAP, TB_LIGHTMAP);
         GLSL_SetUniformInt(&tr.genericShader[i], UNIFORM_AOMAP, AO_TMU);
+        GLSL_SetUniformInt(&tr.genericShader[i], UNIFORM_SOFTDEPTHMAP, SOFT_TMU);
 
         GLSL_FinishGPUShader(&tr.genericShader[i]);
 

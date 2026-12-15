@@ -453,6 +453,7 @@ typedef struct shader_s {
 
     cullType_t cullType;
     qboolean polygonOffset;
+    qboolean softSprite; /* blended, no depth writes, not a decal: may fade into the scene (tr_softsprites.c) */
     qboolean noMipMaps;
     qboolean noPicMip;
 
@@ -706,6 +707,9 @@ typedef enum {
     UNIFORM_AOMAP,
     UNIFORM_AOPARAMS,
 
+    UNIFORM_SOFTDEPTHMAP,
+    UNIFORM_SOFTPARAMS,
+
     UNIFORM_COUNT
 } uniform_t;
 
@@ -872,6 +876,7 @@ typedef struct srfPoly_s {
     int fogIndex;
     int numVerts;
     polyVert_t* verts;
+    float softSize; /* main view only: > 0 for a camera facing quad that fades into the scene, its half size */
 } srfPoly_t;
 
 typedef struct srfFlare_s {
@@ -1388,6 +1393,7 @@ typedef struct {
     qboolean waterMask;      /* the depth fill in progress draws water surfaces only */
     qboolean waterMaskDrawn; /* and it found some */
     qboolean ssrFill;        /* the depth fill in progress is the material pass of the screen space reflections */
+    qboolean softSprites;    /* tr.softDepthImage holds this view's opaque depth: sprites fade into it */
 
     GLsync frameFences[MAX_FRAME_FENCES];
     int fenceIndex;
@@ -1430,6 +1436,7 @@ typedef struct {
     image_t* sunRaysImage;
     image_t* renderDepthImage;
     image_t* waterDepthImage;
+    image_t* softDepthImage;
     image_t* pshadowMaps[MAX_DRAWN_PSHADOWS];
     image_t* screenScratchImage;
     image_t* textureScratchImage[2];
@@ -1454,6 +1461,7 @@ typedef struct {
     image_t* videoAccumImage; /* motion blur sum of video sub-frames, created on first use */
     FBO_t* videoAccumFbo;
     FBO_t* waterDepthFbo;
+    FBO_t* softDepthFbo;
     FBO_t* textureScratchFbo[2];
     FBO_t* quarterFbo[2];
     FBO_t* calcLevelsFbo;
@@ -1982,6 +1990,8 @@ typedef struct shaderCommands_s {
     int numPasses;
     void (*currentStageIteratorFunc)(void);
     shaderStage_t** xstages;
+
+    float softSize; /* > 0: the batch is soft sprites of about this half size (tr_softsprites.c) */
 } shaderCommands_t;
 
 extern shaderCommands_t tess;
@@ -2377,6 +2387,18 @@ void RB_SurfaceEdgeChip(srfEdgeChip_t* surf);
 void RB_EdgeChipDraw(void);
 void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheader_t* header);
 qboolean R_EdgeChipNear(const msurface_t* surf);
+
+/* soft sprites (tr_softsprites.c) */
+#define SOFT_TMU 12 /* the opaque depth soft sprites read, bound again before each soft draw */
+extern cvar_t* r_softSprites;
+extern cvar_t* r_softSpritesScale;
+void R_SoftSpritesInit(void);
+void R_SoftSpritesPolys(void);
+int RB_SoftSpritesOpaqueSurfs(const drawSurf_t* drawSurfs, int numDrawSurfs);
+void RB_SoftSpritesMidScene(const drawSurf_t* blended, int numBlended);
+void RB_SoftSpritesEndView(void);
+float RB_SoftSpriteSize(const drawSurf_t* drawSurf, int entityNum, const shader_t* shader);
+void RB_SetSoftParams(shaderProgram_t* sp, const shaderStage_t* pStage);
 
 /* ambient occlusion (tr_ao.c) */
 #define AO_TMU 7 /* the main pass reads the occlusion here; bound again before each draw */
