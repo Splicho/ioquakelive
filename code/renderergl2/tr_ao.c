@@ -741,6 +741,17 @@ void R_AoStartup(void) {
         AO_InitGL();
 }
 
+/* r_effectsStatus: why the occlusion cannot run, NULL when it can */
+const char* R_AoFailure(void) {
+    if (ao.glFailed)
+        return "its programs did not build (needs OpenGL 3.2)";
+    if (ao.targetsFailed)
+        return "its render targets could not be made";
+    if (r_ao->integer && !ao.glTried)
+        return "not set up: r_ao was 0 when the renderer started";
+    return NULL;
+}
+
 qboolean R_AoActive(void) {
     return ao.active;
 }

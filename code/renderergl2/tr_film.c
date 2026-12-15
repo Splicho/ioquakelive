@@ -508,6 +508,11 @@ static qboolean LutFind(const char* value, char* out, int outSize) {
     return qfalse;
 }
 
+/* r_effectsStatus: the LUT file in use, NULL for none */
+const char* R_FilmLutInUse(void) {
+    return lut.image ? lut.loaded : NULL;
+}
+
 /*
 Called once a frame from the front end.  Works out which LUT should be in use
 (the per map one if allowed and present, else r_filmLut) and loads it when

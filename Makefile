@@ -1430,6 +1430,7 @@ Q3R2OBJ = \
   $(B)/renderergl2/tr_curve.o \
   $(B)/renderergl2/tr_depthhaze.o \
   $(B)/renderergl2/tr_dof.o \
+  $(B)/renderergl2/tr_effects.o \
   $(B)/renderergl2/tr_dsa.o \
   $(B)/renderergl2/tr_extramath.o \
   $(B)/renderergl2/tr_extensions.o \
@@ -1467,6 +1468,7 @@ Q3R2OBJ = \
   $(B)/renderergl2/tr_shader.o \
   $(B)/renderergl2/tr_shadows.o \
   $(B)/renderergl2/tr_smoke.o \
+  $(B)/renderergl2/tr_softsprites.o \
   $(B)/renderergl2/tr_fluid.o \
   $(B)/renderergl2/tr_sky.o \
   $(B)/renderergl2/tr_ssr.o \

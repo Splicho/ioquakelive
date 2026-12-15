@@ -3053,6 +3053,7 @@ static unsigned* ecv_indexes;
 static int ecv_numIndexes, ecv_maxIndexes;
 
 static vao_t* ec_vao;  // of the loaded world; freed with the other VAOs
+static int ec_surfacesChipped;  // of the loaded world, for r_effectsStatus
 
 typedef void(APIENTRYP PFN_ECMULTIDRAW)(GLenum mode, const GLsizei* count, GLenum type, const void* const* indices, GLsizei drawcount);
 static PFN_ECMULTIDRAW ec_qglMultiDrawElements;
@@ -5174,6 +5175,11 @@ static void EC_SafetyNets(void) {
     ec_safety = 0;
 }
 
+/* r_effectsStatus: surfaces of the loaded map that got chipped edges */
+int R_EdgeChipSurfaces(void) {
+    return ec_surfacesChipped;
+}
+
 void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheader_t* header) {
     const dmodel_t* model;
     int startTime, i, b, e, s, numChipped = 0, addedTris = 0, origTris = 0;
@@ -5185,6 +5191,7 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
     ecv_drawn = NULL;
     ecv_numDrawn = ecv_maxDrawn = 0;
     ECK_Free();
+    ec_surfacesChipped = 0;
     if (!r_edgeChip->integer)
         return;
 
@@ -5389,6 +5396,7 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
     }
     EC_LinkPartners();
     EC_CreateVao();
+    ec_surfacesChipped = ec_vao ? numChipped : 0;
     if (r_edgeChipDebugPoint->string[0])
         EC_DumpNear();
     if (r_edgeChipDebugPoint->string[0]) {

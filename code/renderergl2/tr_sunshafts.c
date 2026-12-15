@@ -472,6 +472,15 @@ static void SS_MakeNoise(void) {
     ri.Hunk_FreeTempMemory(data);
 }
 
+/* r_effectsStatus: why the sun shafts cannot run, NULL when they can (or have not been tried yet) */
+const char* R_SunShaftsFailure(void) {
+    if (ss.glFailed)
+        return "their programs did not build (needs OpenGL 3.2 and framebuffer objects)";
+    if (ss.targetsFailed)
+        return "their render targets could not be made";
+    return NULL;
+}
+
 static qboolean SS_InitGL(void) {
     if (ss.glTried)
         return !ss.glFailed;

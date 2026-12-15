@@ -69,6 +69,8 @@ void R_AddPolygonSurfaces(void) {
     tr.shiftedEntityNum = tr.currentEntityNum << QSORT_REFENTITYNUM_SHIFT;
     fogMask = -((tr.refdef.rdflags & RDF_NOFOG) == 0);
 
+    R_SoftSpritesPolys();
+
     for (i = 0, poly = tr.refdef.polys; i < tr.refdef.numPolys; i++, poly++) {
         sh = R_GetShaderByHandle(poly->hShader);
         R_AddDrawSurf((void*)poly, sh, poly->fogIndex & fogMask, qfalse, qfalse, 0 );
@@ -100,6 +102,7 @@ void RE_AddPolyToScene(qhandle_t hShader, int numVerts, const polyVert_t* verts,
         poly->hShader = hShader;
         poly->numVerts = numVerts;
         poly->verts = &backEndData->polyVerts[r_numpolyverts];
+        poly->softSize = 0.0f;
 
         Com_Memcpy(poly->verts, &verts[numVerts * j], numVerts * sizeof(*verts));
 

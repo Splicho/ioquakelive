@@ -280,6 +280,32 @@ def p_quake(c):
     return saturation(c, 1.03)
 
 
+def p_natural(c):
+    # Photographic grade: neutral white balance, a gentle filmic toe and
+    # shoulder on brightness only, highlights that lose colour as they near
+    # white (like ACES), and the most saturated colours (Quake Live's armour,
+    # items, plasma, blood) eased a little.  Every step either scales a colour
+    # or moves it towards its own grey, which keeps its hue exactly, so skin,
+    # blood and the map's materials keep theirs.
+    y = luma(c)[..., None]
+    mx = c.max(-1, keepdims=True)
+    mn = c.min(-1, keepdims=True)
+    sat = np.where(mx > 1e-6, (mx - mn) / np.maximum(mx, 1e-6), 0)
+    # tame only what is already very saturated: 1 - 0.12 s^2 (s = 1: -12%)
+    c = y + (c - y) * (1 - 0.12 * sat ** 2)
+    # highlight desaturation by brightness: from 60% luma up, at most 30%
+    c = c + (y - c) * np.clip((y - 0.6) / 0.4, 0, 1) ** 2 * 0.3
+    # filmic curve on the brightness, applied as a gain (keeps the hue)
+    curve = shoulder(contrast(y, 1.08, 0.42), 0.86)
+    c = np.where(y > 1e-6, c * curve / np.maximum(y, 1e-6), c)
+    # anything pushed past white goes towards its grey instead of clipping
+    # (clipping one channel would shift the hue)
+    y = luma(c)
+    mx = c.max(-1)
+    t = np.where(mx > 1, np.clip((mx - 1) / np.maximum(mx - y, 1e-6), 0, 1), 0)
+    return c + (y[..., None] - c) * t[..., None]
+
+
 PRESETS = {
     "neutral": (p_neutral, "Identity: no change. A starting point and a test."),
     "filmic": (p_filmic, "Subtle film: gentle S curve, soft highlights, a little warmth."),
@@ -290,6 +316,7 @@ PRESETS = {
     "gritty": (p_gritty, "Desaturated and gritty: half colour, hard mid tones, matte blacks."),
     "punchy": (p_punchy, "High contrast and punchy: deep blacks, vivid colour."),
     "quake": (p_quake, "Tuned for Quake Live maps: richer rust and brown, cooler stone, more depth."),
+    "natural": (p_natural, "Photographic: neutral balance, gentle filmic curve, ACES-like highlight roll-off, tamed saturation, no hue shifts."),
 }
 
 

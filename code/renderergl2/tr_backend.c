@@ -362,22 +362,29 @@ void RB_RenderDrawSurfList(drawSurf_t* drawSurfs, int numDrawSurfs) {
     backEnd.pc.c_surfaces += numDrawSurfs;
 
     for (i = 0, drawSurf = drawSurfs; i < numDrawSurfs; i++, drawSurf++) {
+        float softSize;
+
         if (drawSurf->sort == oldSort && drawSurf->cubemapIndex == oldCubemapIndex) {
             if (RB_SkipInDepthFill(shader))
                 continue;
 
-            rb_surfaceTable[*drawSurf->surface](drawSurf->surface);
-            continue;
+            // a soft and a hard polygon of one shader do not share a batch
+            if (!backEnd.softSprites || (RB_SoftSpriteSize(drawSurf, entityNum, shader) > 0.0f) == (tess.softSize > 0.0f)) {
+                rb_surfaceTable[*drawSurf->surface](drawSurf->surface);
+                continue;
+            }
         }
         oldSort = drawSurf->sort;
         R_DecomposeSort(drawSurf->sort, &entityNum, &shader, &fogNum, &dlighted, &pshadowed);
         cubemapIndex = drawSurf->cubemapIndex;
+        softSize = RB_SoftSpriteSize(drawSurf, entityNum, shader);
 
-        if (shader != NULL && (shader != oldShader || fogNum != oldFogNum || dlighted != oldDlighted || pshadowed != oldPshadowed || cubemapIndex != oldCubemapIndex || (entityNum != oldEntityNum && !shader->entityMergable))) {
+        if (shader != NULL && (shader != oldShader || fogNum != oldFogNum || dlighted != oldDlighted || pshadowed != oldPshadowed || cubemapIndex != oldCubemapIndex || (entityNum != oldEntityNum && !shader->entityMergable) || (softSize > 0.0f) != (tess.softSize > 0.0f))) {
             if (oldShader != NULL) {
                 RB_EndSurface();
             }
             RB_BeginSurface(shader, fogNum, cubemapIndex);
+            tess.softSize = softSize;
             backEnd.pc.c_surfBatches++;
             oldShader = shader;
             oldFogNum = fogNum;
@@ -946,17 +953,22 @@ const void* RB_DrawSurfs(const void* data) {
     if (!isShadowView) {
         // missile smoke and liquid gore go over the opaque world and under
         // what is blended, the blood first so the smoke covers it
+        // and soft sprites read the depth of all that
         int opaque = RB_SmokeOpaqueSurfs(cmd->drawSurfs, cmd->numDrawSurfs);
 
         if (opaque < 0)
             opaque = RB_FluidOpaqueSurfs(cmd->drawSurfs, cmd->numDrawSurfs);
+        if (opaque < 0)
+            opaque = RB_SoftSpritesOpaqueSurfs(cmd->drawSurfs, cmd->numDrawSurfs);
         if (opaque < 0) {
             RB_RenderDrawSurfList(cmd->drawSurfs, cmd->numDrawSurfs);
         } else {
             RB_RenderDrawSurfList(cmd->drawSurfs, opaque);
             RB_FluidMidScene();
             RB_SmokeMidScene();
+            RB_SoftSpritesMidScene(cmd->drawSurfs + opaque, cmd->numDrawSurfs - opaque);
             RB_RenderDrawSurfList(cmd->drawSurfs + opaque, cmd->numDrawSurfs - opaque);
+            RB_SoftSpritesEndView();
         }
 
         RB_WaterMask(cmd->drawSurfs, cmd->numDrawSurfs);
