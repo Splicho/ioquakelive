@@ -939,6 +939,67 @@ static int CL_VideoPipeArgs(const char** args, int maxArgs, char* buf, int bufSi
     return n;
 }
 
+/*
+The options cl_aviPipeFormat may use, and whether each takes a value: codec
+settings only. Anything else (inputs, maps, filters, attachments, a bare word
+ffmpeg would take as one more output file) is refused, and no value may name
+a path, so a command that sets the cvar can choose how the video is encoded
+but cannot make ffmpeg read or write other files.
+*/
+static const struct {
+    const char* name;
+    qboolean value;
+} cl_pipeOptions[] = {
+    {"-c:v", qtrue},        {"-codec:v", qtrue},     {"-vcodec", qtrue},       {"-preset", qtrue},
+    {"-tune", qtrue},       {"-profile:v", qtrue},   {"-level", qtrue},        {"-rc", qtrue},
+    {"-cq", qtrue},         {"-qp", qtrue},          {"-crf", qtrue},          {"-b:v", qtrue},
+    {"-maxrate", qtrue},    {"-maxrate:v", qtrue},   {"-bufsize", qtrue},      {"-bufsize:v", qtrue},
+    {"-g", qtrue},          {"-bf", qtrue},          {"-b_ref_mode", qtrue},   {"-rc-lookahead", qtrue},
+    {"-spatial-aq", qtrue}, {"-temporal-aq", qtrue}, {"-aq-strength", qtrue},  {"-multipass", qtrue},
+    {"-gpu", qtrue},        {"-threads", qtrue},     {"-x264-params", qtrue},  {"-x265-params", qtrue},
+    {"-frames:v", qtrue},   {"-vframes", qtrue},     {"-movflags", qtrue},     {"-c:a", qtrue},
+    {"-b:a", qtrue},        {"-an", qfalse},
+};
+
+static qboolean CL_VideoPipeArgsAllowed(const char** args, int n) {
+    int i, j;
+
+    for (i = 0; i < n; i++) {
+        for (j = 0; j < (int)ARRAY_LEN(cl_pipeOptions); j++) {
+            if (!strcmp(args[i], cl_pipeOptions[j].name)) {
+                break;
+            }
+        }
+        if (j == (int)ARRAY_LEN(cl_pipeOptions)) {
+            Com_Printf(S_COLOR_YELLOW "cl_aviPipeFormat: \"%s\" is not an allowed codec option\n", args[i]);
+            return qfalse;
+        }
+        if (cl_pipeOptions[j].value) {
+            const char* v = ++i < n ? args[i] : "";
+
+            if (!v[0] || (v[0] == '-' && !(v[1] >= '0' && v[1] <= '9')) || strchr(v, '/') || strchr(v, '\\')) {
+                Com_Printf(S_COLOR_YELLOW "cl_aviPipeFormat: bad value for %s\n", cl_pipeOptions[j].name);
+                return qfalse;
+            }
+        }
+    }
+    return qtrue;
+}
+
+/* qfalse, with the reason in the console, when cl_aviPipeFormat is set but cannot be used */
+static qboolean CL_VideoPipeFormatOk(const char** args, char* buf, int bufSize, int* count) {
+    *count = 0;
+    if (!cl_aviPipeFormat->string[0]) {
+        return qtrue;
+    }
+    *count = CL_VideoPipeArgs(args, MAX_PIPE_ARGS, buf, bufSize);
+    if (!*count) {
+        Com_Printf(S_COLOR_YELLOW "cl_aviPipeFormat is empty or has more than %i options\n", MAX_PIPE_ARGS);
+        return qfalse;
+    }
+    return CL_VideoPipeArgsAllowed(args, *count);
+}
+
 static void* CL_VideoOpenFfmpeg(const char* file) {
     char out[MAX_OSPATH];
     char log[MAX_OSPATH];
@@ -971,16 +1032,13 @@ static void* CL_VideoOpenFfmpeg(const char* file) {
     Com_sprintf(log, sizeof(log), "%s.log", out);
     Com_sprintf(crf, sizeof(crf), "%i", (int)Com_Clamp(0, 51, cl_videoCrf->value));
     FS_CreatePath(out);
-    if (!cl_aviPipeFormat->string[0]) {
+    if (!CL_VideoPipeFormatOk(custom + 10, customBuf, sizeof(customBuf), &n)) {
+        return NULL;
+    }
+    if (!n) {
         return Sys_PipeOpen(argv, log);
     }
     /* the same input, colour conversion, colour tags and output; the codec options from cl_aviPipeFormat */
-    n = CL_VideoPipeArgs(custom + 10, MAX_PIPE_ARGS, customBuf, sizeof(customBuf));
-    if (!n) {
-        Com_Printf(S_COLOR_YELLOW "cl_aviPipeFormat is empty or has more than %i options: using the default\n",
-                   MAX_PIPE_ARGS);
-        return Sys_PipeOpen(argv, log);
-    }
     Com_Memcpy(custom, argv, 10 * sizeof(*custom));
     Com_Memcpy(custom + 10 + n, argv + 16, 6 * sizeof(*custom));
     custom[16 + n] = "-y";
@@ -1039,6 +1097,16 @@ void CL_Video_f(void) {
     if (afd.fileOpen) {
         Com_Printf("Already recording %s\n", afd.fileName);
         return;
+    }
+    {
+        const char* args[MAX_PIPE_ARGS];
+        char buf[MAX_CVAR_VALUE_STRING];
+        int n;
+
+        if (!CL_VideoPipeFormatOk(args, buf, sizeof(buf), &n)) {
+            Com_Printf(S_COLOR_RED "Could not start the video: fix or clear cl_aviPipeFormat\n");
+            return;
+        }
     }
     CL_VideoFileName(file, sizeof(file), Cmd_Argc() > 1 ? Cmd_Argv(1) : "", "mp4");
     if (CL_VideoOpenEncoder(file)) {

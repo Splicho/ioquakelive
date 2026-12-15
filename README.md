@@ -143,7 +143,7 @@ The exact commands used by CI, including packaging, are in [`.github/workflows/m
 - Bunch of QoL improvements, native quake 3 gore, cpma fullbright skins etc.
 - `.fx` scripting engine, known from wolfcam/q3mme.
 - Motion blur for `video` captures (OpenGL 2): `cl_aviMotionBlur` sets the quality (sub-frames per video frame: 0 off, 4, 8, 16, 32), `cl_aviShutter` the intensity (shutter angle 0-360, 180 is the film look) and `cl_aviShutterWindow` the weighting (0 box, 1 smooth, 2 trail). Works with timescale slow motion; costs one rendered frame per sub-frame, nothing in play.
-- `video` pipes its frames straight to ffmpeg (next to the game or in PATH), no AVI on disk. `cl_aviPipeFormat` sets the codec options, e.g. `-c:v h264_nvenc -preset p5 -tune hq -rc vbr -cq 14 -b:v 0 -an` for the GPU encoder; empty keeps libx264 at `cl_videoCrf` with audio. The BT.709 colour conversion and tags stay. Protected: a server or a game module's cvar calls cannot change it.
+- `video` pipes its frames straight to ffmpeg (next to the game or in PATH), no AVI on disk. `cl_aviPipeFormat` sets the codec options, e.g. `-c:v h264_nvenc -preset p5 -tune hq -rc vbr -cq 14 -b:v 0 -an` for the GPU encoder; empty keeps libx264 at `cl_videoCrf` with audio. The BT.709 colour conversion and tags stay. Only codec options are accepted (no inputs, filters, maps or paths) and no shell runs, so whoever sets it can only change how the video is encoded.
 - New console commands: `help <command or cvar>` and `searchconsole`.
 
 ## If your antivirus blocks it
