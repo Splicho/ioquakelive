@@ -62,6 +62,7 @@ cvar_t* cl_autoRecordDemo;
 cvar_t* cl_matchAlerts;
 cvar_t* cl_videoFrameRate;
 cvar_t* cl_videoCrf;
+cvar_t* cl_aviPipeFormat;
 cvar_t* cl_aviMotionJpeg;
 cvar_t* cl_aviMotionBlur;
 cvar_t* cl_aviShutter;
@@ -3853,6 +3854,8 @@ void CL_Init(void) {
     cl_videoFrameRate = Cvar_Get("cl_videoFrameRate", "60", CVAR_ARCHIVE);
     Cvar_SetDescription(cl_videoFrameRate, "Frame rate of `video` captures. Each frame advances 1000 / (cl_videoFrameRate * timescale) ms of game time, so with `video` timescale 2 gives half speed and 0.5 double speed.\nSlow motion by s: cl_videoFrameRate 60/s^2 and timescale s (960 and 0.25 for quarter speed), then retime the file to 60 fps.");
     cl_videoCrf = Cvar_Get("cl_videoCrf", "16", CVAR_ARCHIVE);
+    cl_aviPipeFormat = Cvar_Get("cl_aviPipeFormat", "", CVAR_ARCHIVE | CVAR_PROTECTED);
+    Cvar_SetDescription(cl_aviPipeFormat, "ffmpeg codec options of `video` captures (ffmpeg next to the game or in PATH), e.g. \"-c:v h264_nvenc -preset p5 -tune hq -rc vbr -cq 14 -b:v 0 -an\". The engine keeps the piped input, the BT.709 limited-range yuv420p conversion and colour tags, and the .mp4 output. Empty: libx264 at cl_videoCrf with AAC audio. Split on spaces, \"double quotes\" keep one argument; no shell is involved. Protected: a server or a game module's cvar calls cannot change it.");
     Cvar_Get("cl_videoRecording", "0", CVAR_ROM);
     cl_aviMotionJpeg = Cvar_Get("cl_aviMotionJpeg", "1", CVAR_ARCHIVE);
     cl_aviMotionBlur = Cvar_Get("cl_aviMotionBlur", "0", CVAR_ARCHIVE);

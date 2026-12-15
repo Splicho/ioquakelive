@@ -896,6 +896,49 @@ static qboolean CL_VideoFindExe(char* exe, int size) {
     return qfalse;
 }
 
+#define MAX_PIPE_ARGS 64
+
+/*
+Split cl_aviPipeFormat into ffmpeg arguments: spaces separate them, double
+quotes keep spaces inside one. Writes the strings into buf and returns how
+many fit in args (0 when the cvar is empty or too long).
+*/
+static int CL_VideoPipeArgs(const char** args, int maxArgs, char* buf, int bufSize) {
+    const char* s = cl_aviPipeFormat->string;
+    int n = 0, len = 0;
+
+    while (*s) {
+        qboolean quoted = qfalse;
+
+        while (*s == ' ' || *s == '\t') {
+            s++;
+        }
+        if (!*s) {
+            break;
+        }
+        if (n == maxArgs) {
+            return 0;
+        }
+        args[n++] = buf + len;
+        while (*s && (quoted || (*s != ' ' && *s != '\t'))) {
+            if (*s == '"') {
+                quoted = !quoted;
+            } else {
+                if (len >= bufSize - 1) {
+                    return 0;
+                }
+                buf[len++] = *s;
+            }
+            s++;
+        }
+        if (len >= bufSize) {
+            return 0;
+        }
+        buf[len++] = '\0';
+    }
+    return n;
+}
+
 static void* CL_VideoOpenFfmpeg(const char* file) {
     char out[MAX_OSPATH];
     char log[MAX_OSPATH];
@@ -917,6 +960,9 @@ static void* CL_VideoOpenFfmpeg(const char* file) {
                           "-movflags",   "+faststart",
                           "-y",          out,
                           NULL};
+    const char* custom[MAX_PIPE_ARGS + 20];
+    char customBuf[MAX_CVAR_VALUE_STRING];
+    int n;
 
     if (!CL_VideoFindExe(exe, sizeof(exe))) {
         return NULL;
@@ -925,7 +971,22 @@ static void* CL_VideoOpenFfmpeg(const char* file) {
     Com_sprintf(log, sizeof(log), "%s.log", out);
     Com_sprintf(crf, sizeof(crf), "%i", (int)Com_Clamp(0, 51, cl_videoCrf->value));
     FS_CreatePath(out);
-    return Sys_PipeOpen(argv, log);
+    if (!cl_aviPipeFormat->string[0]) {
+        return Sys_PipeOpen(argv, log);
+    }
+    /* the same input, colour conversion, colour tags and output; the codec options from cl_aviPipeFormat */
+    n = CL_VideoPipeArgs(custom + 10, MAX_PIPE_ARGS, customBuf, sizeof(customBuf));
+    if (!n) {
+        Com_Printf(S_COLOR_YELLOW "cl_aviPipeFormat is empty or has more than %i options: using the default\n",
+                   MAX_PIPE_ARGS);
+        return Sys_PipeOpen(argv, log);
+    }
+    Com_Memcpy(custom, argv, 10 * sizeof(*custom));
+    Com_Memcpy(custom + 10 + n, argv + 16, 6 * sizeof(*custom));
+    custom[16 + n] = "-y";
+    custom[17 + n] = out;
+    custom[18 + n] = NULL;
+    return Sys_PipeOpen(custom, log);
 }
 
 static qboolean CL_VideoOpenEncoder(const char* file) {

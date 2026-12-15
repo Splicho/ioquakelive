@@ -858,6 +858,7 @@ static const cvarHelp_t cvarHelp[] = {
                        HV("8") "Turns the sound back on"},
     {"cl_videoFrameRate", "frames per second of the " HC("video") " command"},
     {"cl_videoCrf", "quality of the " HC("video") " command with ffmpeg: lower is better and larger, 16 looks the same as the game"},
+    {"cl_aviPipeFormat", "ffmpeg output options of the " HC("video") " command, empty for libx264 at " HC("cl_videoCrf")},
     {"cl_aviMotionJpeg", "captures video as motion JPEG"},
     {"cl_forceavidemo", "plays demos at " HC("cl_videoFrameRate") " while capturing video"},
     {"cl_conXOffset", "moves the console text right, in pixels"},
