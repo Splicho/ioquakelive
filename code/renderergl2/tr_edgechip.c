@@ -77,7 +77,7 @@ void R_EdgeChipInit(void) {
     r_edgeChipProfile = ri.Cvar_Get("r_edgeChipProfile", "0", CVAR_TEMP);
     ri.Cvar_SetDescription(r_edgeChipProfile, "Measuring aid: prints the GPU time, back end CPU time and frame interval of the next N frames (best, median, worst), then goes back to 0.");
     r_edgeChipDebug = ri.Cvar_Get("r_edgeChipDebug", "0", CVAR_TEMP | CVAR_LATCH);
-    ri.Cvar_SetDescription(r_edgeChipDebug, "Checking aid (bits, needs vid_restart): 1 prints the load times, 2 writes edgechip/<map>_cams.txt, camera views of the chipped edges, and keeps what edgechip_sweep needs.");
+    ri.Cvar_SetDescription(r_edgeChipDebug, "Checking aid (bits, needs vid_restart): 1 prints the load times, every stretch held back (a face covered by another brush or not drawn) and every cut left whole, 2 writes edgechip/<map>_cams.txt, camera views of the chipped edges, and keeps what edgechip_sweep needs.");
     r_edgeChipDebugPoint = ri.Cvar_Get("r_edgeChipDebugPoint", "", CVAR_TEMP);
     ri.Cvar_SetDescription(r_edgeChipDebugPoint, "Checking aid: \"x y z radius\": at load, writes edgechip/<map>_near.obj, the plain and the chipped triangles of the surfaces there.");
     ri.Cmd_AddCommand("edgechip_sweep", R_EdgeChipSweep_f);
@@ -188,7 +188,6 @@ qboolean R_EdgeChipNear(const msurface_t* surf) {
 
     if (ecs_framePhase == 0 || ecs_framePhase == 2 || (ecs_framePhase == 1 && !ecs_natural))
         return ecs_framePhase == 1;
-
 
     max = r_edgeChipDistance->value;
     if (max <= 0.0f)
@@ -439,6 +438,7 @@ typedef struct {
     int numVerts, maxVerts;
     int* indexes;
     int numIndexes, maxIndexes;
+    int numFaceIndexes;  // the cut faces; the chamfers follow
     int* hash;
     int hashSize;
     int* next;
@@ -496,6 +496,9 @@ typedef struct {
 
     ecBuild_t* builds;  // per surface, only for chipped ones
     int numEdgesFound, numEdgesExposed;
+    int numSamplesClamped, numCutFailed, numTJunctionPolys;
+    int* pairs;  // (surface, partner) of surfaces sharing a chipped edge
+    int numPairs, maxPairs;
 } ecState_t;
 
 static ecState_t ec;
@@ -634,11 +637,24 @@ static qboolean EC_Bary(const float* a, const float* b, const float* c, const fl
     return qtrue;
 }
 
-// is a point of the side's plane on a drawn triangle
+// is a point of the side's plane on a drawn triangle (the last one found is tried first)
+static const ecSide_t* ec_coveredSide;
+static int ec_coveredCand, ec_coveredTri;
+
 static qboolean EC_Covered(const ecSide_t* side, const vec3_t p) {
     int c, i, a0, a1;
 
     EC_PlaneAxes(side->normal, &a0, &a1);
+
+    if (ec_coveredSide == side) {
+        srfBspSurface_t* cv = (srfBspSurface_t*)ec.w->surfaces[ec.cands[side->firstCand + ec_coveredCand]].data;
+        float bary[3];
+
+        i = ec_coveredTri;
+        if (EC_Bary(cv->verts[cv->indexes[i]].xyz, cv->verts[cv->indexes[i + 1]].xyz, cv->verts[cv->indexes[i + 2]].xyz, p, a0, a1, bary) &&
+            bary[0] >= -0.001f && bary[1] >= -0.001f && bary[2] >= -0.001f)
+            return qtrue;
+    }
 
     for (c = 0; c < side->numCand; c++) {
         msurface_t* surf = &ec.w->surfaces[ec.cands[side->firstCand + c]];
@@ -653,8 +669,12 @@ static qboolean EC_Covered(const ecSide_t* side, const vec3_t p) {
             float bary[3];
             if (!EC_Bary(cv->verts[cv->indexes[i]].xyz, cv->verts[cv->indexes[i + 1]].xyz, cv->verts[cv->indexes[i + 2]].xyz, p, a0, a1, bary))
                 continue;
-            if (bary[0] >= -0.001f && bary[1] >= -0.001f && bary[2] >= -0.001f)
+            if (bary[0] >= -0.001f && bary[1] >= -0.001f && bary[2] >= -0.001f) {
+                ec_coveredSide = side;
+                ec_coveredCand = c;
+                ec_coveredTri = i;
                 return qtrue;
+            }
         }
     }
 
@@ -859,9 +879,37 @@ static float EC_SideWidth(const ecSide_t* side, const vec3_t org, const vec3_t t
     return width;
 }
 
+/*
+How far a face can be cut back from its edge at u: the face must go on being a
+drawn surface with open space in front of it (no other brush sitting on it)
+all the way, or the cut would open the inside of that other brush, whose
+faces against this one were never drawn.
+*/
+#define EC_FREE_STEP 0.5f
+
+static float EC_FreeDepth(const ecEdge_t* e, int j, float u, float dmax) {
+    const ecSide_t* side = &ec.bsides[e->side[j]];
+    float w;
+    vec3_t p, q;
+
+    VectorMA(e->org, u, e->dir, p);
+    for (w = EC_FREE_STEP; w <= dmax + EC_FREE_STEP; w += EC_FREE_STEP) {
+        VectorMA(p, w, e->t[j], q);
+        if (!EC_Covered(side, q))
+            return w - EC_FREE_STEP;
+        VectorMA(q, 0.3f, e->n[j], q);
+        if (EC_PointInSolid(q))
+            return w - EC_FREE_STEP;
+    }
+    return dmax + EC_FREE_STEP;
+}
+
+static float* ec_free[2];
+static int ec_maxFree;
+
 static void EC_AddRun(const ecEdge_t* proto, float ua, float ub, const float dmax[2]) {
     ecEdge_t* e;
-    int n, k, s;
+    int n, k, s, m, numFree, held;
     float step = (ec.level >= 2) ? 2.0f : 4.0f;
     float cell = (ec.level >= 2) ? 20.0f : 28.0f;
     float chipChance = (ec.level >= 2) ? 0.5f : 0.35f;
@@ -908,13 +956,14 @@ static void EC_AddRun(const ecEdge_t* proto, float ua, float ub, const float dma
     e->firstSample = ec.numSamples;
     e->numSamples = n + 1;
 
+    // the profiles as the noise makes them
     for (k = 0; k <= n; k++) {
         float u = ua + (ub - ua) * (float)k / (float)n;
         float taper = EC_Smooth((u - ua) / EC_TAPER) * EC_Smooth((ub - u) / EC_TAPER);
         float chip = 0.0f, chipSide[2] = {1.0f, 1.0f};
         int c, c0 = (int)floor(u / cell);
         int ki = (int)floor(u / step + 0.5f);  // stable index along the edge
-        float d[2];
+        int si = e->firstSample + k;
 
         for (c = c0 - 1; c <= c0 + 1; c++) {
             float center, halfw, depth, x;
@@ -935,22 +984,76 @@ static void EC_AddRun(const ecEdge_t* proto, float ua, float ub, const float dma
             }
         }
 
+        ec.su[si] = u;
         for (s = 0; s < 2; s++) {
             float base = 0.9f + 2.6f * EC_Noise(e->seed + 11 * s + 1, u / 9.0f) + 0.8f * (EC_Rand(e->seed + 17 * s + 3, ki) - 0.5f);
-            d[s] = (MAX(base, 0.6f) + chip * chipSide[s]) * ec.depthScale;
-            d[s] = MIN(d[s], dmax[s]) * taper;
-            if (k == 0 || k == n)
-                d[s] = 0.0f;
-            e->vmax[s] = MAX(e->vmax[s], d[s]);
+            ec.sd[s][si] = (k == 0 || k == n) ? 0.0f : MIN((MAX(base, 0.6f) + chip * chipSide[s]) * ec.depthScale, dmax[s]) * taper;
+        }
+        ec.sr[si] = chip * taper;  // for the rows between, below
+    }
+    ec.numSamples += n + 1;
+
+    /*
+    How far each face is free, every unit along the stretch, as deep as the
+    profile around there goes.  The line between two samples is straight, so
+    what is free around both neighbours bounds a sample.
+    */
+    numFree = (int)ceil(ub - ua) + 1;
+    if (numFree > ec_maxFree) {
+        for (s = 0; s < 2; s++) {
+            EC_FREE(ec_free[s]);
+            ec_free[s] = malloc(numFree * sizeof(float));
+        }
+        ec_maxFree = numFree;
+    }
+    if (!ec_free[0] || !ec_free[1]) {
+        ec_maxFree = 0;
+        ec.numSamples -= n + 1;
+        ec.numEdges--;
+        return;
+    }
+    for (m = 0; m < numFree; m++) {
+        float u = MIN(ua + (float)m, ub);
+        for (s = 0; s < 2; s++) {
+            float need = 0.0f;
+            for (k = 0; k <= n; k++) {
+                if (fabs(ec.su[e->firstSample + k] - u) <= step + 2.0f)
+                    need = MAX(need, ec.sd[s][e->firstSample + k]);
+            }
+            ec_free[s][m] = (need > 0.0f) ? EC_FreeDepth(e, s, u, need + 0.25f) : 1e9f;
+        }
+    }
+
+    for (k = 0, held = 0; k <= n; k++) {
+        int si = e->firstSample + k;
+        float u = ec.su[si];
+        int ki = (int)floor(u / step + 0.5f);
+        float chipTaper = ec.sr[si];
+
+        for (s = 0; s < 2; s++) {
+            float freeDepth = 1e9f;
+            int m0 = (int)floor(u - ua - step) - 1, m1 = (int)ceil(u - ua + step) + 1;
+
+            for (m = MAX(m0, 0); m <= MIN(m1, numFree - 1); m++)
+                freeDepth = MIN(freeDepth, ec_free[s][m] - 0.25f);
+            if (ec.sd[s][si] > freeDepth) {
+                ec.sd[s][si] = MAX(freeDepth, 0.0f);
+                ec.numSamplesClamped++;
+                held++;
+            }
+            e->vmax[s] = MAX(e->vmax[s], ec.sd[s][si]);
         }
 
-        ec.su[ec.numSamples] = u;
-        ec.sd[0][ec.numSamples] = d[0];
-        ec.sd[1][ec.numSamples] = d[1];
         // how far the rows between the cut lines sink into the brush
-        ec.sr[ec.numSamples] = (0.1f + 0.4f * EC_Rand(e->seed + 131, ki)) * MIN(d[0], d[1]) + 0.25f * chip * taper * ec.depthScale;
-        ec.sr2[ec.numSamples] = (0.1f + 0.4f * EC_Rand(e->seed + 137, ki)) * MIN(d[0], d[1]) + 0.25f * chip * taper * ec.depthScale;
-        ec.numSamples++;
+        ec.sr[si] = (0.1f + 0.4f * EC_Rand(e->seed + 131, ki)) * MIN(ec.sd[0][si], ec.sd[1][si]) + 0.25f * chipTaper * ec.depthScale;
+        ec.sr2[si] = (0.1f + 0.4f * EC_Rand(e->seed + 137, ki)) * MIN(ec.sd[0][si], ec.sd[1][si]) + 0.25f * chipTaper * ec.depthScale;
+    }
+    if (held && (r_edgeChipDebug->integer & 1)) {
+        vec3_t a, b;
+        VectorMA(e->org, ua, e->dir, a);
+        VectorMA(e->org, ub, e->dir, b);
+        ri.Printf(PRINT_ALL, "edgechip: stretch (%.1f %.1f %.1f) - (%.1f %.1f %.1f) held back at %d of %d depth samples (a face covered or not drawn)\n", a[0], a[1], a[2],
+                  b[0], b[1], b[2], held, 2 * (n + 1));
     }
 
     e->vmax[0] += 0.01f;
@@ -1631,6 +1734,17 @@ static void EC_CutPoly(const ecCut_t* c, const ecPoly_t* qin, ecPolys_t* out) {
                         exit = j;
                     }
                 }
+                // a cut off tip (sliver polygons): the line comes back out of the
+                // outline at about the same u, where the cut run along the outline ends
+                {
+                    int nj = ec_bndNext[cur];
+                    for (k = 0; k < nb && ec_bndOutCut[nj]; k++)
+                        nj = ec_bndNext[nj];
+                    if (nj != cur && !ec_bndOutCut[nj] && fabs(ec_bnd[nj].u - from->u) <= 0.001f && (exit < 0 || ec_bnd[nj].u <= bestU)) {
+                        exit = nj;
+                        bestU = MAX(ec_bnd[nj].u, from->u);
+                    }
+                }
                 if (exit < 0)
                     break;
 
@@ -1660,6 +1774,84 @@ static void EC_CutPoly(const ecCut_t* c, const ecPoly_t* qin, ecPolys_t* out) {
         if (nl >= 3)
             EC_EarClip(ec_loop, nl, out, flip);
     }
+}
+
+/*
+The cut of a polygon is checked by its area: what was kept and what the
+profile takes away must add up to the polygon.  A polygon the cut gets wrong
+(slivers, nearly flat corners) is left whole, which can never open a hole.
+*/
+
+#define EC_AREA_PTS (EC_MAX_PPTS + 8)
+
+// keeps the part of a (u, w) polygon where a * u + b * w + c <= 0
+static int EC_Clip2D(const double* in, int n, double a, double b, double c, double* out) {
+    int i, m = 0;
+
+    for (i = 0; i < n && m < EC_AREA_PTS - 1; i++) {
+        const double* p = in + 2 * i;
+        const double* q = in + 2 * ((i + 1) % n);
+        double dp = a * p[0] + b * p[1] + c, dq = a * q[0] + b * q[1] + c;
+
+        if (dp <= 0.0) {
+            out[2 * m] = p[0];
+            out[2 * m + 1] = p[1];
+            m++;
+        }
+        if ((dp < 0.0 && dq > 0.0) || (dp > 0.0 && dq < 0.0)) {
+            double t = dp / (dp - dq);
+            out[2 * m] = p[0] + t * (q[0] - p[0]);
+            out[2 * m + 1] = p[1] + t * (q[1] - p[1]);
+            m++;
+        }
+    }
+    return m;
+}
+
+static double EC_Area2D(const double* p, int n) {
+    double a = 0.0;
+    int i;
+
+    for (i = 0; i < n; i++) {
+        const double* q = p + 2 * ((i + 1) % n);
+        a += p[2 * i] * q[1] - q[0] * p[2 * i + 1];
+    }
+    return 0.5 * fabs(a);
+}
+
+static void EC_PolyUW(const ecCut_t* c, const ecVert_t* v, int n, double* uw) {
+    int i;
+
+    for (i = 0; i < n; i++) {
+        uw[2 * i] = (double)DotProduct(v[i].xyz, c->e->dir) - (double)c->orgU;
+        uw[2 * i + 1] = (double)DotProduct(v[i].xyz, c->t) - (double)c->orgT;
+    }
+}
+
+// area of a polygon under the cut line (w < d(u))
+static double EC_CutAwayArea(const ecCut_t* c, const double* uw, int n) {
+    double a = 0.0, umin = 1e30, umax = -1e30;
+    double t0[2 * EC_AREA_PTS], t1[2 * EC_AREA_PTS], t2[2 * EC_AREA_PTS];
+    int i, k;
+
+    for (i = 0; i < n; i++) {
+        umin = MIN(umin, uw[2 * i]);
+        umax = MAX(umax, uw[2 * i]);
+    }
+    for (k = 0; k < c->n; k++) {
+        double u0 = c->su[k], u1 = c->su[k + 1], slope;
+        int m;
+
+        if (u1 <= umin || u0 >= umax || u1 - u0 < 1e-6)
+            continue;
+        slope = (c->sd[k + 1] - c->sd[k]) / (u1 - u0);
+        m = EC_Clip2D(uw, n, -1.0, 0.0, u0, t0);                           // u >= u0
+        m = EC_Clip2D(t0, m, 1.0, 0.0, -u1, t1);                           // u <= u1
+        m = EC_Clip2D(t1, m, -slope, 1.0, -(c->sd[k] - slope * u0), t2);  // w <= d(u)
+        if (m >= 3)
+            a += EC_Area2D(t2, m);
+    }
+    return a;
 }
 
 // cuts the band of one edge out of a polygon list
@@ -1708,7 +1900,36 @@ static void EC_ClipBand(const ecPolys_t* in, ecPolys_t* out, int edge, int sideI
                 continue;
         }
 
-        EC_CutPoly(&c, &poly, out);
+        {
+            int firstOut = out->numP, firstV = out->numV, firstSeg = ec.numSegs, o;
+            double uw[2 * EC_AREA_PTS], areaIn, areaCut, areaOut = 0.0, perim = 0.0;
+
+            EC_CutPoly(&c, &poly, out);
+
+            EC_PolyUW(&c, poly.v, poly.n, uw);
+            areaIn = EC_Area2D(uw, poly.n);
+            areaCut = EC_CutAwayArea(&c, uw, poly.n);
+            for (i = 0; i < poly.n; i++)
+                perim += sqrt((uw[2 * i] - uw[2 * ((i + 1) % poly.n)]) * (uw[2 * i] - uw[2 * ((i + 1) % poly.n)]) +
+                              (uw[2 * i + 1] - uw[2 * ((i + 1) % poly.n) + 1]) * (uw[2 * i + 1] - uw[2 * ((i + 1) % poly.n) + 1]));
+            for (o = firstOut; o < out->numP; o++) {
+                double ouw[2 * EC_AREA_PTS];
+                int on = MIN(out->count[o], EC_MAX_PPTS);
+                EC_PolyUW(&c, out->v + out->first[o], on, ouw);
+                areaOut += EC_Area2D(ouw, on);
+            }
+            if (fabs(areaIn - areaCut - areaOut) > 0.002 + 0.0005 * perim) {
+                if (r_edgeChipDebug->integer & 1)
+                    ri.Printf(PRINT_ALL, "edgechip: cut of a polygon of surface %d by edge %d failed (area %.3f, cut %.3f, kept %.3f), left whole\n", surf, edge,
+                              areaIn, areaCut, areaOut);
+                out->numP = firstOut;
+                out->numV = firstV;
+                ec.numSegs = firstSeg;
+                EC_PolysAdd(out, poly.v, poly.n);
+                ec.numCutFailed++;
+                continue;
+            }
+        }
     }
 }
 
@@ -1934,15 +2155,47 @@ static int EC_SegCmp(const void* a, const void* b) {
     return (sa->ua < sb->ua) ? -1 : (sa->ua > sb->ua) ? 1 : 0;
 }
 
-static int EC_PolylineFromSegs(int first, int num, ecStripPt_t* pts, int maxPts) {
+static void EC_EdgePoint(const ecEdge_t* e, float u, int surf, ecStripPt_t* pt) {
+    VectorMA(e->org, u, e->dir, pt->xyz);
+    pt->u = u;
+    pt->surf = surf;
+}
+
+// points of the edge itself from u0 to u1, at u0, at the samples between and at u1
+static int EC_EdgeRun(const ecEdge_t* e, float u0, float u1, int surf, ecStripPt_t* pts, int n, int maxPts) {
+    int k;
+
+    if (n < maxPts)
+        EC_EdgePoint(e, u0, surf, &pts[n++]);
+    for (k = 0; k < e->numSamples && n < maxPts - 1; k++) {
+        float u = ec.su[e->firstSample + k];
+        if (u > u0 + 0.01f && u < u1 - 0.01f)
+            EC_EdgePoint(e, u, surf, &pts[n++]);
+    }
+    if (n < maxPts)
+        EC_EdgePoint(e, u1, surf, &pts[n++]);
+    return n;
+}
+
+/*
+The cut line of one face along an edge, from the pieces the clipping left.
+Where there is none (a polygon left whole, or no drawn surface there) the
+face reaches the edge, so the line goes along the edge itself: a straight
+bridge at depth would fold the chamfer under the other face's cut.
+*/
+static int EC_PolylineFromSegs(const ecEdge_t* e, int first, int num, ecStripPt_t* pts, int maxPts) {
     int i, n = 0;
 
-    for (i = first; i < first + num && n + 2 <= maxPts; i++) {
+    for (i = first; i < first + num && n + 4 <= maxPts; i++) {
         const ecSeg_t* sg = &ec.segs[i];
 
         if (!n || sg->ua - pts[n - 1].u > 0.01f || Distance(sg->pa, pts[n - 1].xyz) > 0.01f) {
             if (n && sg->ua < pts[n - 1].u - 0.01f)
                 continue;  // overlaps what is there
+            if (!n && sg->ua > e->ua + 0.01f)
+                n = EC_EdgeRun(e, e->ua, sg->ua, sg->surf, pts, n, maxPts - 3);
+            else if (n && sg->ua - pts[n - 1].u > 0.01f)
+                n = EC_EdgeRun(e, pts[n - 1].u, sg->ua, pts[n - 1].surf, pts, n, maxPts - 3);
             VectorCopy(sg->pa, pts[n].xyz);
             pts[n].u = sg->ua;
             n++;
@@ -1953,6 +2206,8 @@ static int EC_PolylineFromSegs(int first, int num, ecStripPt_t* pts, int maxPts)
         pts[n].surf = sg->surf;
         n++;
     }
+    if (n && pts[n - 1].u < e->ub - 0.01f)
+        n = EC_EdgeRun(e, pts[n - 1].u, e->ub, pts[n - 1].surf, pts, n, maxPts);
     return n;
 }
 
@@ -1977,18 +2232,125 @@ typedef struct {
 
 static ecStripTri_t ec_tris[EC_MAX_ROWS * EC_MAX_ROWPTS * 2];
 
-static int ec_stripsBuilt, ec_stripsSkipped, ec_stripsPatched, ec_stripTris;
+static int ec_stripsBuilt, ec_stripsSkipped, ec_stripsPatched, ec_stripTris, ec_stripsNoBackstop;
+
+// emits a triangle wound to face dir (in the surface's winding)
+static void EC_BackstopTri(int surfNum, const vec3_t a, const vec3_t b2, const vec3_t c, const vec3_t facing) {
+    ecBuild_t* b = &ec.builds[surfNum];
+    vec3_t e1, e2, n, ccw;
+    ecVert_t v[3];
+    int idx[3], k;
+
+    VectorSubtract(b2, a, e1);
+    VectorSubtract(c, a, e2);
+    CrossProduct(e1, e2, n);
+    if (DotProduct(n, n) < 1e-8f)
+        return;
+    VectorNormalize(n);
+    if (DotProduct(n, facing) < 0.0f)
+        VectorScale(n, -1.0f, n);
+    EC_SampleSurface(surfNum, a, &v[0]);
+    EC_SampleSurface(surfNum, b2, &v[1]);
+    EC_SampleSurface(surfNum, c, &v[2]);
+    for (k = 0; k < 3; k++)
+        idx[k] = EC_BuildVert(b, &v[k], n, 1.0f);
+    // n faces the way asked; (a, b, c) winds counter clockwise about it when its cross product agrees
+    CrossProduct(e1, e2, ccw);
+    if (DotProduct(ccw, n) * EC_SurfaceWinding(surfNum) < 0.0f)
+        EC_BuildTri(b, idx[0], idx[2], idx[1]);
+    else
+        EC_BuildTri(b, idx[0], idx[1], idx[2]);
+}
+
+static void EC_BackstopQuad(int surfNum, const vec3_t a, const vec3_t b2, const vec3_t c, const vec3_t d, const vec3_t facing) {
+    EC_BackstopTri(surfNum, a, b2, c, facing);
+    EC_BackstopTri(surfNum, a, c, d, facing);
+}
+
+/*
+The V under a stretch: from past the deepest cut on one face, down below the
+deepest point of the chamfer, up to past the deepest cut on the other face,
+along the whole stretch, closed at both ends.  Its apex is raised until it
+is inside solid along the stretch (thin brushes).
+*/
+static void EC_StripBackstop(const ecEdge_t* e, int surfNum) {
+    float sinkMax = 0.0f, depth;
+    vec3_t A[2], B[2], D[2], E[2], mid, facing, toE;
+    int k, tries, end;
+
+    if (surfNum < 0)
+        return;
+    for (k = 0; k < e->numSamples; k++)
+        sinkMax = MAX(sinkMax, MAX(ec.sr[e->firstSample + k], ec.sr2[e->firstSample + k]));
+
+    for (depth = sinkMax + 1.0f, tries = 0; tries < 5; tries++, depth *= 0.5f) {
+        for (end = 0; end < 3; end++) {
+            // (the ends of the stretch can be on the brush's own end face)
+            float in = MIN(1.0f, 0.25f * (e->ub - e->ua));
+            float u = (end == 0) ? e->ua + in : (end == 1) ? 0.5f * (e->ua + e->ub) : e->ub - in;
+            vec3_t p;
+            VectorMA(e->org, u, e->dir, p);
+            VectorMA(p, 0.5f * e->vmax[0], e->t[0], p);
+            VectorMA(p, 0.5f * e->vmax[1], e->t[1], p);
+            VectorMA(p, -depth, e->bis, p);
+            if (!EC_PointInSolid(p))
+                break;
+        }
+        if (end == 3)
+            break;
+    }
+    if (tries == 5) {
+        ec_stripsNoBackstop++;
+        return;
+    }
+
+    for (end = 0; end < 2; end++) {
+        float u = end ? e->ub : e->ua;
+        VectorMA(e->org, u, e->dir, E[end]);
+        // just under the faces, past the deepest cut
+        VectorMA(E[end], e->vmax[0] + 1.0f, e->t[0], A[end]);
+        VectorMA(A[end], -0.05f, e->n[0], A[end]);
+        VectorMA(E[end], e->vmax[1] + 1.0f, e->t[1], B[end]);
+        VectorMA(B[end], -0.05f, e->n[1], B[end]);
+        VectorMA(E[end], 0.5f * e->vmax[0], e->t[0], D[end]);
+        VectorMA(D[end], 0.5f * e->vmax[1], e->t[1], D[end]);
+        VectorMA(D[end], -depth, e->bis, D[end]);
+    }
+
+    // the two sides of the V face the edge
+    VectorAdd(E[0], E[1], mid);
+    VectorScale(mid, 0.5f, mid);
+    {
+        vec3_t c;
+        VectorAdd(A[0], A[1], c);
+        VectorAdd(c, D[0], c);
+        VectorAdd(c, D[1], c);
+        VectorScale(c, 0.25f, c);
+        VectorSubtract(mid, c, toE);
+        EC_BackstopQuad(surfNum, A[0], A[1], D[1], D[0], toE);
+        VectorAdd(B[0], B[1], c);
+        VectorAdd(c, D[0], c);
+        VectorAdd(c, D[1], c);
+        VectorScale(c, 0.25f, c);
+        VectorSubtract(mid, c, facing);
+        EC_BackstopQuad(surfNum, B[0], B[1], D[1], D[0], facing);
+    }
+    // the ends face into the stretch
+    EC_BackstopQuad(surfNum, E[0], A[0], D[0], B[0], e->dir);
+    VectorScale(e->dir, -1.0f, facing);
+    EC_BackstopQuad(surfNum, E[1], A[1], D[1], B[1], facing);
+}
 
 static void EC_BuildStrip(int edge, int firstSeg[2], int numSeg[2]) {
     const ecEdge_t* e = &ec.edges[edge];
     int rowN[EC_MAX_ROWS];
     int numRows = (ec.level >= 2) ? 4 : 3;
-    int s, r, k, numTris = 0, t;
+    int s, r, k, numTris = 0, t, firstSurf = -1;
     vec3_t w, ref;
     qboolean flip;
 
-    rowN[0] = EC_PolylineFromSegs(firstSeg[0], numSeg[0], ec_rows[0], EC_MAX_ROWPTS);
-    rowN[numRows - 1] = EC_PolylineFromSegs(firstSeg[1], numSeg[1], ec_rows[numRows - 1], EC_MAX_ROWPTS);
+    rowN[0] = EC_PolylineFromSegs(e, firstSeg[0], numSeg[0], ec_rows[0], EC_MAX_ROWPTS);
+    rowN[numRows - 1] = EC_PolylineFromSegs(e, firstSeg[1], numSeg[1], ec_rows[numRows - 1], EC_MAX_ROWPTS);
     if (rowN[0] < 2 && rowN[numRows - 1] < 2) {
         ec_stripsSkipped++;
         return;
@@ -2029,6 +2391,19 @@ static void EC_BuildStrip(int edge, int firstSeg[2], int numSeg[2]) {
             // a single middle row sinks fully, two rows a bit less
             if (numRows > 3)
                 sink *= 0.8f;
+            // but never under a face past its cut line: the chamfer would fold back on itself
+            {
+                vec3_t base;
+                int j;
+
+                VectorScale(e->t[0], (1.0f - f) * ec.sd[0][si], base);
+                VectorMA(base, f * ec.sd[1][si], e->t[1], base);
+                for (j = 0; j < 2; j++) {
+                    float toward = -DotProduct(e->bis, e->t[j]);  // how much sinking moves along the face
+                    if (toward > 0.01f)
+                        sink = MIN(sink, MAX(0.0f, 0.9f * (ec.sd[j][si] - DotProduct(base, e->t[j])) / toward));
+                }
+            }
             VectorMA(e->org, ec.su[si], e->dir, pt->xyz);
             VectorMA(pt->xyz, (1.0f - f) * ec.sd[0][si], e->t[0], pt->xyz);
             VectorMA(pt->xyz, f * ec.sd[1][si], e->t[1], pt->xyz);
@@ -2124,6 +2499,8 @@ static void EC_BuildStrip(int edge, int firstSeg[2], int numSeg[2]) {
 
         if (surfNum < 0)
             continue;
+        if (firstSurf < 0)
+            firstSurf = surfNum;
         b = &ec.builds[surfNum];
         nf = ((srfBspSurface_t*)ec.w->surfaces[surfNum].data)->cullPlane.normal;
 
@@ -2150,22 +2527,55 @@ static void EC_BuildStrip(int edge, int firstSeg[2], int numSeg[2]) {
             idx[c] = pt->cacheIdx;
         }
 
-        // wound like the surface's own triangles (the map's front faces are clockwise)
-        {
-            vec3_t e1, e2, n, outward;
-            const float* p0 = ec_rows[tri->r[0]][tri->i[0]].xyz;
-
-            VectorSubtract(ec_rows[tri->r[1]][tri->i[1]].xyz, p0, e1);
-            VectorSubtract(ec_rows[tri->r[2]][tri->i[2]].xyz, p0, e2);
-            CrossProduct(e1, e2, n);
-            VectorAdd(ec_rows[tri->r[0]][tri->i[0]].normal, ec_rows[tri->r[1]][tri->i[1]].normal, outward);
-            VectorAdd(outward, ec_rows[tri->r[2]][tri->i[2]].normal, outward);
-            if (DotProduct(n, outward) * EC_SurfaceWinding(surfNum) < 0.0f)
-                EC_BuildTri(b, idx[0], idx[2], idx[1]);
-            else
-                EC_BuildTri(b, idx[0], idx[1], idx[2]);
-        }
+        /*
+        Wound like the surface's own triangles (the map's front faces are
+        clockwise).  Every zipper triangle has the same orientation in the
+        strip's (along the edge, across the rows) parameters, so one decision
+        holds for the whole strip: a triangle's own normal can point anywhere
+        when it is a sliver.
+        */
+        if ((flip ? -1.0f : 1.0f) * EC_SurfaceWinding(surfNum) < 0.0f)
+            EC_BuildTri(b, idx[0], idx[2], idx[1]);
+        else
+            EC_BuildTri(b, idx[0], idx[1], idx[2]);
         ec_stripTris++;
+    }
+
+    EC_StripBackstop(e, firstSurf);
+
+    // every surface cut along this edge or holding a piece of its chamfer is a partner of the others
+    {
+        int surfs[64], numSurfs = 0, a, b2;
+
+        for (s = 0; s < 2; s++) {
+            for (k = 0; k < numSeg[s]; k++) {
+                int sn = ec.segs[firstSeg[s] + k].surf;
+                for (a = 0; a < numSurfs && surfs[a] != sn; a++)
+                    ;
+                if (a == numSurfs && numSurfs < (int)ARRAY_LEN(surfs))
+                    surfs[numSurfs++] = sn;
+            }
+        }
+        for (r = 0; r < numRows; r += numRows - 1) {
+            for (k = 0; k < rowN[r]; k++) {
+                int sn = ec_rows[r][k].surf;
+                if (sn < 0)
+                    continue;
+                for (a = 0; a < numSurfs && surfs[a] != sn; a++)
+                    ;
+                if (a == numSurfs && numSurfs < (int)ARRAY_LEN(surfs))
+                    surfs[numSurfs++] = sn;
+            }
+        }
+        EC_GROW(ec.pairs, ec.numPairs, ec.maxPairs, 2 * numSurfs * numSurfs);
+        for (a = 0; a < numSurfs; a++) {
+            for (b2 = 0; b2 < numSurfs; b2++) {
+                if (a == b2)
+                    continue;
+                ec.pairs[ec.numPairs++] = surfs[a];
+                ec.pairs[ec.numPairs++] = surfs[b2];
+            }
+        }
     }
 
     ec_stripsBuilt++;
@@ -2260,6 +2670,16 @@ static void EC_FinishSurface(int surfNum, int* addedTris) {
     for (i = 0; i < b->numIndexes; i++)
         ecv_indexes[ecv_numIndexes++] = (unsigned)(base + b->indexes[i]);
     ecv_numVerts += b->numVerts;
+
+    chip->drawnView = -1;
+    if (b->numIndexes > b->numFaceIndexes) {
+        chip->chamfers = ri.Hunk_Alloc(sizeof(*chip->chamfers), h_low);
+        chip->chamfers->surfaceType = SF_EDGECHIP;
+        chip->chamfers->firstIndex = chip->firstIndex + b->numFaceIndexes;
+        chip->chamfers->numIndexes = b->numIndexes - b->numFaceIndexes;
+        chip->chamfers->numVerts = b->numVerts;
+        chip->chamfers->drawnView = -1;
+    }
 
     surf->chipData = (surfaceType_t*)chip;
     // the chamfer faces away from the plane: no plane culling
@@ -2789,6 +3209,343 @@ static void EC_DumpNear(void) {
     free(buf);
 }
 
+static int EC_PairCmp(const void* a, const void* b) {
+    const int* pa = a;
+    const int* pb = b;
+    if (pa[0] != pb[0])
+        return pa[0] - pb[0];
+    return pa[1] - pb[1];
+}
+
+// each chipped surface's partners, and the list of surfaces drawn chipped in a view
+static msurface_t** ecv_drawn;
+static int ecv_numDrawn, ecv_maxDrawn;
+
+static void EC_LinkPartners(void) {
+    int i, j;
+
+    ecv_drawn = ri.Hunk_Alloc(sizeof(*ecv_drawn) * (ec.w->numsurfaces + 1), h_low);
+    ecv_maxDrawn = ec.w->numsurfaces;
+    ecv_numDrawn = 0;
+    if (!ec.numPairs)
+        return;
+
+    qsort(ec.pairs, ec.numPairs / 2, 2 * sizeof(int), EC_PairCmp);
+    for (i = 0; i < ec.numPairs;) {
+        int sn = ec.pairs[i], n = 0;
+        srfEdgeChip_t* chip = (srfEdgeChip_t*)ec.w->surfaces[sn].chipData;
+
+        for (j = i; j < ec.numPairs && ec.pairs[j] == sn; j += 2) {
+            if (j == i || ec.pairs[j + 1] != ec.pairs[j - 1])
+                n++;
+        }
+        if (chip) {
+            int k = 0;
+            chip->partners = ri.Hunk_Alloc(sizeof(*chip->partners) * n, h_low);
+            for (j = i; j < ec.numPairs && ec.pairs[j] == sn; j += 2) {
+                if (j == i || ec.pairs[j + 1] != ec.pairs[j - 1])
+                    chip->partners[k++] = &ec.w->surfaces[ec.pairs[j + 1]];
+            }
+            chip->numPartners = k;
+        }
+        while (i < ec.numPairs && ec.pairs[i] == sn)
+            i += 2;
+    }
+}
+
+void R_EdgeChipDrawn(msurface_t* surf) {
+    srfEdgeChip_t* chip = (srfEdgeChip_t*)surf->chipData;
+
+    chip->drawnView = tr.viewCount;
+    if (ecv_drawn && ecv_numDrawn < ecv_maxDrawn)
+        ecv_drawn[ecv_numDrawn++] = surf;
+}
+
+void R_EdgeChipBeginView(void) {
+    ecv_numDrawn = 0;
+}
+
+/*
+A chipped surface's cut is closed by the chamfers of both faces of each edge;
+a neighbour that is not drawn chipped in this view (outside the frustum or the
+PVS, or plain because it is far) still has its chamfers drawn, once.
+*/
+void R_EdgeChipEndView(void) {
+    int i, j;
+
+    if (tr.viewParms.flags & (VPF_SHADOWMAP | VPF_DEPTHSHADOW))
+        return;
+    for (i = 0; i < ecv_numDrawn; i++) {
+        const srfEdgeChip_t* chip = (const srfEdgeChip_t*)ecv_drawn[i]->chipData;
+
+        for (j = 0; j < chip->numPartners; j++) {
+            msurface_t* p = chip->partners[j];
+            srfEdgeChip_t* pc = (srfEdgeChip_t*)p->chipData;
+
+            if (!pc || !pc->chamfers || pc->drawnView == tr.viewCount || pc->chamfers->drawnView == tr.viewCount)
+                continue;
+            pc->chamfers->drawnView = tr.viewCount;
+            pc->chamfers->dlightBits = 0;
+            pc->chamfers->pshadowBits = 0;
+            R_AddDrawSurf((surfaceType_t*)pc->chamfers, p->shader, p->fogIndex, 0, 0, p->cubemapIndex);
+        }
+    }
+    ecv_numDrawn = 0;
+}
+
+/*
+The cut faces of a surface, without T junctions: a vertex of one polygon that
+lies on an edge of another (where a cut met a polygon its neighbour kept
+whole, or split it at the edge line) goes into that edge too, or the two
+would leave a crack of sparkling pixels along it.  A polygon that took such
+vertexes is fanned from its centre.
+*/
+#define EC_TJ_CELL 8.0f
+#define EC_TJ_HASH 4096
+#define EC_TJ_TOL 0.01f
+
+static int ec_tjHead[EC_TJ_HASH];
+static int* ec_tjNext;
+static int* ec_tjCell[2];
+static int ec_tjMax;
+static ecVert_t ec_tjLoop[EC_MAX_LOOP];
+
+static unsigned EC_TjHash(int x, int y) {
+    return EC_Hash((unsigned)x * 73856093U ^ (unsigned)y * 19349663U) & (EC_TJ_HASH - 1);
+}
+
+static void EC_EmitFaces(const ecPolys_t* pl, ecBuild_t* b, const vec3_t normal) {
+    int a0, a1, i, p, numFixed = 0;
+
+    EC_PlaneAxes(normal, &a0, &a1);
+
+    if (pl->numV > ec_tjMax) {
+        EC_FREE(ec_tjNext);
+        EC_FREE(ec_tjCell[0]);
+        EC_FREE(ec_tjCell[1]);
+        ec_tjNext = malloc(pl->numV * sizeof(int));
+        ec_tjCell[0] = malloc(pl->numV * sizeof(int));
+        ec_tjCell[1] = malloc(pl->numV * sizeof(int));
+        ec_tjMax = pl->numV;
+    }
+    if (!ec_tjNext || !ec_tjCell[0] || !ec_tjCell[1]) {
+        ec_tjMax = 0;
+        return;
+    }
+    for (i = 0; i < EC_TJ_HASH; i++)
+        ec_tjHead[i] = -1;
+    for (i = 0; i < pl->numV; i++) {
+        int x = (int)floor(pl->v[i].xyz[a0] / EC_TJ_CELL), y = (int)floor(pl->v[i].xyz[a1] / EC_TJ_CELL);
+        unsigned h = EC_TjHash(x, y);
+        ec_tjCell[0][i] = x;
+        ec_tjCell[1][i] = y;
+        ec_tjNext[i] = ec_tjHead[h];
+        ec_tjHead[h] = i;
+    }
+
+    for (p = 0; p < pl->numP; p++) {
+        const ecVert_t* v = pl->v + pl->first[p];
+        int n = pl->count[p], k, nl = 0, inserted = 0, i0 = -1;
+
+        for (k = 0; k < n && nl < EC_MAX_LOOP - 1; k++) {
+            const float* A = v[k].xyz;
+            const float* B = v[(k + 1) % n].xyz;
+            vec3_t ab;
+            float len2, len, ts[64];
+            int idx[64], numT = 0, x, y, x0, x1, y0, y1, m;
+
+            ec_tjLoop[nl++] = v[k];
+            VectorSubtract(B, A, ab);
+            len2 = DotProduct(ab, ab);
+            if (len2 < 1e-6f)
+                continue;
+            len = sqrt(len2);
+            x0 = (int)floor((MIN(A[a0], B[a0]) - EC_TJ_TOL) / EC_TJ_CELL);
+            x1 = (int)floor((MAX(A[a0], B[a0]) + EC_TJ_TOL) / EC_TJ_CELL);
+            y0 = (int)floor((MIN(A[a1], B[a1]) - EC_TJ_TOL) / EC_TJ_CELL);
+            y1 = (int)floor((MAX(A[a1], B[a1]) + EC_TJ_TOL) / EC_TJ_CELL);
+            for (x = x0; x <= x1; x++) {
+                for (y = y0; y <= y1; y++) {
+                    // cells away from the edge's line
+                    float cx = (x + 0.5f) * EC_TJ_CELL - A[a0], cy = (y + 0.5f) * EC_TJ_CELL - A[a1];
+                    float ex = ab[a0], ey = ab[a1], el = sqrt(ex * ex + ey * ey);
+                    if (el > 1e-4f && fabs(cx * ey - cy * ex) / el > EC_TJ_CELL)
+                        continue;
+                    for (i = ec_tjHead[EC_TjHash(x, y)]; i >= 0; i = ec_tjNext[i]) {
+                        const float* P = pl->v[i].xyz;
+                        vec3_t ap, off;
+                        float t;
+
+                        if (ec_tjCell[0][i] != x || ec_tjCell[1][i] != y)
+                            continue;
+                        VectorSubtract(P, A, ap);
+                        t = DotProduct(ap, ab) / len2;
+                        if (t * len < 0.002f || (1.0f - t) * len < 0.002f)
+                            continue;
+                        VectorMA(ap, -t, ab, off);
+                        if (DotProduct(off, off) > EC_TJ_TOL * EC_TJ_TOL)
+                            continue;
+                        for (m = 0; m < numT && fabs(ts[m] - t) * len > 0.002f; m++)
+                            ;
+                        if (m < numT || numT >= (int)ARRAY_LEN(ts))
+                            continue;
+                        ts[numT] = t;
+                        idx[numT] = i;
+                        numT++;
+                    }
+                }
+            }
+            // in order along the edge
+            for (m = 1; m < numT; m++) {
+                int j;
+                for (j = m; j > 0 && ts[j - 1] > ts[j]; j--) {
+                    float tt = ts[j];
+                    int ti = idx[j];
+                    ts[j] = ts[j - 1];
+                    idx[j] = idx[j - 1];
+                    ts[j - 1] = tt;
+                    idx[j - 1] = ti;
+                }
+            }
+            for (m = 0; m < numT && nl < EC_MAX_LOOP - 1; m++)
+                ec_tjLoop[nl++] = pl->v[idx[m]];
+            inserted += numT;
+        }
+
+        if (!inserted) {
+            for (k = 1; k + 1 < n; k++) {
+                if (EC_TriArea2(v[0].xyz, v[k].xyz, v[k + 1].xyz) < 1e-8f)
+                    continue;
+                if (i0 < 0)
+                    i0 = EC_BuildVert(b, &v[0], normal, 1.0f);
+                EC_BuildTri(b, i0, EC_BuildVert(b, &v[k], normal, 1.0f), EC_BuildVert(b, &v[k + 1], normal, 1.0f));
+            }
+            continue;
+        }
+
+        // fanned from the centre of the polygon's own corners
+        {
+            ecVert_t c;
+            int ic;
+
+            Com_Memset(&c, 0, sizeof(c));
+            for (k = 0; k < n; k++) {
+                VectorAdd(c.xyz, v[k].xyz, c.xyz);
+                c.st[0] += v[k].st[0];
+                c.st[1] += v[k].st[1];
+                c.lm[0] += v[k].lm[0];
+                c.lm[1] += v[k].lm[1];
+                c.color[0] += v[k].color[0];
+                c.color[1] += v[k].color[1];
+                c.color[2] += v[k].color[2];
+                c.color[3] += v[k].color[3];
+            }
+            VectorScale(c.xyz, 1.0f / n, c.xyz);
+            c.st[0] /= n;
+            c.st[1] /= n;
+            c.lm[0] /= n;
+            c.lm[1] /= n;
+            Vector4Scale(c.color, 1.0f / n, c.color);
+            ic = EC_BuildVert(b, &c, normal, 1.0f);
+            for (k = 0; k < nl; k++) {
+                const ecVert_t* va = &ec_tjLoop[k];
+                const ecVert_t* vb = &ec_tjLoop[(k + 1) % nl];
+                if (EC_TriArea2(c.xyz, va->xyz, vb->xyz) < 1e-10f)
+                    continue;
+                EC_BuildTri(b, ic, EC_BuildVert(b, va, normal, 1.0f), EC_BuildVert(b, vb, normal, 1.0f));
+            }
+            numFixed++;
+        }
+    }
+    ec.numTJunctionPolys += numFixed;
+}
+
+/*
+Safety nets, never seen while the chipped geometry is whole: a copy of each
+chipped surface sunk a quarter unit into its brush, without the strips its
+chips cut (cracks across the face show it, in the face's own texture), and
+under every chipped stretch a V deeper than the chamfer, closed at both ends
+(cracks in or around the chamfer show that).  Either way nothing behind the
+wall can be seen through the chipped edges.
+*/
+#define EC_BACKSTOP_SINK 0.25f
+#define EC_BACKSTOP_MARGIN 0.25f
+
+static void EC_EmitPolyFan(ecBuild_t* b, const ecPoly_t* q, const vec3_t normal, float sink) {
+    int k, i0 = -1;
+    ecVert_t v[EC_MAX_PPTS];
+
+    for (k = 0; k < q->n; k++) {
+        v[k] = q->v[k];
+        VectorMA(v[k].xyz, -sink, normal, v[k].xyz);
+    }
+    for (k = 1; k + 1 < q->n; k++) {
+        if (EC_TriArea2(v[0].xyz, v[k].xyz, v[k + 1].xyz) < 1e-8f)
+            continue;
+        if (i0 < 0)
+            i0 = EC_BuildVert(b, &v[0], normal, 1.0f);
+        EC_BuildTri(b, i0, EC_BuildVert(b, &v[k], normal, 1.0f), EC_BuildVert(b, &v[k + 1], normal, 1.0f));
+    }
+}
+
+static void EC_FaceBackstop(int surfNum, ecBuild_t* b, const vec3_t normal) {
+    const srfBspSurface_t* cv = (const srfBspSurface_t*)ec.w->surfaces[surfNum].data;
+    ecPolys_t pl[2];
+    int cur = 0, i, k, p;
+
+    Com_Memset(pl, 0, sizeof(pl));
+    for (i = 0; i + 2 < cv->numIndexes; i += 3) {
+        ecVert_t v[3];
+        for (k = 0; k < 3; k++)
+            EC_UnpackVert(&cv->verts[cv->indexes[i + k]], &v[k]);
+        EC_PolysAdd(&pl[0], v, 3);
+    }
+
+    // take out each chipped strip: u in [ua, ub] and w from the edge line to the deepest cut, with a margin
+    for (i = 0; i < ec.surfNumBands[surfNum]; i++) {
+        int band = ec.bandEdge[ec.surfFirstBand[surfNum] + i];
+        const ecEdge_t* e = &ec.edges[band >> 1];
+        const float* t = e->t[band & 1];
+        float orgU = DotProduct(e->org, e->dir), orgT = DotProduct(e->org, t);
+        float wmax = e->vmax[band & 1] + EC_BACKSTOP_MARGIN;
+
+        pl[cur ^ 1].numP = pl[cur ^ 1].numV = 0;
+        for (p = 0; p < pl[cur].numP; p++) {
+            ecPoly_t q, front, back, mid;
+
+            q.n = MIN(pl[cur].count[p], EC_MAX_PPTS);
+            Com_Memcpy(q.v, pl[cur].v + pl[cur].first[p], q.n * sizeof(ecVert_t));
+            // (inside the stretch's ends by a margin: the chips taper to nothing there, and the V is closed)
+            EC_Split(&q, e->dir, orgU + e->ua + EC_BACKSTOP_MARGIN, &front, &back);
+            EC_PolysAdd(&pl[cur ^ 1], back.v, back.n);  // before the stretch
+            if (front.n < 3)
+                continue;
+            q = front;
+            EC_Split(&q, e->dir, orgU + e->ub - EC_BACKSTOP_MARGIN, &front, &mid);
+            EC_PolysAdd(&pl[cur ^ 1], front.v, front.n);  // after it
+            if (mid.n < 3)
+                continue;
+            EC_Split(&mid, t, orgT + wmax, &front, &back);
+            EC_PolysAdd(&pl[cur ^ 1], front.v, front.n);  // past the cut
+            if (back.n < 3)
+                continue;
+            q = back;
+            EC_Split(&q, t, orgT - EC_BACKSTOP_MARGIN, &front, &back);
+            EC_PolysAdd(&pl[cur ^ 1], back.v, back.n);  // beyond the edge line: another face of this plane
+        }
+        cur ^= 1;
+    }
+
+    for (p = 0; p < pl[cur].numP; p++) {
+        ecPoly_t q;
+        q.n = MIN(pl[cur].count[p], EC_MAX_PPTS);
+        Com_Memcpy(q.v, pl[cur].v + pl[cur].first[p], q.n * sizeof(ecVert_t));
+        EC_EmitPolyFan(b, &q, normal, EC_BACKSTOP_SINK);
+    }
+    EC_PolysFree(&pl[0]);
+    EC_PolysFree(&pl[1]);
+}
+
 void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheader_t* header) {
     const dmodel_t* model;
     int startTime, i, b, e, s, numChipped = 0, addedTris = 0, origTris = 0;
@@ -2797,6 +3554,8 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
     int numModels;
 
     ec_vao = NULL;
+    ecv_drawn = NULL;
+    ecv_numDrawn = ecv_maxDrawn = 0;
     ECK_Free();
     if (!r_edgeChip->integer)
         return;
@@ -2804,7 +3563,8 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
     startTime = ri.Milliseconds();
 
     Com_Memset(&ec, 0, sizeof(ec));
-    ec_stripsBuilt = ec_stripsSkipped = ec_stripsPatched = ec_stripTris = 0;
+    ec_coveredSide = NULL;
+    ec_stripsBuilt = ec_stripsSkipped = ec_stripsPatched = ec_stripTris = ec_stripsNoBackstop = 0;
     ec.w = w;
     ec.level = r_edgeChip->integer;
     ec.depthScale = Com_Clamp(0.25f, 3.0f, r_edgeChipDepth->value);
@@ -2915,7 +3675,7 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
     for (s = 0; s < w->numsurfaces; s++) {
         srfBspSurface_t* cv;
         ecPolys_t polys[2];
-        int cur = 0, p;
+        int cur = 0;
         vec3_t normal;
 
         if (!ec.surfNumBands[s])
@@ -2940,22 +3700,12 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
         }
 
         VectorCopy(cv->cullPlane.normal, normal);
-        for (p = 0; p < polys[cur].numP; p++) {
-            const ecVert_t* v = polys[cur].v + polys[cur].first[p];
-            int n = polys[cur].count[p], k;
-            int i0 = -1;
-
-            for (k = 1; k + 1 < n; k++) {
-                if (EC_TriArea2(v[0].xyz, v[k].xyz, v[k + 1].xyz) < 1e-8f)
-                    continue;
-                if (i0 < 0)
-                    i0 = EC_BuildVert(&ec.builds[s], &v[0], normal, 1.0f);
-                EC_BuildTri(&ec.builds[s], i0, EC_BuildVert(&ec.builds[s], &v[k], normal, 1.0f), EC_BuildVert(&ec.builds[s], &v[k + 1], normal, 1.0f));
-            }
-        }
+        EC_EmitFaces(&polys[cur], &ec.builds[s], normal);
+        EC_FaceBackstop(s, &ec.builds[s], normal);
 
         EC_PolysFree(&polys[0]);
         EC_PolysFree(&polys[1]);
+        ec.builds[s].numFaceIndexes = ec.builds[s].numIndexes;
     }
 
     tStrips = ri.Milliseconds();
@@ -2986,12 +3736,13 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
         if (w->surfaces[s].chipData)
             numChipped++;
     }
+    EC_LinkPartners();
     EC_CreateVao();
     if (r_edgeChipDebugPoint->string[0])
         EC_DumpNear();
 
-    ri.Printf(PRINT_ALL, "r_edgeChip %d: %d convex edges, %d open stretches (%d closed, %d against a plain face, %d not cut), %d surfaces chipped, %d -> %d triangles (+%d, chamfers %d), static buffer %.1f MB, %d ms\n",
-              ec.level, ec.numEdgesFound, ec.numEdgesExposed, ec_stripsBuilt, ec_stripsPatched, ec_stripsSkipped, numChipped, origTris, origTris + addedTris, addedTris, ec_stripTris,
+    ri.Printf(PRINT_ALL, "r_edgeChip %d: %d convex edges, %d open stretches (%d closed, %d against a plain face, %d not cut), %d depth samples held back, %d cuts left whole, %d polygons rejoined, %d stretches without a back-stop, %d surfaces chipped, %d -> %d triangles (+%d, chamfers %d), static buffer %.1f MB, %d ms\n",
+              ec.level, ec.numEdgesFound, ec.numEdgesExposed, ec_stripsBuilt, ec_stripsPatched, ec_stripsSkipped, ec.numSamplesClamped, ec.numCutFailed, ec.numTJunctionPolys, ec_stripsNoBackstop, numChipped, origTris, origTris + addedTris, addedTris, ec_stripTris,
               (ecv_numVerts * sizeof(srfVert_t) + ecv_numIndexes * sizeof(unsigned)) / (1024.0f * 1024.0f), ri.Milliseconds() - startTime);
 
     if (r_edgeChipDebug->integer & 1)
@@ -3016,13 +3767,22 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
     EC_FREE(ec.sr2);
     EC_FREE(ec.edges);
     EC_FREE(ec.cands);
+    EC_FREE(ec.pairs);
     EC_FREE(ec.faces);
     EC_FREE(ec.surfOk);
     EC_FREE(ec.pts);
     EC_FREE(ec.bsides);
     EC_FREE(ec.brushFirstSide);
     EC_FREE(ec.brushSolid);
+    EC_FREE(ec_free[0]);
+    EC_FREE(ec_free[1]);
+    ec_maxFree = 0;
+    EC_FREE(ec_tjNext);
+    EC_FREE(ec_tjCell[0]);
+    EC_FREE(ec_tjCell[1]);
+    ec_tjMax = 0;
 }
+
 /*
 =============================================================================
 edgechip_sweep <cams file> [tag] [threshold] [natural]: a see-through check.  Every
