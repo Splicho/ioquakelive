@@ -85,6 +85,7 @@ void CG_DemoRewind(int snapshotNum, int serverCommandSequence) {
     cg.showJoinMenu = showJoinMenu;
 
     CG_InitLocalEntities();
+    CG_RailTrailTestClear();
     CG_InitMarkPolys();
     CG_ClearParticles();
     CG_InitTeamChat();
