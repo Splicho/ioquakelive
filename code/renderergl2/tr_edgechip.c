@@ -64,6 +64,7 @@ cvar_t* r_edgeChipProfile;
 cvar_t* r_edgeChipDebug;
 cvar_t* r_edgeChipDebugPoint;
 cvar_t* r_edgeChipSafety;
+static cvar_t* r_edgeChipVerify;
 
 static void R_EdgeChipSweep_f(void);
 static void R_EdgeChipView_f(void);
@@ -79,8 +80,10 @@ void R_EdgeChipInit(void) {
     ri.Cvar_SetDescription(r_edgeChipProfile, "Measuring aid: prints the GPU time, back end CPU time and frame interval of the next N frames (best, median, worst), then goes back to 0.");
     r_edgeChipDebug = ri.Cvar_Get("r_edgeChipDebug", "0", CVAR_TEMP | CVAR_LATCH);
     ri.Cvar_SetDescription(r_edgeChipDebug, "Checking aid (bits, needs vid_restart): 1 prints the load times, every stretch held back (a face covered by another brush or not drawn) and every cut left whole, and writes edgechip/<map>_leaks<pass>.txt, 4 checks the seal without dropping a stretch, 8 leaves the stretches near r_edgeChipDebugPoint plain, 2 writes edgechip/<map>_cams.txt, camera views of the chipped edges, and keeps what edgechip_sweep needs.");
+    r_edgeChipVerify = ri.Cvar_Get("r_edgeChipVerify", "0", CVAR_ARCHIVE | CVAR_LATCH);
+    ri.Cvar_SetDescription(r_edgeChipVerify, "r_edgeChip: at load, prove every chip sealed (no open edge the plain map did not have) and leave plain the stretches that are not; slower to load. 0 off (the inner hulls and safety nets stand behind the chips), 1 on. Needs vid_restart.");
     r_edgeChipSafety = ri.Cvar_Get("r_edgeChipSafety", "1", CVAR_ARCHIVE | CVAR_LATCH);
-    ri.Cvar_SetDescription(r_edgeChipSafety, "r_edgeChip: safety nets under the chips (a sunk copy of each chipped face, a V under each stretch), never seen while the chipped geometry is whole. 0 off, 1 on. Needs vid_restart.");
+    ri.Cvar_SetDescription(r_edgeChipSafety, "r_edgeChip: safety nets under the chips (a sunk copy of each chipped face, a V under each stretch, an inner hull in every solid brush near a chip), never seen while the chipped geometry is whole. 0 off, 1 on. Needs vid_restart.");
     r_edgeChipDebugPoint = ri.Cvar_Get("r_edgeChipDebugPoint", "", CVAR_TEMP);
     ri.Cvar_SetDescription(r_edgeChipDebugPoint, "Checking aid: \"x y z radius\": at load, writes edgechip/<map>_near.obj, the plain and the chipped triangles of the surfaces there, and prints the stretches and brushes there.");
     ri.Cmd_AddCommand("edgechip_sweep", R_EdgeChipSweep_f);
@@ -512,6 +515,7 @@ typedef struct {
     int numEdgesFound, numEdgesExposed, numEdgesOverlap;
     int numSamplesClamped, numCutFailed, numTJunctionPolys;
     int numPasses, numDropped, numLeaksLeft, numLeaksUnplaced, numConformed;
+    int numHulls, numHullTris, numHullDropped;
     int* pairs;  // (surface, partner) of surfaces sharing a chipped edge
     int numPairs, maxPairs;
 } ecState_t;
@@ -1049,56 +1053,9 @@ static qboolean EC_BoxesTouch(const vec3_t amins, const vec3_t amaxs, const vec3
 }
 
 // the face's triangles and the solid brushes around one side of a stretch, as deep as depth
-static void EC_GatherFree(const ecEdge_t* e, int j, float depth) {
-    const ecSide_t* side = &ec.bsides[e->side[j]];
-    vec3_t mins, maxs, p;
-    int c, i, k, lo[3], hi[3], x, y, z;
-
-    ClearBounds(mins, maxs);
-    for (k = 0; k < 2; k++) {
-        VectorMA(e->org, k ? e->ub : e->ua, e->dir, p);
-        AddPointToBounds(p, mins, maxs);
-        VectorMA(p, depth, e->t[j], p);
-        AddPointToBounds(p, mins, maxs);
-        VectorMA(p, 0.5f, e->n[j], p);
-        AddPointToBounds(p, mins, maxs);
-        VectorMA(p, -depth, e->t[j], p);
-        AddPointToBounds(p, mins, maxs);
-    }
-    for (k = 0; k < 3; k++) {
-        mins[k] -= 0.25f;
-        maxs[k] += 0.25f;
-    }
-
-    ecf.numTris = 0;
-    ecf.failed = qfalse;
-    for (c = 0; c < side->numCand; c++) {
-        msurface_t* surf = &ec.w->surfaces[ec.cands[side->firstCand + c]];
-        srfBspSurface_t* cv = (srfBspSurface_t*)surf->data;
-
-        if (!EC_BoxesTouch(mins, maxs, surf->cullinfo.bounds[0], surf->cullinfo.bounds[1]))
-            continue;
-        for (i = 0; i + 2 < cv->numIndexes; i += 3) {
-            const float* a = cv->verts[cv->indexes[i]].xyz;
-            const float* b = cv->verts[cv->indexes[i + 1]].xyz;
-            const float* d = cv->verts[cv->indexes[i + 2]].xyz;
-            for (k = 0; k < 3; k++) {
-                if (MAX(MAX(a[k], b[k]), d[k]) < mins[k] || MIN(MIN(a[k], b[k]), d[k]) > maxs[k])
-                    break;
-            }
-            if (k < 3)
-                continue;
-            EC_GROW(ecf.tri, ecf.numTris * 3, ecf.maxTris, 3);
-            if (!ecf.tri) {
-                ecf.failed = qtrue;
-                return;
-            }
-            ecf.tri[3 * ecf.numTris] = a;
-            ecf.tri[3 * ecf.numTris + 1] = b;
-            ecf.tri[3 * ecf.numTris + 2] = d;
-            ecf.numTris++;
-        }
-    }
+// the solid brushes whose box touches the box, into ecf.brush (ecf.failed when out of memory)
+static void EC_BrushesInBox(const vec3_t mins, const vec3_t maxs) {
+    int k, lo[3], hi[3], x, y, z;
 
     ecf.numBrushes = 0;
     if (!ecb.stamp) {
@@ -1150,6 +1107,212 @@ static void EC_GatherFree(const ecEdge_t* e, int j, float depth) {
                     ecf.brush[ecf.numBrushes++] = b;
                 }
             }
+}
+
+/*
+Inner hulls: every solid brush within reach of a chipped stretch gets its
+own convex hull drawn inside it, its sides moved in to clear the chips, a
+quarter unit where nothing is chipped.  What a chip takes away is no farther
+from one face's plane than the cut goes along the other face (the sunk
+middle row included: it never passes a cut line), so moving one of the
+edge's two planes in by the other face's deepest cut keeps the hull clear
+of it; the plane that needs the least.  The sides come from
+the brush planes, so the ones the map compiler took out (covered by a
+neighbour) are there too.  Strictly inside the solid, the hull shows only
+where a ray gets into a brush through a chip: a crack, a grazing view, the
+top of a block that the chipped brush above used to hide.  It shows wall,
+never what is behind it.
+*/
+#define EC_HULL_MARGIN 0.25f
+
+static float* ec_hullInset;  // per brush side (ec.bsides)
+static ecWinding_t ec_hullW[EC_MAX_BRUSH_SIDES];
+static int ec_hullWs[EC_MAX_BRUSH_SIDES];
+static int* ec_hullSurf;     // per brush: the surface its hull is drawn with, -1 none
+static int* ec_hullPartner;  // per brush: a surface of a chipped stretch next to it
+
+// a surface the brush's own sides draw with, -1 when every side is hidden
+static int EC_BrushSurface(int b) {
+    const dbrush_t* brush = &ec.brushes[b];
+    int first = ec.brushFirstSide[b], i;
+
+    if (first < 0)
+        return -1;
+    for (i = 0; i < brush->numSides; i++) {
+        const ecSide_t* side = &ec.bsides[first + i];
+        if (side->numCand > 0)
+            return ec.cands[side->firstCand];
+    }
+    return -1;
+}
+
+static int EC_EdgeSurface(const ecEdge_t* e) {
+    int j;
+    for (j = 0; j < 2; j++) {
+        const ecSide_t* side = &ec.bsides[e->side[j]];
+        if (side->numCand > 0)
+            return ec.cands[side->firstCand];
+    }
+    return -1;
+}
+
+// the inner hull of a brush, side by side; returns how many sides have a winding
+static int EC_HullSides(int b, ecWinding_t* out, int maxOut, int* outSide) {
+    const dbrush_t* brush = &ec.brushes[b];
+    int first = ec.brushFirstSide[b], i, j, n = 0;
+
+    for (i = 0; i < brush->numSides && n < maxOut; i++) {
+        const ecSide_t* side = &ec.bsides[first + i];
+        ecWinding_t* w = &out[n];
+
+        EC_BaseWinding(side->normal, side->dist - ec_hullInset[first + i], w);
+        for (j = 0; j < brush->numSides && w->n >= 3; j++) {
+            const ecSide_t* o = &ec.bsides[first + j];
+            if (j == i || o->planeNum == side->planeNum)
+                continue;
+            EC_ClipWinding(w, o->normal, o->dist - ec_hullInset[first + j]);
+        }
+        if (w->n >= 3) {
+            outSide[n] = first + i;
+            n++;
+        }
+    }
+    return n;
+}
+
+// after EC_FindEdges, with the brush grid: which brushes get a hull, how far in each side goes
+static void EC_MarkHulls(void) {
+    int e, b, k, i, numDropped = 0;
+
+    ec_hullInset = malloc((ec.numBSides + 1) * sizeof(float));
+    ec_hullSurf = malloc((ec.numBrushes + 1) * sizeof(int));
+    ec_hullPartner = malloc((ec.numBrushes + 1) * sizeof(int));
+    if (!ec_hullInset || !ec_hullSurf || !ec_hullPartner) {
+        // out of memory: no hulls, no chips
+        for (e = 0; e < ec.numEdges; e++)
+            ec.edges[e].dropped = 1;
+        return;
+    }
+    for (i = 0; i < ec.numBSides; i++)
+        ec_hullInset[i] = EC_HULL_MARGIN;
+    for (b = 0; b < ec.numBrushes; b++)
+        ec_hullSurf[b] = ec_hullPartner[b] = -1;
+
+    for (e = 0; e < ec.numEdges; e++) {
+        const ecEdge_t* E = &ec.edges[e];
+        float deep = MAX(E->vmax[0], E->vmax[1]), reach = deep + 2.0f;
+        // one of the edge's planes, the one that needs the least: in by the other face's deepest cut
+        int near = (E->vmax[1] <= E->vmax[0]) ? 0 : 1;
+        int pn = ec.bsides[E->side[near]].planeNum;
+        float inset = E->vmax[near ^ 1] + EC_HULL_MARGIN;
+        vec3_t mins, maxs, p;
+
+        ClearBounds(mins, maxs);
+        VectorMA(E->org, E->ua, E->dir, p);
+        AddPointToBounds(p, mins, maxs);
+        VectorMA(E->org, E->ub, E->dir, p);
+        AddPointToBounds(p, mins, maxs);
+        for (k = 0; k < 3; k++) {
+            mins[k] -= reach;
+            maxs[k] += reach;
+        }
+        EC_BrushesInBox(mins, maxs);
+        if (ecf.failed) {
+            ec.edges[e].dropped = 1;
+            continue;
+        }
+        for (k = 0; k < ecf.numBrushes; k++) {
+            const dbrush_t* brush;
+            int first;
+
+            b = ecf.brush[k];
+            first = ec.brushFirstSide[b];
+            if (first < 0 || !ec.brushSolid[b])
+                continue;
+            if (ec_hullSurf[b] < 0) {
+                ec_hullSurf[b] = EC_BrushSurface(b);
+                if (ec_hullSurf[b] < 0)
+                    ec_hullSurf[b] = EC_EdgeSurface(E);  // all of it hidden: drawn with the chipped face's look
+                ec_hullPartner[b] = EC_EdgeSurface(E);
+            }
+            // the sides on the stretch's planes (its own brush, or one overlapping it) clear the chip
+            brush = &ec.brushes[b];
+            for (i = 0; i < brush->numSides; i++) {
+                if (ec.bsides[first + i].planeNum == pn)
+                    ec_hullInset[first + i] = MAX(ec_hullInset[first + i], inset);
+            }
+        }
+    }
+
+    // a hull that comes out empty (a brush thinner than its chips): its stretches stay plain
+    for (b = 0; b < ec.numBrushes; b++) {
+        if (ec_hullSurf[b] < 0)
+            continue;
+        if (EC_HullSides(b, ec_hullW, ARRAY_LEN(ec_hullW), ec_hullWs) >= 4)
+            continue;
+        ec_hullSurf[b] = -1;
+        for (e = 0; e < ec.numEdges; e++) {
+            if (ec.bsides[ec.edges[e].side[0]].brush == b && !ec.edges[e].dropped) {
+                ec.edges[e].dropped = 1;
+                numDropped++;
+            }
+        }
+    }
+    ec.numHullDropped = numDropped;
+}
+
+static void EC_GatherFree(const ecEdge_t* e, int j, float depth) {
+    const ecSide_t* side = &ec.bsides[e->side[j]];
+    vec3_t mins, maxs, p;
+    int c, i, k;
+
+    ClearBounds(mins, maxs);
+    for (k = 0; k < 2; k++) {
+        VectorMA(e->org, k ? e->ub : e->ua, e->dir, p);
+        AddPointToBounds(p, mins, maxs);
+        VectorMA(p, depth, e->t[j], p);
+        AddPointToBounds(p, mins, maxs);
+        VectorMA(p, 0.5f, e->n[j], p);
+        AddPointToBounds(p, mins, maxs);
+        VectorMA(p, -depth, e->t[j], p);
+        AddPointToBounds(p, mins, maxs);
+    }
+    for (k = 0; k < 3; k++) {
+        mins[k] -= 0.25f;
+        maxs[k] += 0.25f;
+    }
+
+    ecf.numTris = 0;
+    ecf.failed = qfalse;
+    for (c = 0; c < side->numCand; c++) {
+        msurface_t* surf = &ec.w->surfaces[ec.cands[side->firstCand + c]];
+        srfBspSurface_t* cv = (srfBspSurface_t*)surf->data;
+
+        if (!EC_BoxesTouch(mins, maxs, surf->cullinfo.bounds[0], surf->cullinfo.bounds[1]))
+            continue;
+        for (i = 0; i + 2 < cv->numIndexes; i += 3) {
+            const float* a = cv->verts[cv->indexes[i]].xyz;
+            const float* b = cv->verts[cv->indexes[i + 1]].xyz;
+            const float* d = cv->verts[cv->indexes[i + 2]].xyz;
+            for (k = 0; k < 3; k++) {
+                if (MAX(MAX(a[k], b[k]), d[k]) < mins[k] || MIN(MIN(a[k], b[k]), d[k]) > maxs[k])
+                    break;
+            }
+            if (k < 3)
+                continue;
+            EC_GROW(ecf.tri, ecf.numTris * 3, ecf.maxTris, 3);
+            if (!ecf.tri) {
+                ecf.failed = qtrue;
+                return;
+            }
+            ecf.tri[3 * ecf.numTris] = a;
+            ecf.tri[3 * ecf.numTris + 1] = b;
+            ecf.tri[3 * ecf.numTris + 2] = d;
+            ecf.numTris++;
+        }
+    }
+
+    EC_BrushesInBox(mins, maxs);
 }
 
 static float EC_FreeDepth(const ecEdge_t* e, int j, float u, float dmax) {
@@ -2689,6 +2852,32 @@ static void EC_BackstopTri(int surfNum, const vec3_t a, const vec3_t b2, const v
     // n faces the way asked; (a, b, c) winds counter clockwise about it when its cross product agrees
     CrossProduct(e1, e2, ccw);
     if (DotProduct(ccw, n) * EC_SurfaceWinding(surfNum) < 0.0f)
+        EC_BuildTri(b, idx[0], idx[2], idx[1]);
+    else
+        EC_BuildTri(b, idx[0], idx[1], idx[2]);
+}
+
+// a hull triangle facing out of the hull, darkened, on one lightmap texel
+static void EC_HullTri(int surfNum, const vec3_t a, const vec3_t b2, const vec3_t c, const vec3_t facing, const vec2_t lm) {
+    ecBuild_t* b = &ec.builds[surfNum];
+    vec3_t e1, e2, ccw;
+    ecVert_t v[3];
+    int idx[3], k;
+
+    VectorSubtract(b2, a, e1);
+    VectorSubtract(c, a, e2);
+    CrossProduct(e1, e2, ccw);
+    if (DotProduct(ccw, ccw) < 1e-8f)
+        return;
+    EC_SampleSurface(surfNum, a, &v[0]);
+    EC_SampleSurface(surfNum, b2, &v[1]);
+    EC_SampleSurface(surfNum, c, &v[2]);
+    for (k = 0; k < 3; k++) {
+        v[k].lm[0] = lm[0];
+        v[k].lm[1] = lm[1];
+        idx[k] = EC_BuildVert(b, &v[k], facing, 0.5f);
+    }
+    if (DotProduct(ccw, facing) * EC_SurfaceWinding(surfNum) < 0.0f)
         EC_BuildTri(b, idx[0], idx[2], idx[1]);
     else
         EC_BuildTri(b, idx[0], idx[1], idx[2]);
@@ -5157,6 +5346,70 @@ static void EC_BuildChips(void) {
     Com_Memset(ec_redoEdge, 0, ec.numEdges);
 }
 
+// the hulls, in the chamfer range of their surface (drawn for a neighbour too)
+static void EC_BuildHulls(void) {
+    ecWinding_t* w = ec_hullW;
+    int* ws = ec_hullWs;
+    int b, i, k;
+
+    if (!ec_hullSurf)
+        return;
+    for (b = 0; b < ec.numBrushes; b++) {
+        int s = ec_hullSurf[b], n;
+        msurface_t* surf;
+        const srfBspSurface_t* cv;
+        vec2_t lm = {0.0f, 0.0f};
+
+        if (s < 0)
+            continue;
+        n = EC_HullSides(b, w, ARRAY_LEN(ec_hullW), ws);
+        if (n < 4)
+            continue;
+        if (!ec.builds[s].numIndexes)
+            EC_BuildPlain(s);
+        if (!ec.builds[s].numIndexes)
+            continue;
+        surf = &ec.w->surfaces[s];
+        cv = (const srfBspSurface_t*)surf->data;
+        // one lightmap texel of the surface for all of it: its own texels stop at its edges
+        for (i = 0; i < cv->numVerts; i++) {
+            lm[0] += cv->verts[i].lightmap[0] / cv->numVerts;
+            lm[1] += cv->verts[i].lightmap[1] / cv->numVerts;
+        }
+
+        for (k = 0; k < n; k++) {
+            const ecSide_t* side = &ec.bsides[ws[k]];
+            vec3_t p[EC_MAX_WPTS];
+            int m;
+
+            for (m = 0; m < w[k].n; m++) {
+                VectorSet(p[m], w[k].p[m][0], w[k].p[m][1], w[k].p[m][2]);
+                AddPointToBounds(p[m], surf->cullinfo.bounds[0], surf->cullinfo.bounds[1]);
+            }
+            for (m = 1; m + 1 < w[k].n; m++)
+                EC_HullTri(s, p[0], p[m], p[m + 1], side->normal, lm);
+            ec.numHullTris += w[k].n - 2;
+        }
+        ec.numHulls++;
+
+        // the hull's bounds count for culling: it is drawn with this surface
+        if (surf->cullinfo.type & CULLINFO_SPHERE) {
+            vec3_t c;
+            VectorAdd(surf->cullinfo.bounds[0], surf->cullinfo.bounds[1], c);
+            VectorScale(c, 0.5f, surf->cullinfo.localOrigin);
+            surf->cullinfo.radius = Distance(surf->cullinfo.bounds[0], surf->cullinfo.localOrigin);
+        }
+        // and with the chipped surfaces next to it
+        if (ec_hullPartner[b] >= 0 && ec_hullPartner[b] != s) {
+            EC_GROW(ec.pairs, ec.numPairs, ec.maxPairs, 4);
+            ec.pairs[ec.numPairs++] = s;
+            ec.pairs[ec.numPairs++] = ec_hullPartner[b];
+            ec.pairs[ec.numPairs++] = ec_hullPartner[b];
+            ec.pairs[ec.numPairs++] = s;
+        }
+    }
+}
+
 static void EC_SafetyNets(void) {
     int s, e;
 
@@ -5172,6 +5425,7 @@ static void EC_SafetyNets(void) {
         if (!ec.edges[e].dropped && ec.edges[e].stripSurf >= 0)
             EC_StripBackstop(&ec.edges[e], ec.edges[e].stripSurf);
     }
+    EC_BuildHulls();
     ec_safety = 0;
 }
 
@@ -5260,7 +5514,6 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
     tEdges = ri.Milliseconds();
     EC_FindCandidates();
     EC_FindEdges();
-    EC_FreeBrushGrid();
     if (r_edgeChipDebug->integer & 2) {
         EC_WriteCams();
         EC_KeepForSweep();
@@ -5284,6 +5537,8 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
             }
         }
     }
+    EC_MarkHulls();
+    EC_FreeBrushGrid();
     // which bands touch which surface
     ec.surfFirstBand = malloc(sizeof(int) * (w->numsurfaces + 1));
     ec.surfNumBands = malloc(sizeof(int) * (w->numsurfaces + 1));
@@ -5345,6 +5600,8 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
         EC_BuildChips();
         if (i == 0)
             tStrips = ri.Milliseconds();
+        if (!r_edgeChipVerify->integer && !(r_edgeChipDebug->integer & 4))
+            break;  // the hulls and the nets stand behind every chip; the proof is a checking aid
         if (r_edgeChipDebug->integer & 4) {
             ec.numLeaksLeft = EC_Seal(qfalse);  // check only: keep every stretch, to look at the leaks
             ec.numPasses = 1;
@@ -5363,7 +5620,8 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
             break;
         }
     }
-    EC_Conform();
+    if (EC_CountChipped())
+        EC_Conform();
     EC_SealFree();
     for (e = 0; e < ec.numEdges; e++) {
         int k = ec.edges[e].stripKind;
@@ -5383,6 +5641,10 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
     EC_FREE(ec_surfStats);
     tSafety = ri.Milliseconds();
     EC_SafetyNets();
+
+    EC_FREE(ec_hullInset);
+    EC_FREE(ec_hullSurf);
+    EC_FREE(ec_hullPartner);
 
     tFinish = ri.Milliseconds();
     ecv_numVerts = ecv_numIndexes = 0;
@@ -5445,6 +5707,7 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
                   ec.numLeaksLeft ? " (LEAKS LEFT)" : "");
     if (r_edgeChipDebug->integer & 1)
         ri.Printf(PRINT_ALL, "edgechip: %d stretches overlapped one along the same line\n", ec.numEdgesOverlap);
+    ri.Printf(PRINT_ALL, "r_edgeChip: %d inner hulls (%d triangles), %d stretches left plain for a brush too thin for its hull\n", ec.numHulls, ec.numHullTris, ec.numHullDropped);
 
     // free
     EC_FREE(ecv_verts);
@@ -5711,11 +5974,10 @@ chips' own notches (and the bit more they show around a corner) are not.
 static qboolean ECS_Hole(const vec3_t org, const vec3_t ray, float ta, float tc, vec3_t where) {
     float t, end = MIN(tc, ta + 512.0f);
     int open = 0;
-    qboolean wasSolid = qfalse;
+    qboolean wasSolid = qfalse, deep = qfalse;
+    vec3_t p;
 
     for (t = MAX(ta - 1.0f, 0.0f); t < end; t += 0.5f) {
-        vec3_t p;
-
         VectorMA(org, t, ray, p);
         if (!ECK_PointInSolid(p)) {
             if (wasSolid && ++open > 4)
@@ -5726,12 +5988,16 @@ static qboolean ECS_Hole(const vec3_t org, const vec3_t ray, float ta, float tc,
         }
         wasSolid = qtrue;
         open = 0;
-        if (!ECK_NearChip(p)) {
+        if (!deep && !ECK_NearChip(p)) {
             VectorCopy(p, where);
-            return qtrue;
+            deep = qtrue;
         }
     }
-    return qfalse;
+    if (!deep)
+        return qfalse;
+    // what the chipped world shows is still inside the solid (an inner hull): wall, not what is behind it
+    VectorMA(org, tc - 0.1f, ray, p);
+    return !ECK_PointInSolid(p);
 }
 
 static void ECS_Compare(void) {
