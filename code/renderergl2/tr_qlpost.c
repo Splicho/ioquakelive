@@ -325,11 +325,12 @@ FBO_t* RB_BindCaptureFbo(qboolean* bound) {
 Motion blur for video capture. While recording, the client draws numSubFrames
 frames per video frame and queues one of these before each of them, so the
 frame drawn last (colour corrected, as TakeVideoFrame reads it) is added to a
-half float sum with weight 1 / numSubFrames. After the last sub-frame the sum
+half float sum with the weight the client gives it (the weights of a video
+frame add up to 1: a box, smooth or trail shutter window). After the last sub-frame the sum
 goes back into screenScratchFbo and the next video frame command reads it from
 there. The sum is made on first use, so nothing is allocated outside capture.
 */
-qboolean RE_AccumulateVideoFrame(int subFrame, int numSubFrames) {
+qboolean RE_AccumulateVideoFrame(int subFrame, int numSubFrames, float weight) {
     videoAccumCommand_t* cmd;
 
     if (!tr.registered || numSubFrames < 2 || subFrame < 0 || subFrame >= numSubFrames) {
@@ -363,6 +364,7 @@ qboolean RE_AccumulateVideoFrame(int subFrame, int numSubFrames) {
     cmd->commandId = RC_VIDEOACCUM;
     cmd->subFrame = subFrame;
     cmd->numSubFrames = numSubFrames;
+    cmd->weight = weight;
 
     return qtrue;
 }
@@ -370,15 +372,13 @@ qboolean RE_AccumulateVideoFrame(int subFrame, int numSubFrames) {
 const void* RB_AccumulateVideoFrameCmd(const void* data) {
     const videoAccumCommand_t* cmd = (const videoAccumCommand_t*)data;
     vec4_t color;
-    float weight;
 
     if (tess.numIndexes) {
         RB_EndSurface();
     }
 
     if (tr.videoAccumFbo && RB_ColorCorrect(tr.screenScratchFbo)) {
-        weight = 1.0f / cmd->numSubFrames;
-        VectorSet4(color, weight, weight, weight, 1.0f);
+        VectorSet4(color, cmd->weight, cmd->weight, cmd->weight, 1.0f);
         FBO_Blit(tr.screenScratchFbo, NULL, NULL, tr.videoAccumFbo, NULL, NULL, color,
                  cmd->subFrame ? GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE : 0);
 

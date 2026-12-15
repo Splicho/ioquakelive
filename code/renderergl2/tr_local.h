@@ -1932,7 +1932,7 @@ int R_ComputeLOD(trRefEntity_t* ent);
 
 const void* RB_TakeVideoFrameCmd(const void* data);
 const void* RB_AccumulateVideoFrameCmd(const void* data);
-qboolean RE_AccumulateVideoFrame(int subFrame, int numSubFrames);
+qboolean RE_AccumulateVideoFrame(int subFrame, int numSubFrames, float weight);
 
 shader_t* R_FindShader(const char* name, int lightmapIndex, qboolean mipRawImage);
 shader_t* R_FindShaderEx(const char* name, int lightmapIndex, qboolean mipRawImage, int realLightmapIndex);
@@ -2215,6 +2215,7 @@ typedef struct {
     int commandId;
     int subFrame;
     int numSubFrames;
+    float weight;
 } videoAccumCommand_t;
 
 typedef struct {

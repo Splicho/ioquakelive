@@ -328,6 +328,7 @@ extern cvar_t* cl_videoCrf;
 extern cvar_t* cl_aviMotionJpeg;
 extern cvar_t* cl_aviMotionBlur;
 extern cvar_t* cl_aviShutter;
+extern cvar_t* cl_aviShutterWindow;
 
 extern cvar_t* cl_activeAction;
 

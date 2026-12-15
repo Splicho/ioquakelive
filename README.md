@@ -142,6 +142,7 @@ The exact commands used by CI, including packaging, are in [`.github/workflows/m
 - Custom crosshair builder under Settings, Crosshair: shapes, thickness, gap, length, outer lines, centre dot, outline, opacity, exact colours, dynamic gap and presets.
 - Bunch of QoL improvements, native quake 3 gore, cpma fullbright skins etc.
 - `.fx` scripting engine, known from wolfcam/q3mme.
+- Motion blur for `video` captures (OpenGL 2): `cl_aviMotionBlur` sets the quality (sub-frames per video frame: 0 off, 4, 8, 16, 32), `cl_aviShutter` the intensity (shutter angle 0-360, 180 is the film look) and `cl_aviShutterWindow` the weighting (0 box, 1 smooth, 2 trail). Works with timescale slow motion; costs one rendered frame per sub-frame, nothing in play.
 - New console commands: `help <command or cvar>` and `searchconsole`.
 
 ## If your antivirus blocks it
