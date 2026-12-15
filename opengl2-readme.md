@@ -127,12 +127,17 @@ Cvars for simple rendering features:
                                    off at start needs a vid_restart.
                                      0 - Off.
                                      1 - On. (default)
+                                     2 - Debug: soft sprites drawn opaque,
+                                         green where they keep their
+                                         alpha, red where they fade.
 *  `r_softSpritesScale`             - Depth over which a sprite fades, as a
                                    fraction of its size, 0.05 to 2. (0.5)
 *  `r_softSpritesStats`             - Print the GPU time of the depth copy
                                    and of the blended surfaces every N
                                    frames (also with r_softSprites 0, to
-                                   compare).
+                                   compare), and "hard sprites": stages of
+                                   eligible sprites drawn without the fade
+                                   (0 unless something is wrong).
 
 Cvars for HDR and tonemapping:
 
