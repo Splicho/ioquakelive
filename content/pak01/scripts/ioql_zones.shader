@@ -96,15 +96,28 @@ ioqlZoneWisp
 
 // Fish (FX-06): four frames of the swim cycle stacked in one image; the
 // cgame picks the strip.
+// FX-30: drawn before the blended surfaces, and the solid part of each fish
+// writes its depth (second stage, no colour), so what comes later covers or
+// leaves the fish by distance: blood clouds in water (cg_goreWater, the
+// renderer's fluid pass integrates them up to the scene depth), missile
+// smoke, the water surface seen from above.
 ioqlZoneFish
 {
 	nopicmip
 	cull none
-	sort additive
+	sort underwater
 	{
 		map gfx/misc/ioql_fish.png
 		blendFunc GL_ONE GL_ONE_MINUS_SRC_ALPHA
 		rgbGen exactVertex
+		alphaGen vertex
+	}
+	{
+		map gfx/misc/ioql_fish.png
+		blendFunc GL_ZERO GL_ONE
+		alphaFunc GE128
+		depthWrite
+		rgbGen identity
 		alphaGen vertex
 	}
 }
