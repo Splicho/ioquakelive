@@ -1169,7 +1169,7 @@ static void CG_LightningBolt(centity_t* cent, vec3_t origin) {
     refEntity_t beam;
     vec3_t forward;
     vec3_t muzzlePoint, endPoint;
-    int anim, style;
+    int anim, style, fxStyle;
     float opacity;
 
     if (cent->currentState.weapon != WP_LIGHTNING) {
@@ -1244,6 +1244,16 @@ static void CG_LightningBolt(centity_t* cent, vec3_t origin) {
 
     VectorCopy(origin, beam.origin);
 
+    // the styles past the Quake Live ones (15 and up) when the renderer
+    // has the energy beam pass; else they fall through to the classic shaft
+    fxStyle = CG_LightningFxStyle();
+    if (fxStyle >= 0) {
+        opacity = CG_LightningOpacity(cent->currentState.number);
+        CG_LightningFx(fxStyle, cent->currentState.number, origin, forward, &trace, opacity,
+                       (qboolean)(cent->currentState.number == cg.predictedPlayerState.clientNum && !cg.renderingThirdPerson));
+        goto impact;
+    }
+
     beam.reType = RT_LIGHTNING;
     beam.radius = 256;
 
@@ -1275,6 +1285,7 @@ static void CG_LightningBolt(centity_t* cent, vec3_t origin) {
         trap_R_AddRefEntityToScene(&beam);
     }
 
+impact:
     if (cg_lightningImpact.integer && trace.fraction != 1.0f && !(trace.surfaceFlags & SURF_NOIMPACT)) {
         vec3_t angles;
         vec3_t delta;

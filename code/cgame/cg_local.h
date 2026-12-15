@@ -1933,6 +1933,14 @@ extern vmCvar_t cg_ambient;
 extern vmCvar_t ch_gameEvents;
 extern vmCvar_t ch_recordMessage;
 extern vmCvar_t cg_lightningOpacity;
+extern vmCvar_t cg_lightningFxQuality;
+extern vmCvar_t cg_lightningFxStats;
+
+// cg_lightningfx.c: the lightning gun styles 15 and up (FX-45)
+int CG_LightningFxStyle(void);
+void CG_LightningFx(int style, int ent, const vec3_t start, const vec3_t forward, const trace_t* tr, float opacity,
+                    qboolean own);
+void CG_LightningFxFrame(void);
 extern vmCvar_t cg_enemyLightningOpacity;
 extern vmCvar_t cg_demoSkipPauses;
 extern vmCvar_t cg_demoRecording;

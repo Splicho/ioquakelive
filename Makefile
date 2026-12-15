@@ -1459,6 +1459,7 @@ Q3R2OBJ = \
   $(B)/renderergl2/tr_postprocess.o \
   $(B)/renderergl2/tr_refract.o \
   $(B)/renderergl2/tr_shockwave.o \
+  $(B)/renderergl2/tr_beamfx.o \
   $(B)/renderergl2/tr_heathaze.o \
   $(B)/renderergl2/tr_qlpost.o \
   $(B)/renderergl2/tr_scene.o \
@@ -1546,6 +1547,8 @@ Q3R2STRINGOBJ = \
   $(B)/renderergl2/glsl/qlpost_vp.o \
   $(B)/renderergl2/glsl/refract_fp.o \
   $(B)/renderergl2/glsl/shockwave_fp.o \
+  $(B)/renderergl2/glsl/beamfx_vp.o \
+  $(B)/renderergl2/glsl/beamfx_fp.o \
   $(B)/renderergl2/glsl/heathaze_fp.o \
   $(B)/renderergl2/glsl/lavasmoke_fp.o \
   $(B)/renderergl2/glsl/qlcolorcorrect_fp.o \
@@ -1989,6 +1992,7 @@ Q3CGOBJ_ = \
   $(B)/$(BASEGAME)/cgame/cg_gorestain.o \
   $(B)/$(BASEGAME)/cgame/cg_gorefluid.o \
   $(B)/$(BASEGAME)/cgame/cg_shockwave.o \
+  $(B)/$(BASEGAME)/cgame/cg_lightningfx.o \
   $(B)/$(BASEGAME)/cgame/cg_lightfx.o \
   $(B)/$(BASEGAME)/cgame/cg_eventfx.o \
   $(B)/$(BASEGAME)/cgame/cg_ents.o \

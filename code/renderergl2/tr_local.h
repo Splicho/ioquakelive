@@ -771,6 +771,10 @@ typedef struct {
 
     int numHeatVolumes;
     heatVolume_t heatVolumes[MAX_HEATVOLUMES];
+
+    // energy beam segments of this scene, in the tr_beamfx.c pool
+    int firstBeamFx;
+    int numBeamFx;
 } trRefdef_t;
 
 #define MAX_SKIN_SURFACES 256
@@ -2331,6 +2335,16 @@ void R_AddShockwave(const refEntity_t* ent);
 void R_TakeShockwaves(trRefdef_t* refdef);
 void R_ClearShockwaves(void);
 void RB_Shockwaves(FBO_t* fbo, ivec4_t box);
+
+/* energy beams, the newer lightning gun styles (tr_beamfx.c) */
+extern cvar_t* r_beamFx;
+void R_BeamFxInit(void);
+void R_BeamFxShutdown(void);
+void R_AddBeamFx(const refEntity_t* ent);
+void R_TakeBeamFx(trRefdef_t* refdef);
+void R_ClearBeamFx(void);
+void R_BeamFxNextFrame(void);
+void RB_BeamFx(void);
 
 /* heat haze and smoke over lava (tr_heathaze.c) */
 extern cvar_t* r_heatHaze;

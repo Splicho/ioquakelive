@@ -1461,6 +1461,7 @@ void R_Init(void) {
     R_FluidInit();
     R_MarkInit();
     R_ShockwaveInit();
+    R_BeamFxInit();
     R_HeatHazeInit();
     R_SunShaftsInit();
     R_SsrInit();
@@ -1522,6 +1523,7 @@ void RE_Shutdown(qboolean destroyWindow) {
         R_MarkShutdown();
         R_ShutDownQueries();
         R_ShockwaveShutdown();
+        R_BeamFxShutdown();
         R_HeatHazeShutdown();
         R_SunShaftsShutdown();
         R_SsrShutdown();

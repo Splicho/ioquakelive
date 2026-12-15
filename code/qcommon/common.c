@@ -2851,6 +2851,18 @@ void Com_Frame(void) {
 
         Com_Printf("frame:%i all:%3i sv:%3i ev:%3i cl:%3i gm:%3i rf:%3i bk:%3i\n",
                    com_frameNumber, all, sv, ev, cl, time_game, time_frontend, time_backend);
+
+        // com_speeds 2: also the wall time from one frame to the next in
+        // microseconds, for frame time percentiles
+        if (com_speeds->integer == 2) {
+            static int64_t lastFrameUsec;
+            int64_t now = Sys_Microseconds();
+
+            if (lastFrameUsec) {
+                Com_Printf("frameus:%lld\n", (long long)(now - lastFrameUsec));
+            }
+            lastFrameUsec = now;
+        }
     }
 
     if (com_showtrace->integer) {

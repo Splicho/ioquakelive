@@ -959,6 +959,9 @@ const void* RB_DrawSurfs(const void* data) {
             RB_RenderDrawSurfList(cmd->drawSurfs + opaque, cmd->numDrawSurfs - opaque);
         }
 
+        // energy beams: additive, over everything drawn so far
+        RB_BeamFx();
+
         RB_WaterMask(cmd->drawSurfs, cmd->numDrawSurfs);
 
         RB_WaterMask(cmd->drawSurfs, cmd->numDrawSurfs);
