@@ -96,7 +96,7 @@ teleport), where the particle is born at the script's origin.
 #include "cg_mem.h"
 #include "../qcommon/qfiles.h"
 
-#ifndef Q3_VM
+#if !defined(Q3_VM) && !defined(_WIN32)
 #include <time.h>
 #endif
 
@@ -4090,7 +4090,7 @@ static void Amb_Frame(void) {
 }
 
 static double Amb_Microseconds(void) {
-#ifndef Q3_VM
+#if !defined(Q3_VM) && !defined(_WIN32)
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return ts.tv_sec * 1e6 + ts.tv_nsec * 1e-3;

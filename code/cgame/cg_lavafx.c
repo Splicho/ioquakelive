@@ -729,7 +729,7 @@ static void LavaFx_Lights(double t) {
 }
 
 static double LavaFx_Microseconds(void) {
-#ifndef Q3_VM
+#if !defined(Q3_VM) && !defined(_WIN32)
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return ts.tv_sec * 1e6 + ts.tv_nsec * 1e-3;

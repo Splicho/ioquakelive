@@ -586,7 +586,14 @@
       <Optimization Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">MaxSpeed</Optimization>
       <PreprocessorDefinitions Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">WIN32;NDEBUG;_WINDOWS;MISSIONPACK;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
-  </ItemGroup>
+      <ClCompile Include="..\..\code\cgame\cg_ambient.c" />
+    <ClCompile Include="..\..\code\cgame\cg_eventfx.c" />
+    <ClCompile Include="..\..\code\cgame\cg_gorefluid.c" />
+    <ClCompile Include="..\..\code\cgame\cg_gorestain.c" />
+    <ClCompile Include="..\..\code\cgame\cg_lavafx.c" />
+    <ClCompile Include="..\..\code\cgame\cg_lightfx.c" />
+    <ClCompile Include="..\..\code\cgame\cg_shockwave.c" />
+</ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\code\ui\ui_huddoc.h" />
     <ClInclude Include="..\..\code\cgame\cg_local.h" />
