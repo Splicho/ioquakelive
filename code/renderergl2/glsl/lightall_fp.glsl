@@ -69,6 +69,10 @@ varying vec4   var_Bitangent;
 varying vec4      var_LightDir;
 #endif
 
+#if defined(USE_EDGECHIP) && defined(USE_LIGHT) && !defined(USE_LIGHT_VECTOR)
+varying float     var_EdgeShade;
+#endif
+
 #if defined(USE_PRIMARY_LIGHT) || defined(USE_SHADOWMAP)
 varying vec4      var_PrimaryLightDir;
 #endif
@@ -272,6 +276,11 @@ void main()
 	lightmapColor.rgb *= lightmapColor.rgb;
   #endif
 	lightColor *= lightmapColor.rgb;
+#endif
+
+#if defined(USE_EDGECHIP) && defined(USE_LIGHT) && !defined(USE_LIGHT_VECTOR)
+	// the lightmap is the face's: the chamfer's slope darkens it
+	lightColor *= var_EdgeShade;
 #endif
 
 	vec2 texCoords = var_TexCoords.xy;

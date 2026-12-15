@@ -849,6 +849,7 @@ typedef enum {
     SF_ENTITY,
     SF_VAO_MDVMESH,
     SF_VAO_IQM,
+    SF_EDGECHIP,  // r_edgeChip: a chipped world surface in the static VAO of tr_edgechip.c
 
     SF_NUM_SURFACE_TYPES,
     SF_MAX = 0x7fffffff
@@ -922,6 +923,15 @@ typedef struct srfBspSurface_s {
     float* widthLodError;
     float* heightLodError;
 } srfBspSurface_t;
+
+// r_edgeChip: a chipped world surface, a range of the static edge chip VAO (tr_edgechip.c)
+typedef struct srfEdgeChip_s {
+    surfaceType_t surfaceType;
+    int dlightBits;
+    int pshadowBits;
+    int firstIndex, numIndexes;  // GL_UNSIGNED_INT indexes
+    int numVerts;
+} srfEdgeChip_t;
 
 typedef struct {
     vec3_t translate;
@@ -1043,6 +1053,7 @@ typedef struct msurface_s {
     cullinfo_t cullinfo;
 
     surfaceType_t* data;
+    surfaceType_t* chipData;  // r_edgeChip: the same surface with chipped edges (tr_edgechip.c), or NULL
 } msurface_t;
 
 #define CONTENTS_NODE -1
@@ -2335,6 +2346,23 @@ void RB_HeatHaze(FBO_t* fbo, ivec4_t box);
 void R_SunShaftsInit(void);
 void R_SunShaftsShutdown(void);
 void RB_SunShafts(FBO_t* fbo, ivec4_t box);
+
+/* edge chips: broken convex brush edges made at map load (tr_edgechip.c) */
+extern cvar_t* r_edgeChip;
+extern cvar_t* r_edgeChipDistance;
+extern cvar_t* r_edgeChipDepth;
+extern cvar_t* r_edgeChipProfile;
+void R_EdgeChipInit(void);
+void RB_EdgeChipProfileBegin(void);
+void RB_EdgeChipProfileEnd(void);
+void RB_EdgeChipReset(void);
+qboolean RB_EdgeChipPending(void);
+int RB_EdgeChipPendingIndexes(void);
+int RB_EdgeChipPendingVerts(void);
+void RB_SurfaceEdgeChip(srfEdgeChip_t* surf);
+void RB_EdgeChipDraw(void);
+void R_EdgeChipWorld(world_t* w, const byte* fileBase, const dheader_t* header);
+qboolean R_EdgeChipNear(const msurface_t* surf);
 
 /* ambient occlusion (tr_ao.c) */
 #define AO_TMU 7 /* the main pass reads the occlusion here; bound again before each draw */

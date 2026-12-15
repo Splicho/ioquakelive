@@ -1,0 +1,2524 @@
+/*
+===========================================================================
+Copyright (C) 1999-2005 Id Software, Inc.
+
+This file is part of Quake III Arena source code.
+
+Quake III Arena source code is free software; you can redistribute it
+and/or modify it under the terms of the GNU General Public License as
+published by the Free Software Foundation; either version 2 of the License,
+or (at your option) any later version.
+
+Quake III Arena source code is distributed in the hope that it will be
+useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with Quake III Arena source code; if not, write to the Free Software
+Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+===========================================================================
+*/
+/*
+Edge chips (r_edgeChip): broken, irregular convex edges on the map's brushes,
+made of real geometry when the map loads, so the silhouette changes too.
+
+1. The faces of every solid brush of the world are rebuilt from its planes
+   (windings), which gives its true edges.  An edge is kept where both of its
+   faces are drawn opaque planar surfaces of the map and nothing else (another
+   brush) sits on it or on either face next to it: sampled every 1.5 units, so
+   an edge half buried in a wall keeps only its open stretch.
+2. Each kept stretch gets two noisy depth profiles, one per face (1 to 4
+   units, now and then a deeper chip), tapered to nothing at both ends.
+3. The drawn planar surfaces on each face are cut back to the profile: their
+   triangles are sliced into thin strips across the edge and each strip is
+   clipped by its straight piece of the profile; everything else of the
+   surface is left as it was.
+4. The gap is closed by an irregular chamfer: the cut line on one face, one
+   or two rows of points between the cut lines pushed into the brush, the cut
+   line on the other face.  The vertices of the cut lines are the very ones
+   the clipping made, so the chamfer is watertight with its faces.  Each half
+   of the chamfer belongs to the surface of its face, whose texture, lightmap
+   and vertex colour it extrapolates (projected on the face's plane).
+5. The lightmap knows nothing of the chamfer's slope, so each chamfer vertex
+   carries a darkening in the unused fourth component of its light direction
+   (lightall: USE_EDGECHIP): turned from the light grid's light, deeper in a
+   chip, darker.
+
+The chipped copy of a surface is kept next to the original
+(msurface_t.chipData); the world draws it only within r_edgeChipDistance, so
+far away the 1 to 4 unit chips cost nothing and do not shimmer.  Collision,
+marks and everything else that reads the map keep the original surfaces.
+*/
+
+#include "tr_local.h"
+
+#include <SDL3/SDL.h>  // performance counter (r_edgeChipProfile)
+#include <stdlib.h>  // work buffers: far more than the zone holds, all freed before the load ends
+
+cvar_t* r_edgeChip;
+cvar_t* r_edgeChipDistance;
+cvar_t* r_edgeChipDepth;
+cvar_t* r_edgeChipProfile;
+
+void R_EdgeChipInit(void) {
+    r_edgeChip = ri.Cvar_Get("r_edgeChip", "0", CVAR_ARCHIVE | CVAR_LATCH);
+    ri.Cvar_SetDescription(r_edgeChip, "Broken, irregular convex edges on the map's brushes, made of real geometry when the map loads (the silhouette changes too).\n0 off, 1 on, 2 finer and more chipped. Needs vid_restart. Visual only: collision is untouched.");
+    r_edgeChipDistance = ri.Cvar_Get("r_edgeChipDistance", "1024", CVAR_ARCHIVE);
+    ri.Cvar_SetDescription(r_edgeChipDistance, "Surfaces farther than this (world units) draw their plain edges. 0 = chipped at any distance.");
+    r_edgeChipDepth = ri.Cvar_Get("r_edgeChipDepth", "1", CVAR_ARCHIVE | CVAR_LATCH);
+    ri.Cvar_SetDescription(r_edgeChipDepth, "Scale of the chips' depth (1: 1 to 4 units, deeper chips up to ~8), 0.25 to 3. Needs vid_restart.");
+    r_edgeChipProfile = ri.Cvar_Get("r_edgeChipProfile", "0", CVAR_TEMP);
+    ri.Cvar_SetDescription(r_edgeChipProfile, "Measuring aid: prints the GPU time, back end CPU time and frame interval of the next N frames (best, median, worst), then goes back to 0.");
+}
+
+/*
+=============================================================================
+r_edgeChipProfile: whole frame timings, to compare r_edgeChipDistance 0
+(everything chipped) with a tiny one (nothing) on the same frozen view
+=============================================================================
+*/
+
+#define ECP_QUERIES 4
+#define ECP_SAMPLES 512
+
+static struct {
+    GLuint queries[ECP_QUERIES];
+    qboolean pending[ECP_QUERIES];
+    int index;
+    qboolean active;
+    float gpu[ECP_SAMPLES], cpu[ECP_SAMPLES], frame[ECP_SAMPLES];
+    int numGpu, numCpu, numFrame;
+    Uint64 start, lastStart;
+} ecp;
+
+static int ECP_Cmp(const void* a, const void* b) {
+    float fa = *(const float*)a, fb = *(const float*)b;
+    return (fa > fb) - (fa < fb);
+}
+
+static void ECP_Report(const char* what, float* v, int n) {
+    qsort(v, n, sizeof(v[0]), ECP_Cmp);
+    ri.Printf(PRINT_ALL, "edgechip profile %s: %.3f ms best, %.3f median, %.3f worst over %d frames\n", what, v[0], v[n / 2], v[n - 1], n);
+}
+
+void RB_EdgeChipProfileBegin(void) {
+    int i, want = r_edgeChipProfile->integer;
+    Uint64 now = SDL_GetPerformanceCounter();
+
+    ecp.active = qfalse;
+    if (want <= 0) {
+        ecp.numGpu = ecp.numCpu = ecp.numFrame = 0;
+        ecp.lastStart = 0;
+        return;
+    }
+    want = MIN(want, ECP_SAMPLES);
+
+    if (!ecp.queries[0])
+        qglGenQueries(ECP_QUERIES, ecp.queries);
+    for (i = 0; i < ECP_QUERIES; i++) {
+        GLint available = 0;
+        GLuint elapsed;
+
+        if (!ecp.pending[i])
+            continue;
+        qglGetQueryObjectiv(ecp.queries[i], GL_QUERY_RESULT_AVAILABLE, &available);
+        if (!available)
+            continue;
+        qglGetQueryObjectuiv(ecp.queries[i], GL_QUERY_RESULT, &elapsed);
+        ecp.pending[i] = qfalse;
+        if (ecp.numGpu < ECP_SAMPLES)
+            ecp.gpu[ecp.numGpu++] = elapsed / 1.0e6f;
+    }
+
+    if (ecp.lastStart && ecp.numFrame < ECP_SAMPLES)
+        ecp.frame[ecp.numFrame++] = (float)((double)(now - ecp.lastStart) * 1000.0 / (double)SDL_GetPerformanceFrequency());
+    ecp.lastStart = now;
+
+    if (ecp.numGpu >= want && ecp.numCpu >= want && ecp.numFrame >= want) {
+        ECP_Report("gpu", ecp.gpu, ecp.numGpu);
+        ECP_Report("back end cpu", ecp.cpu, ecp.numCpu);
+        ECP_Report("frame interval", ecp.frame, ecp.numFrame);
+        ecp.numGpu = ecp.numCpu = ecp.numFrame = 0;
+        ecp.lastStart = 0;
+        ri.Cvar_Set("r_edgeChipProfile", "0");
+        return;
+    }
+
+    ecp.start = now;
+    if (ecp.pending[ecp.index])
+        return;
+    qglBeginQuery(GL_TIME_ELAPSED, ecp.queries[ecp.index]);
+    ecp.active = qtrue;
+}
+
+void RB_EdgeChipProfileEnd(void) {
+    if (r_edgeChipProfile->integer <= 0 || !ecp.start)
+        return;
+    if (ecp.numCpu < ECP_SAMPLES)
+        ecp.cpu[ecp.numCpu++] = (float)((double)(SDL_GetPerformanceCounter() - ecp.start) * 1000.0 / (double)SDL_GetPerformanceFrequency());
+    ecp.start = 0;
+    if (!ecp.active)
+        return;
+    qglEndQuery(GL_TIME_ELAPSED);
+    ecp.pending[ecp.index] = qtrue;
+    ecp.index = (ecp.index + 1) % ECP_QUERIES;
+    ecp.active = qfalse;
+}
+
+qboolean R_EdgeChipNear(const msurface_t* surf) {
+    const float* o = tr.viewParms.or.origin;
+    float d, dist2 = 0.0f, max;
+    int i;
+
+    max = r_edgeChipDistance->value;
+    if (max <= 0.0f)
+        return qtrue;
+
+    for (i = 0; i < 3; i++) {
+        if (o[i] < surf->cullinfo.bounds[0][i])
+            d = surf->cullinfo.bounds[0][i] - o[i];
+        else if (o[i] > surf->cullinfo.bounds[1][i])
+            d = o[i] - surf->cullinfo.bounds[1][i];
+        else
+            continue;
+        dist2 += d * d;
+    }
+
+    return dist2 < max * max;
+}
+
+/*
+=============================================================================
+small growable arrays (libc memory, freed at the end of the load)
+=============================================================================
+*/
+
+#define EC_GROW(ptr, num, max, need)                                       \
+    do {                                                                   \
+        if ((num) + (need) > (max)) {                                      \
+            int newMax_ = (max) ? (max) * 2 : 256;                         \
+            void* newPtr_;                                                 \
+            while (newMax_ < (num) + (need))                               \
+                newMax_ *= 2;                                              \
+            newPtr_ = malloc(newMax_ * sizeof(*(ptr)));                 \
+            if (ptr) {                                                     \
+                Com_Memcpy(newPtr_, (ptr), (num) * sizeof(*(ptr)));        \
+                free(ptr);                                              \
+            }                                                              \
+            (ptr) = newPtr_;                                               \
+            (max) = newMax_;                                               \
+        }                                                                  \
+    } while (0)
+
+#define EC_FREE(ptr)        \
+    do {                    \
+        if (ptr)            \
+            free(ptr);   \
+        (ptr) = NULL;       \
+    } while (0)
+
+/*
+=============================================================================
+noise
+=============================================================================
+*/
+
+static unsigned EC_Hash(unsigned x) {
+    x ^= x >> 16;
+    x *= 0x7feb352dU;
+    x ^= x >> 15;
+    x *= 0x846ca68bU;
+    x ^= x >> 16;
+    return x;
+}
+
+static float EC_Rand(unsigned seed, int i) {
+    return (float)(EC_Hash(seed ^ EC_Hash((unsigned)i * 0x9e3779b9U + 0x632be5abU)) & 0xffffff) / 16777216.0f;
+}
+
+static float EC_Noise(unsigned seed, float x) {
+    int i = (int)floor(x);
+    float f = x - (float)i;
+
+    f = f * f * (3.0f - 2.0f * f);
+    return EC_Rand(seed, i) + (EC_Rand(seed, i + 1) - EC_Rand(seed, i)) * f;
+}
+
+static float EC_Smooth(float x) {
+    x = Com_Clamp(0.0f, 1.0f, x);
+    return x * x * (3.0f - 2.0f * x);
+}
+
+/*
+=============================================================================
+brush windings (double precision: the base winding spans the whole world)
+=============================================================================
+*/
+
+#define EC_MAX_WPTS 64
+
+typedef struct {
+    int n;
+    double p[EC_MAX_WPTS][3];
+} ecWinding_t;
+
+static void EC_BaseWinding(const vec3_t normal, float dist, ecWinding_t* w) {
+    double up[3], right[3], org[3], nrm[3], d, len;
+    int i, axis = 0;
+    double max = -1.0;
+
+    for (i = 0; i < 3; i++) {
+        nrm[i] = normal[i];
+        if (fabs(nrm[i]) > max) {
+            max = fabs(nrm[i]);
+            axis = i;
+        }
+    }
+
+    up[0] = up[1] = up[2] = 0.0;
+    if (axis == 2)
+        up[0] = 1.0;
+    else
+        up[2] = 1.0;
+
+    d = up[0] * nrm[0] + up[1] * nrm[1] + up[2] * nrm[2];
+    for (i = 0; i < 3; i++)
+        up[i] -= d * nrm[i];
+    len = sqrt(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
+    for (i = 0; i < 3; i++) {
+        up[i] *= 131072.0 / len;
+        org[i] = nrm[i] * dist;
+    }
+
+    right[0] = up[1] * nrm[2] - up[2] * nrm[1];
+    right[1] = up[2] * nrm[0] - up[0] * nrm[2];
+    right[2] = up[0] * nrm[1] - up[1] * nrm[0];
+
+    w->n = 4;
+    for (i = 0; i < 3; i++) {
+        w->p[0][i] = org[i] - right[i] + up[i];
+        w->p[1][i] = org[i] + right[i] + up[i];
+        w->p[2][i] = org[i] + right[i] - up[i];
+        w->p[3][i] = org[i] - right[i] - up[i];
+    }
+}
+
+// keeps the part behind the plane
+static void EC_ClipWinding(ecWinding_t* w, const vec3_t normal, float dist) {
+    ecWinding_t out;
+    double dists[EC_MAX_WPTS + 1];
+    int sides[EC_MAX_WPTS + 1];
+    int i, j, front = 0;
+    const double eps = 0.01;
+
+    for (i = 0; i < w->n; i++) {
+        dists[i] = w->p[i][0] * normal[0] + w->p[i][1] * normal[1] + w->p[i][2] * normal[2] - dist;
+        if (dists[i] > eps) {
+            sides[i] = 1;
+            front++;
+        } else if (dists[i] < -eps) {
+            sides[i] = -1;
+        } else {
+            sides[i] = 0;
+        }
+    }
+    if (!front)
+        return;
+
+    dists[i] = dists[0];
+    sides[i] = sides[0];
+
+    out.n = 0;
+    for (i = 0; i < w->n && out.n < EC_MAX_WPTS - 1; i++) {
+        const double* p1 = w->p[i];
+        const double* p2 = w->p[(i + 1) % w->n];
+
+        if (sides[i] <= 0) {
+            for (j = 0; j < 3; j++)
+                out.p[out.n][j] = p1[j];
+            out.n++;
+        }
+        if (sides[i] == 0 || sides[i + 1] == 0 || sides[i] == sides[i + 1])
+            continue;
+
+        {
+            double t = dists[i] / (dists[i] - dists[i + 1]);
+            for (j = 0; j < 3; j++)
+                out.p[out.n][j] = p1[j] + t * (p2[j] - p1[j]);
+            out.n++;
+        }
+    }
+
+    *w = out;
+}
+
+/*
+=============================================================================
+map data
+=============================================================================
+*/
+
+typedef struct {
+    int brush;
+    int planeNum;
+    vec3_t normal;
+    float dist;
+    int firstPt, numPts;  // winding (ec.pts), numPts 0: no face
+    vec3_t mins, maxs;
+    int firstCand, numCand;  // coplanar drawn surfaces (ec.cands)
+} ecSide_t;
+
+typedef struct {
+    float dist;
+    int surf;
+} ecFaceRef_t;
+
+// one open stretch of one convex edge
+typedef struct {
+    int side[2];
+    vec3_t org, dir, bis;
+    vec3_t n[2], t[2];  // face normals, in plane directions away from the edge
+    float ua, ub;
+    int firstSample, numSamples;  // ec.su, ec.sd[2], ec.sr
+    float vmax[2];
+    unsigned seed;
+} ecEdge_t;
+
+// a piece of the cut line a clipped polygon left on a face
+typedef struct {
+    int edge, side, surf;
+    float ua, ub;
+    vec3_t pa, pb;
+} ecSeg_t;
+
+typedef struct {
+    vec3_t xyz;
+    vec2_t st, lm;
+    vec4_t color;
+} ecVert_t;
+
+#define EC_MAX_PPTS 40
+
+typedef struct {
+    int n;
+    ecVert_t v[EC_MAX_PPTS];
+} ecPoly_t;
+
+typedef struct {
+    ecVert_t* v;
+    int numV, maxV;
+    int* first;
+    int* count;
+    int numP, maxP;
+} ecPolys_t;
+
+// output of one surface
+typedef struct {
+    srfVert_t* verts;
+    float* shade;
+    int numVerts, maxVerts;
+    int* indexes;
+    int numIndexes, maxIndexes;
+    int* hash;
+    int hashSize;
+    int* next;
+    int maxNext;
+} ecBuild_t;
+
+typedef struct {
+    world_t* w;
+    int level;
+    float depthScale;
+
+    const dbrush_t* brushes;
+    int numBrushes;
+    const dbrushside_t* sides;
+    const dnode_t* nodes;
+    int numNodes;
+    const dleaf_t* leafs;
+    int numLeafs;
+    const int* leafBrushes;
+    int numLeafBrushes;
+    byte* brushSolid;
+
+    ecSide_t* bsides;  // one per brush side of the world model
+    int numBSides;
+    int* brushFirstSide;
+
+    vec3_t* pts;
+    int numPts, maxPts;
+
+    ecFaceRef_t* faces;
+    int numFaces;
+    byte* surfOk;
+
+    int* cands;
+    int numCands, maxCands;
+
+    ecEdge_t* edges;
+    int numEdges, maxEdges;
+
+    float* su;
+    float* sd[2];
+    float* sr;
+    float* sr2;
+    int numSamples, maxSamples;
+
+    ecSeg_t* segs;
+    int numSegs, maxSegs;
+
+    // per surface list of (edge, side) bands
+    int* surfFirstBand;
+    int* surfNumBands;
+    int* bandEdge;
+    int numBands;
+
+    ecBuild_t* builds;  // per surface, only for chipped ones
+    int numEdgesFound, numEdgesExposed;
+} ecState_t;
+
+static ecState_t ec;
+
+/*
+=============================================================================
+point queries
+=============================================================================
+*/
+
+static qboolean EC_PointInSolid(const vec3_t p) {
+    int num = 0, i, j;
+
+    if (!ec.numNodes)
+        return qfalse;
+
+    while (num >= 0) {
+        const dnode_t* node = &ec.nodes[num];
+        const cplane_t* plane = &ec.w->planes[node->planeNum];
+        float d = DotProduct(p, plane->normal) - plane->dist;
+
+        num = (d >= 0.0f) ? node->children[0] : node->children[1];
+    }
+
+    num = -1 - num;
+    if (num < 0 || num >= ec.numLeafs)
+        return qfalse;
+
+    for (i = 0; i < ec.leafs[num].numLeafBrushes; i++) {
+        int lb = ec.leafs[num].firstLeafBrush + i;
+        int b;
+        const dbrush_t* brush;
+
+        if (lb < 0 || lb >= ec.numLeafBrushes)
+            continue;
+        b = ec.leafBrushes[lb];
+        if (b < 0 || b >= ec.numBrushes || !ec.brushSolid[b])
+            continue;
+
+        brush = &ec.brushes[b];
+        for (j = 0; j < brush->numSides; j++) {
+            const cplane_t* plane = &ec.w->planes[ec.sides[brush->firstSide + j].planeNum];
+            if (DotProduct(p, plane->normal) - plane->dist > -0.05f)
+                break;
+        }
+        if (j == brush->numSides)
+            return qtrue;
+    }
+
+    return qfalse;
+}
+
+static void EC_PlaneAxes(const vec3_t normal, int* a0, int* a1) {
+    int axis = 0;
+
+    if (fabs(normal[1]) > fabs(normal[axis]))
+        axis = 1;
+    if (fabs(normal[2]) > fabs(normal[axis]))
+        axis = 2;
+    *a0 = (axis + 1) % 3;
+    *a1 = (axis + 2) % 3;
+}
+
+// barycentric coordinates of p in a triangle, in the plane's two major axes
+static qboolean EC_Bary(const float* a, const float* b, const float* c, const float* p, int a0, int a1, float bary[3]) {
+    float d = (b[a0] - a[a0]) * (c[a1] - a[a1]) - (c[a0] - a[a0]) * (b[a1] - a[a1]);
+
+    if (fabs(d) < 1e-8f)
+        return qfalse;
+
+    bary[1] = ((p[a0] - a[a0]) * (c[a1] - a[a1]) - (c[a0] - a[a0]) * (p[a1] - a[a1])) / d;
+    bary[2] = ((b[a0] - a[a0]) * (p[a1] - a[a1]) - (p[a0] - a[a0]) * (b[a1] - a[a1])) / d;
+    bary[0] = 1.0f - bary[1] - bary[2];
+    return qtrue;
+}
+
+// is a point of the side's plane on a drawn triangle
+static qboolean EC_Covered(const ecSide_t* side, const vec3_t p) {
+    int c, i, a0, a1;
+
+    EC_PlaneAxes(side->normal, &a0, &a1);
+
+    for (c = 0; c < side->numCand; c++) {
+        msurface_t* surf = &ec.w->surfaces[ec.cands[side->firstCand + c]];
+        srfBspSurface_t* cv = (srfBspSurface_t*)surf->data;
+
+        if (p[0] < surf->cullinfo.bounds[0][0] - 0.1f || p[0] > surf->cullinfo.bounds[1][0] + 0.1f ||
+            p[1] < surf->cullinfo.bounds[0][1] - 0.1f || p[1] > surf->cullinfo.bounds[1][1] + 0.1f ||
+            p[2] < surf->cullinfo.bounds[0][2] - 0.1f || p[2] > surf->cullinfo.bounds[1][2] + 0.1f)
+            continue;
+
+        for (i = 0; i + 2 < cv->numIndexes; i += 3) {
+            float bary[3];
+            if (!EC_Bary(cv->verts[cv->indexes[i]].xyz, cv->verts[cv->indexes[i + 1]].xyz, cv->verts[cv->indexes[i + 2]].xyz, p, a0, a1, bary))
+                continue;
+            if (bary[0] >= -0.001f && bary[1] >= -0.001f && bary[2] >= -0.001f)
+                return qtrue;
+        }
+    }
+
+    return qfalse;
+}
+
+/*
+=============================================================================
+eligible surfaces
+=============================================================================
+*/
+
+static qboolean EC_SurfaceOk(const msurface_t* surf) {
+    const shader_t* sh = surf->shader;
+    const srfBspSurface_t* cv = (const srfBspSurface_t*)surf->data;
+    int s;
+
+    if (!cv || cv->surfaceType != SF_FACE || cv->numIndexes < 3)
+        return qfalse;
+    if (!sh || sh->defaultShader || sh->isSky || sh->isPortal || sh->polygonOffset || sh->sort != SS_OPAQUE)
+        return qfalse;
+    if (sh->cullType == CT_TWO_SIDED || ShaderRequiresCPUDeforms(sh) || sh->numDeforms)
+        return qfalse;
+    if (sh->surfaceFlags & (SURF_NODRAW | SURF_SKY))
+        return qfalse;
+    if (!sh->stages[0])
+        return qfalse;
+    for (s = 0; s < MAX_SHADER_STAGES && sh->stages[s]; s++) {
+        if (sh->stages[s]->stateBits & GLS_ATEST_BITS)
+            return qfalse;
+    }
+    return qtrue;
+}
+
+static int EC_FaceRefCmp(const void* a, const void* b) {
+    float d = ((const ecFaceRef_t*)a)->dist - ((const ecFaceRef_t*)b)->dist;
+    return (d < 0.0f) ? -1 : (d > 0.0f) ? 1 : 0;
+}
+
+/*
+=============================================================================
+step 1: windings, candidate surfaces
+=============================================================================
+*/
+
+static void EC_BuildSides(void) {
+    int b, i, j, k;
+
+    ec.bsides = malloc(sizeof(*ec.bsides) * (ec.numBSides + 1));
+    Com_Memset(ec.bsides, 0, sizeof(*ec.bsides) * (ec.numBSides + 1));
+
+    for (b = 0; b < ec.numBrushes; b++) {
+        const dbrush_t* brush = &ec.brushes[b];
+        int first = ec.brushFirstSide[b];
+
+        if (first < 0)
+            continue;
+
+        for (i = 0; i < brush->numSides; i++) {
+            ecSide_t* side = &ec.bsides[first + i];
+            const cplane_t* plane;
+            ecWinding_t wd;
+
+            side->brush = b;
+            side->planeNum = ec.sides[brush->firstSide + i].planeNum;
+            plane = &ec.w->planes[side->planeNum];
+            VectorCopy(plane->normal, side->normal);
+            side->dist = plane->dist;
+
+            if (!ec.brushSolid[b])
+                continue;
+
+            EC_BaseWinding(side->normal, side->dist, &wd);
+            for (j = 0; j < brush->numSides && wd.n >= 3; j++) {
+                const cplane_t* p2;
+                if (j == i)
+                    continue;
+                p2 = &ec.w->planes[ec.sides[brush->firstSide + j].planeNum];
+                if (ec.sides[brush->firstSide + j].planeNum == side->planeNum)
+                    continue;
+                EC_ClipWinding(&wd, p2->normal, p2->dist);
+            }
+            if (wd.n < 3)
+                continue;
+
+            // area
+            {
+                double area = 0.0;
+                for (k = 2; k < wd.n; k++) {
+                    double e1[3], e2[3], c[3];
+                    int m;
+                    for (m = 0; m < 3; m++) {
+                        e1[m] = wd.p[k - 1][m] - wd.p[0][m];
+                        e2[m] = wd.p[k][m] - wd.p[0][m];
+                    }
+                    c[0] = e1[1] * e2[2] - e1[2] * e2[1];
+                    c[1] = e1[2] * e2[0] - e1[0] * e2[2];
+                    c[2] = e1[0] * e2[1] - e1[1] * e2[0];
+                    area += 0.5 * sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+                }
+                if (area < 1.0)
+                    continue;
+            }
+
+            EC_GROW(ec.pts, ec.numPts, ec.maxPts, wd.n);
+            side->firstPt = ec.numPts;
+            side->numPts = wd.n;
+            ClearBounds(side->mins, side->maxs);
+            for (k = 0; k < wd.n; k++) {
+                VectorSet(ec.pts[ec.numPts], wd.p[k][0], wd.p[k][1], wd.p[k][2]);
+                AddPointToBounds(ec.pts[ec.numPts], side->mins, side->maxs);
+                ec.numPts++;
+            }
+        }
+    }
+}
+
+static void EC_FindCandidates(void) {
+    int i, s;
+
+    // planar drawn surfaces sorted by their plane's distance
+    ec.surfOk = malloc(ec.w->numsurfaces);
+    ec.faces = malloc(sizeof(*ec.faces) * (ec.w->numsurfaces + 1));
+    ec.numFaces = 0;
+    for (i = 0; i < ec.w->numWorldSurfaces; i++) {
+        msurface_t* surf = &ec.w->surfaces[i];
+
+        ec.surfOk[i] = EC_SurfaceOk(surf);
+        if (!ec.surfOk[i])
+            continue;
+        ec.faces[ec.numFaces].dist = ((srfBspSurface_t*)surf->data)->cullPlane.dist;
+        ec.faces[ec.numFaces].surf = i;
+        ec.numFaces++;
+    }
+    for (; i < ec.w->numsurfaces; i++)
+        ec.surfOk[i] = 0;
+
+    qsort(ec.faces, ec.numFaces, sizeof(*ec.faces), EC_FaceRefCmp);
+
+    for (s = 0; s < ec.numBSides; s++) {
+        ecSide_t* side = &ec.bsides[s];
+        int lo = 0, hi = ec.numFaces;
+
+        if (!side->numPts)
+            continue;
+
+        while (lo < hi) {
+            int mid = (lo + hi) / 2;
+            if (ec.faces[mid].dist < side->dist - 0.1f)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+
+        side->firstCand = ec.numCands;
+        for (i = lo; i < ec.numFaces && ec.faces[i].dist <= side->dist + 0.1f; i++) {
+            msurface_t* surf = &ec.w->surfaces[ec.faces[i].surf];
+            srfBspSurface_t* cv = (srfBspSurface_t*)surf->data;
+
+            if (DotProduct(cv->cullPlane.normal, side->normal) < 0.999f)
+                continue;
+            if (surf->cullinfo.bounds[0][0] > side->maxs[0] + 1.0f || surf->cullinfo.bounds[1][0] < side->mins[0] - 1.0f ||
+                surf->cullinfo.bounds[0][1] > side->maxs[1] + 1.0f || surf->cullinfo.bounds[1][1] < side->mins[1] - 1.0f ||
+                surf->cullinfo.bounds[0][2] > side->maxs[2] + 1.0f || surf->cullinfo.bounds[1][2] < side->mins[2] - 1.0f)
+                continue;
+
+            EC_GROW(ec.cands, ec.numCands, ec.maxCands, 1);
+            ec.cands[ec.numCands++] = ec.faces[i].surf;
+        }
+        side->numCand = ec.numCands - side->firstCand;
+    }
+}
+
+/*
+=============================================================================
+step 2: open convex edges and their depth profiles
+=============================================================================
+*/
+
+#define EC_SAMPLE_STEP 1.5f
+#define EC_MIN_RUN 6.0f
+#define EC_TAPER 4.0f
+#define EC_MAX_EDGES 65536
+
+static float EC_SideWidth(const ecSide_t* side, const vec3_t org, const vec3_t t) {
+    float width = 0.0f;
+    int i;
+
+    for (i = 0; i < side->numPts; i++) {
+        vec3_t d;
+        VectorSubtract(ec.pts[side->firstPt + i], org, d);
+        width = MAX(width, DotProduct(d, t));
+    }
+    return width;
+}
+
+static void EC_AddRun(const ecEdge_t* proto, float ua, float ub, const float dmax[2]) {
+    ecEdge_t* e;
+    int n, k, s;
+    float step = (ec.level >= 2) ? 2.0f : 3.0f;
+    float cell = (ec.level >= 2) ? 20.0f : 28.0f;
+    float chipChance = (ec.level >= 2) ? 0.5f : 0.35f;
+
+    if (ec.numEdges >= EC_MAX_EDGES)
+        return;
+
+    n = (int)ceil((ub - ua) / step);
+    if (n < 2)
+        n = 2;
+
+    EC_GROW(ec.edges, ec.numEdges, ec.maxEdges, 1);
+    e = &ec.edges[ec.numEdges++];
+    *e = *proto;
+    e->ua = ua;
+    e->ub = ub;
+    e->vmax[0] = e->vmax[1] = 0.0f;
+
+    // all sample arrays grow together
+    if (ec.numSamples + n + 1 > ec.maxSamples) {
+        int newMax = ec.maxSamples ? ec.maxSamples * 2 : 4096;
+        float* arrays[5];
+        float** dst[5];
+        int a;
+
+        while (newMax < ec.numSamples + n + 1)
+            newMax *= 2;
+        dst[0] = &ec.su;
+        dst[1] = &ec.sd[0];
+        dst[2] = &ec.sd[1];
+        dst[3] = &ec.sr;
+        dst[4] = &ec.sr2;
+        for (a = 0; a < 5; a++) {
+            arrays[a] = malloc(newMax * sizeof(float));
+            if (*dst[a]) {
+                Com_Memcpy(arrays[a], *dst[a], ec.numSamples * sizeof(float));
+                free(*dst[a]);
+            }
+            *dst[a] = arrays[a];
+        }
+        ec.maxSamples = newMax;
+    }
+
+    e->firstSample = ec.numSamples;
+    e->numSamples = n + 1;
+
+    for (k = 0; k <= n; k++) {
+        float u = ua + (ub - ua) * (float)k / (float)n;
+        float taper = EC_Smooth((u - ua) / EC_TAPER) * EC_Smooth((ub - u) / EC_TAPER);
+        float chip = 0.0f, chipSide[2] = {1.0f, 1.0f};
+        int c, c0 = (int)floor(u / cell);
+        int ki = (int)floor(u / step + 0.5f);  // stable index along the edge
+        float d[2];
+
+        for (c = c0 - 1; c <= c0 + 1; c++) {
+            float center, halfw, depth, x;
+
+            if (EC_Rand(e->seed + 99, c) >= chipChance)
+                continue;
+            center = ((float)c + 0.2f + 0.6f * EC_Rand(e->seed + 101, c)) * cell;
+            halfw = 3.0f + 6.0f * EC_Rand(e->seed + 103, c);
+            depth = 2.5f + 4.0f * EC_Rand(e->seed + 107, c);
+            x = fabs(u - center) / halfw;
+            if (x >= 1.0f)
+                continue;
+            depth *= (1.0f - x * x) * (0.75f + 0.5f * EC_Rand(e->seed + 109, ki));
+            if (depth > chip) {
+                chip = depth;
+                chipSide[0] = 0.45f + 0.8f * EC_Rand(e->seed + 113, c);
+                chipSide[1] = 0.45f + 0.8f * EC_Rand(e->seed + 127, c);
+            }
+        }
+
+        for (s = 0; s < 2; s++) {
+            float base = 0.9f + 2.6f * EC_Noise(e->seed + 11 * s + 1, u / 9.0f) + 0.8f * (EC_Rand(e->seed + 17 * s + 3, ki) - 0.5f);
+            d[s] = (MAX(base, 0.6f) + chip * chipSide[s]) * ec.depthScale;
+            d[s] = MIN(d[s], dmax[s]) * taper;
+            if (k == 0 || k == n)
+                d[s] = 0.0f;
+            e->vmax[s] = MAX(e->vmax[s], d[s]);
+        }
+
+        ec.su[ec.numSamples] = u;
+        ec.sd[0][ec.numSamples] = d[0];
+        ec.sd[1][ec.numSamples] = d[1];
+        // how far the rows between the cut lines sink into the brush
+        ec.sr[ec.numSamples] = (0.1f + 0.4f * EC_Rand(e->seed + 131, ki)) * MIN(d[0], d[1]) + 0.25f * chip * taper * ec.depthScale;
+        ec.sr2[ec.numSamples] = (0.1f + 0.4f * EC_Rand(e->seed + 137, ki)) * MIN(d[0], d[1]) + 0.25f * chip * taper * ec.depthScale;
+        ec.numSamples++;
+    }
+
+    e->vmax[0] += 0.01f;
+    e->vmax[1] += 0.01f;
+}
+
+static void EC_FindEdges(void) {
+    int s, i, j;
+    float maxDepth = 8.0f * ec.depthScale;
+
+    for (s = 0; s < ec.numBSides; s++) {
+        ecSide_t* side = &ec.bsides[s];
+        int first = ec.brushFirstSide[side->brush];
+        int numSides = ec.brushes[side->brush].numSides;
+
+        if (!side->numPts || !side->numCand)
+            continue;
+
+        for (i = 0; i < side->numPts; i++) {
+            const float* a = ec.pts[side->firstPt + i];
+            const float* b = ec.pts[side->firstPt + (i + 1) % side->numPts];
+            ecSide_t* other = NULL;
+            ecEdge_t proto;
+            float len, c, dmax[2];
+            int o, numSamples, k, runStart;
+            float u;
+
+            // the other face of this edge
+            for (o = 0; o < numSides; o++) {
+                ecSide_t* os = &ec.bsides[first + o];
+                if (first + o == s || !os->numPts)
+                    continue;
+                if (fabs(DotProduct(a, os->normal) - os->dist) < 0.05f && fabs(DotProduct(b, os->normal) - os->dist) < 0.05f) {
+                    other = os;
+                    break;
+                }
+            }
+            if (!other || other - ec.bsides < s || !other->numCand)
+                continue;
+
+            Com_Memset(&proto, 0, sizeof(proto));
+            VectorSubtract(b, a, proto.dir);
+            len = VectorNormalize(proto.dir);
+            if (len < EC_MIN_RUN)
+                continue;
+
+            c = DotProduct(side->normal, other->normal);
+            // shallow bends (bevels, faceted cylinders: under ~53 degrees) or knife sharp
+            if (c > 0.6f || c < -0.9f)
+                continue;
+
+            ec.numEdgesFound++;
+
+            proto.side[0] = s;
+            proto.side[1] = other - ec.bsides;
+            VectorCopy(a, proto.org);
+            VectorCopy(side->normal, proto.n[0]);
+            VectorCopy(other->normal, proto.n[1]);
+            VectorAdd(side->normal, other->normal, proto.bis);
+            VectorNormalize(proto.bis);
+            for (j = 0; j < 2; j++) {
+                const float* nA = proto.n[j];
+                const float* nB = proto.n[j ^ 1];
+                VectorMA(nB, -DotProduct(nA, nB), nA, proto.t[j]);
+                VectorScale(proto.t[j], -1.0f, proto.t[j]);
+                VectorNormalize(proto.t[j]);
+            }
+            // thin trims keep most of their face
+            dmax[0] = MIN(maxDepth, 0.2f * EC_SideWidth(side, proto.org, proto.t[0]));
+            dmax[1] = MIN(maxDepth, 0.2f * EC_SideWidth(other, proto.org, proto.t[1]));
+            if (dmax[0] < 1.0f || dmax[1] < 1.0f)
+                continue;
+
+            {
+                vec3_t mid;
+                VectorAdd(a, b, mid);
+                proto.seed = EC_Hash((unsigned)(int)floor(mid[0] * 2.0f + 0.5f) * 73856093U ^ (unsigned)(int)floor(mid[1] * 2.0f + 0.5f) * 19349663U ^
+                                     (unsigned)(int)floor(mid[2] * 2.0f + 0.5f) * 83492791U);
+            }
+
+            // open stretches
+            numSamples = (int)floor((len - 1.0f) / EC_SAMPLE_STEP) + 1;
+            runStart = -1;
+            for (k = 0; k <= numSamples; k++) {
+                qboolean open = qfalse;
+
+                u = 0.5f + (float)k * EC_SAMPLE_STEP;
+                if (k < numSamples && u <= len - 0.5f) {
+                    vec3_t p, q;
+
+                    VectorMA(proto.org, u, proto.dir, p);
+                    open = qtrue;
+                    VectorMA(p, 1.0f, proto.bis, q);
+                    if (EC_PointInSolid(q))
+                        open = qfalse;
+                    for (j = 0; j < 2 && open; j++) {
+                        VectorMA(p, 1.0f, proto.t[j], q);
+                        if (!EC_Covered(&ec.bsides[proto.side[j]], q))
+                            open = qfalse;
+                        VectorMA(q, 0.5f, proto.n[j], q);
+                        if (open && EC_PointInSolid(q))
+                            open = qfalse;
+                    }
+                }
+
+                if (open) {
+                    if (runStart < 0)
+                        runStart = k;
+                } else if (runStart >= 0) {
+                    float ra = 0.5f + (float)runStart * EC_SAMPLE_STEP - 0.5f * EC_SAMPLE_STEP;
+                    float rb = 0.5f + (float)(k - 1) * EC_SAMPLE_STEP + 0.5f * EC_SAMPLE_STEP;
+
+                    ra = MAX(ra, 0.0f);
+                    rb = MIN(rb, len);
+                    if (runStart == 0)
+                        ra = 0.0f;
+                    if (rb > len - EC_SAMPLE_STEP)
+                        rb = len;
+                    if (rb - ra >= EC_MIN_RUN) {
+                        EC_AddRun(&proto, ra, rb, dmax);
+                        ec.numEdgesExposed++;
+                        if (rb - ra >= 96.0f) {
+                            vec3_t mid;
+                            VectorMA(proto.org, 0.5f * (ra + rb), proto.dir, mid);
+                            if (ri.Cvar_VariableIntegerValue("developer"))
+                                ri.Printf(PRINT_ALL, "edgechip: %.0f long at (%.1f %.1f %.1f) dir (%.2f %.2f %.2f) out (%.2f %.2f %.2f)\n", rb - ra, mid[0], mid[1], mid[2],
+                                      proto.dir[0], proto.dir[1], proto.dir[2], proto.bis[0], proto.bis[1], proto.bis[2]);
+                        }
+                    }
+                    runStart = -1;
+                }
+            }
+        }
+    }
+}
+
+/*
+=============================================================================
+step 3: clipping the faces
+=============================================================================
+*/
+
+static void EC_PolysAdd(ecPolys_t* pl, const ecVert_t* v, int n) {
+    if (n < 3)
+        return;
+    EC_GROW(pl->v, pl->numV, pl->maxV, n);
+    if (pl->numP + 1 > pl->maxP) {
+        int newMax = pl->maxP ? pl->maxP * 2 : 256;
+        int* nf = malloc(newMax * sizeof(int));
+        int* nc = malloc(newMax * sizeof(int));
+        if (pl->first) {
+            Com_Memcpy(nf, pl->first, pl->numP * sizeof(int));
+            Com_Memcpy(nc, pl->count, pl->numP * sizeof(int));
+            free(pl->first);
+            free(pl->count);
+        }
+        pl->first = nf;
+        pl->count = nc;
+        pl->maxP = newMax;
+    }
+    Com_Memcpy(pl->v + pl->numV, v, n * sizeof(*v));
+    pl->first[pl->numP] = pl->numV;
+    pl->count[pl->numP] = n;
+    pl->numV += n;
+    pl->numP++;
+}
+
+static void EC_PolysFree(ecPolys_t* pl) {
+    EC_FREE(pl->v);
+    EC_FREE(pl->first);
+    EC_FREE(pl->count);
+    Com_Memset(pl, 0, sizeof(*pl));
+}
+
+static qboolean EC_VertLess(const ecVert_t* a, const ecVert_t* b) {
+    if (a->xyz[0] != b->xyz[0])
+        return a->xyz[0] < b->xyz[0];
+    if (a->xyz[1] != b->xyz[1])
+        return a->xyz[1] < b->xyz[1];
+    return a->xyz[2] < b->xyz[2];
+}
+
+static void EC_LerpVert(const ecVert_t* a, const ecVert_t* b, float t, ecVert_t* out) {
+    int i;
+    for (i = 0; i < 3; i++)
+        out->xyz[i] = a->xyz[i] + t * (b->xyz[i] - a->xyz[i]);
+    for (i = 0; i < 2; i++) {
+        out->st[i] = a->st[i] + t * (b->st[i] - a->st[i]);
+        out->lm[i] = a->lm[i] + t * (b->lm[i] - a->lm[i]);
+    }
+    for (i = 0; i < 4; i++)
+        out->color[i] = a->color[i] + t * (b->color[i] - a->color[i]);
+}
+
+#define EC_ON_EPS 0.002f
+
+/*
+Splits a convex polygon by f(p) = dot(p, fn) - fd: front f >= 0, back f <= 0.
+The point where an edge crosses is always worked out from the same end of the
+edge, so the polygon on the other side of that edge gets the same bits.
+*/
+static void EC_Split(const ecPoly_t* in, const vec3_t fn, float fd, ecPoly_t* front, ecPoly_t* back) {
+    float dists[EC_MAX_PPTS];
+    int sides[EC_MAX_PPTS];
+    int i, nf = 0, nb = 0;
+
+    for (i = 0; i < in->n; i++) {
+        dists[i] = DotProduct(in->v[i].xyz, fn) - fd;
+        sides[i] = (dists[i] > EC_ON_EPS) ? 1 : (dists[i] < -EC_ON_EPS) ? -1 : 0;
+        if (sides[i] > 0)
+            nf++;
+        else if (sides[i] < 0)
+            nb++;
+    }
+
+    if (!nb) {
+        if (front)
+            *front = *in;
+        if (back)
+            back->n = 0;
+        return;
+    }
+    if (!nf) {
+        if (back)
+            *back = *in;
+        if (front)
+            front->n = 0;
+        return;
+    }
+
+    if (front)
+        front->n = 0;
+    if (back)
+        back->n = 0;
+
+    for (i = 0; i < in->n; i++) {
+        int j = (i + 1) % in->n;
+        ecVert_t mid;
+
+        if (sides[i] >= 0 && front && front->n < EC_MAX_PPTS)
+            front->v[front->n++] = in->v[i];
+        if (sides[i] <= 0 && back && back->n < EC_MAX_PPTS)
+            back->v[back->n++] = in->v[i];
+
+        if (sides[i] == 0 || sides[j] == 0 || sides[i] == sides[j])
+            continue;
+
+        if (EC_VertLess(&in->v[i], &in->v[j]))
+            EC_LerpVert(&in->v[i], &in->v[j], dists[i] / (dists[i] - dists[j]), &mid);
+        else
+            EC_LerpVert(&in->v[j], &in->v[i], dists[j] / (dists[j] - dists[i]), &mid);
+
+        if (front && front->n < EC_MAX_PPTS)
+            front->v[front->n++] = mid;
+        if (back && back->n < EC_MAX_PPTS)
+            back->v[back->n++] = mid;
+    }
+}
+
+static void EC_AddSeg(int edge, int sideIdx, int surf, const ecVert_t* a, const ecVert_t* b) {
+    const ecEdge_t* e = &ec.edges[edge];
+    ecSeg_t* sg;
+    vec3_t d;
+    float ua, ub;
+
+    VectorSubtract(a->xyz, e->org, d);
+    ua = DotProduct(d, e->dir);
+    VectorSubtract(b->xyz, e->org, d);
+    ub = DotProduct(d, e->dir);
+    if (ub - ua < 0.0005f)
+        return;
+
+    EC_GROW(ec.segs, ec.numSegs, ec.maxSegs, 1);
+    sg = &ec.segs[ec.numSegs++];
+    sg->edge = edge;
+    sg->side = sideIdx;
+    sg->surf = surf;
+    sg->ua = ua;
+    sg->ub = ub;
+    VectorCopy(a->xyz, sg->pa);
+    VectorCopy(b->xyz, sg->pb);
+}
+
+/*
+The cut of one face by one edge: what is kept of a convex polygon is the part
+above the cut line, v >= d(u), where d is the depth profile (0 outside the open
+stretch).  Its outline is the polygon's own outline where that is above the
+line, and the line itself in between.  Every new vertex is either where the
+line crosses an edge of the polygon (worked out from the two ends of that
+edge in a fixed order, so the polygon on the other side of the edge gets the
+very same vertex) or a point of the line inside the polygon: no T junctions.
+The outline is triangulated by ear clipping.
+*/
+
+typedef struct {
+    ecVert_t v;
+    float u, w;   // along the edge, away from it
+    float f;      // w - d(u)
+    int cls;      // 1 kept, 0 on the line, -1 cut away
+} ecLoopPt_t;
+
+#define EC_MAX_LOOP 2048
+
+static ecLoopPt_t ec_bnd[EC_MAX_LOOP];
+static ecLoopPt_t ec_loop[EC_MAX_LOOP];
+static int ec_bndNext[EC_MAX_LOOP];
+static byte ec_bndUsed[EC_MAX_LOOP];
+static byte ec_bndOutCut[EC_MAX_LOOP];
+
+typedef struct {
+    const ecEdge_t* e;
+    int edge, side, surf;
+    const float* t;
+    const float* su;
+    const float* sd;
+    float orgT, orgU;
+    int n;  // samples - 1
+} ecCut_t;
+
+#define EC_F_EPS 0.002f
+
+static float EC_CutU(const ecCut_t* c, const float* p) {
+    return DotProduct(p, c->e->dir) - c->orgU;
+}
+
+static float EC_CutW(const ecCut_t* c, const float* p) {
+    return DotProduct(p, c->t) - c->orgT;
+}
+
+// the piece of the line over u: -1 outside the open stretch (d = 0 there)
+static int EC_CutPiece(const ecCut_t* c, float u) {
+    int k;
+
+    if (u <= c->su[0] || u >= c->su[c->n])
+        return -1;
+    k = (int)((u - c->su[0]) / (c->su[c->n] - c->su[0]) * (float)c->n);
+    k = MAX(0, MIN(c->n - 1, k));
+    while (k > 0 && u < c->su[k])
+        k--;
+    while (k < c->n - 1 && u > c->su[k + 1])
+        k++;
+    return k;
+}
+
+// f(p) = dot(p, fn) - fd is w - d(u) on piece k
+static void EC_CutPlane(const ecCut_t* c, int k, vec3_t fn, float* fd) {
+    if (k < 0) {
+        VectorCopy(c->t, fn);
+        *fd = c->orgT;
+    } else {
+        float slope = (c->sd[k + 1] - c->sd[k]) / MAX(c->su[k + 1] - c->su[k], 0.0001f);
+        VectorMA(c->t, -slope, c->e->dir, fn);
+        *fd = c->orgT + c->sd[k] - slope * (c->orgU + c->su[k]);
+    }
+}
+
+static float EC_CutF(const ecCut_t* c, const float* p) {
+    vec3_t fn;
+    float fd;
+
+    EC_CutPlane(c, EC_CutPiece(c, EC_CutU(c, p)), fn, &fd);
+    return DotProduct(p, fn) - fd;
+}
+
+static void EC_LoopPtSet(const ecCut_t* c, ecLoopPt_t* lp, const ecVert_t* v) {
+    lp->v = *v;
+    lp->u = EC_CutU(c, v->xyz);
+    lp->w = EC_CutW(c, v->xyz);
+    lp->f = EC_CutF(c, v->xyz);
+    lp->cls = (lp->f > EC_F_EPS) ? 1 : (lp->f < -EC_F_EPS) ? -1 : 0;
+}
+
+/*
+Where the line crosses the edge a -> b, in order from a to b.  The work is
+done from the lesser end, so both polygons sharing the edge agree.
+*/
+static int EC_EdgeCrossings(const ecCut_t* c, const ecVert_t* a, const ecVert_t* b, ecLoopPt_t* out, int maxOut) {
+    const ecVert_t *c0 = a, *c1 = b;
+    qboolean reversed = qfalse;
+    float u0, u1, s[EC_MAX_LOOP / 4 + 2];
+    int ns = 0, i, k, num = 0;
+    float fs[EC_MAX_LOOP / 4 + 2];
+    vec3_t fn;
+    float fd;
+
+    if (EC_VertLess(b, a)) {
+        c0 = b;
+        c1 = a;
+        reversed = qtrue;
+    }
+
+    u0 = EC_CutU(c, c0->xyz);
+    u1 = EC_CutU(c, c1->xyz);
+
+    // the line's corners along the edge
+    s[ns++] = 0.0f;
+    if (fabs(u1 - u0) > 0.0001f) {
+        float lo = MIN(u0, u1), hi = MAX(u0, u1);
+        for (k = 0; k <= c->n && ns < (int)ARRAY_LEN(s) - 1; k++) {
+            int kk = (u1 > u0) ? k : c->n - k;
+            if (c->su[kk] > lo + 0.0001f && c->su[kk] < hi - 0.0001f)
+                s[ns++] = (c->su[kk] - u0) / (u1 - u0);
+        }
+    }
+    s[ns++] = 1.0f;
+
+    // f at each corner, on the piece on the far side of it
+    for (i = 0; i < ns; i++) {
+        int seg = (i + 1 < ns) ? i : i - 1;
+        float sm = 0.5f * (s[seg] + s[seg + 1]);
+        int piece = EC_CutPiece(c, u0 + sm * (u1 - u0));
+        float f0, f1;
+
+        EC_CutPlane(c, piece, fn, &fd);
+        f0 = DotProduct(c0->xyz, fn) - fd;
+        f1 = DotProduct(c1->xyz, fn) - fd;
+        fs[i] = f0 + s[i] * (f1 - f0);
+    }
+
+    for (i = 0; i + 1 < ns && num < maxOut; i++) {
+        qboolean ka = fs[i] >= -EC_F_EPS, kb = fs[i + 1] >= -EC_F_EPS;
+        float sc;
+
+        if (ka == kb)
+            continue;
+
+        if (ka && fabs(fs[i]) <= EC_F_EPS) {
+            // the line leaves the edge at one of its corners
+            if (i == 0)
+                continue;  // at the end of the edge: that vertex is the point
+            sc = s[i];
+        } else if (kb && fabs(fs[i + 1]) <= EC_F_EPS) {
+            if (i + 1 == ns - 1)
+                continue;
+            sc = s[i + 1];
+        } else {
+            float sm = 0.5f * (s[i] + s[i + 1]), f0, f1;
+            int piece = EC_CutPiece(c, u0 + sm * (u1 - u0));
+
+            EC_CutPlane(c, piece, fn, &fd);
+            f0 = DotProduct(c0->xyz, fn) - fd;
+            f1 = DotProduct(c1->xyz, fn) - fd;
+            if (fabs(f0 - f1) < 1e-9f)
+                continue;
+            sc = Com_Clamp(s[i], s[i + 1], f0 / (f0 - f1));
+        }
+
+        EC_LerpVert(c0, c1, sc, &out[num].v);
+        EC_LoopPtSet(c, &out[num], &out[num].v);
+        out[num].cls = 0;
+        out[num].f = 0.0f;
+        num++;
+    }
+
+    if (reversed) {
+        for (i = 0; i < num / 2; i++) {
+            ecLoopPt_t tmp = out[i];
+            out[i] = out[num - 1 - i];
+            out[num - 1 - i] = tmp;
+        }
+    }
+    return num;
+}
+
+static float EC_Cross2(const ecLoopPt_t* a, const ecLoopPt_t* b, const ecLoopPt_t* c) {
+    return (b->u - a->u) * (c->w - a->w) - (b->w - a->w) * (c->u - a->u);
+}
+
+static qboolean EC_InTri2(const ecLoopPt_t* p, const ecLoopPt_t* a, const ecLoopPt_t* b, const ecLoopPt_t* c) {
+    const float eps = 1e-6f;
+    if ((p->u == a->u && p->w == a->w) || (p->u == b->u && p->w == b->w) || (p->u == c->u && p->w == c->w))
+        return qfalse;
+    return EC_Cross2(a, b, p) >= -eps && EC_Cross2(b, c, p) >= -eps && EC_Cross2(c, a, p) >= -eps;
+}
+
+static void EC_EmitTri(ecPolys_t* out, const ecVert_t* a, const ecVert_t* b, const ecVert_t* c) {
+    ecVert_t v[3];
+    v[0] = *a;
+    v[1] = *b;
+    v[2] = *c;
+    EC_PolysAdd(out, v, 3);
+}
+
+// ear clipping of a simple polygon given counter clockwise in (u, w)
+static void EC_EarClip(ecLoopPt_t* pts, int n, ecPolys_t* out, qboolean flip) {
+    int idx[EC_MAX_LOOP];
+    int i, guard = 0;
+    float relax = 1e-7f;
+
+    for (i = 0; i < n; i++)
+        idx[i] = i;
+
+    while (n > 3 && guard < 4 * EC_MAX_LOOP) {
+        qboolean clipped = qfalse;
+
+        for (i = 0; i < n; i++) {
+            int ip = idx[(i + n - 1) % n], ic = idx[i], in = idx[(i + 1) % n];
+            int j;
+            float cr = EC_Cross2(&pts[ip], &pts[ic], &pts[in]);
+
+            if (cr <= relax)
+                continue;
+            for (j = 0; j < n; j++) {
+                int ij = idx[j];
+                if (ij == ip || ij == ic || ij == in)
+                    continue;
+                if (EC_InTri2(&pts[ij], &pts[ip], &pts[ic], &pts[in]))
+                    break;
+            }
+            if (j < n)
+                continue;
+
+            if (flip)
+                EC_EmitTri(out, &pts[ip].v, &pts[in].v, &pts[ic].v);
+            else
+                EC_EmitTri(out, &pts[ip].v, &pts[ic].v, &pts[in].v);
+            memmove(&idx[i], &idx[i + 1], (n - i - 1) * sizeof(int));
+            n--;
+            clipped = qtrue;
+            break;
+        }
+
+        if (!clipped) {
+            // only flat corners left: drop one; if that fails too, a fan
+            if (relax > 0.0f) {
+                relax = -1e-6f;
+                continue;
+            }
+            break;
+        }
+        guard++;
+    }
+
+    if (n >= 3) {
+        for (i = 1; i + 1 < n; i++) {
+            if (EC_Cross2(&pts[idx[0]], &pts[idx[i]], &pts[idx[i + 1]]) <= 0.0f)
+                continue;
+            if (flip)
+                EC_EmitTri(out, &pts[idx[0]].v, &pts[idx[i + 1]].v, &pts[idx[i]].v);
+            else
+                EC_EmitTri(out, &pts[idx[0]].v, &pts[idx[i]].v, &pts[idx[i + 1]].v);
+        }
+    }
+}
+
+// attributes of a point inside a convex polygon (affine over it)
+static void EC_PolyAttribs(const ecCut_t* c, const ecPoly_t* q, const vec3_t p, ecVert_t* out) {
+    int i, j, a = 0, b = 1, k = 2;
+    float best = -1.0f, bary[3];
+    float pu = EC_CutU(c, p), pw = EC_CutW(c, p);
+    float qu[EC_MAX_PPTS], qw[EC_MAX_PPTS];
+
+    for (i = 0; i < q->n; i++) {
+        qu[i] = EC_CutU(c, q->v[i].xyz);
+        qw[i] = EC_CutW(c, q->v[i].xyz);
+    }
+    for (i = 1; i < q->n; i++) {
+        for (j = i + 1; j < q->n; j++) {
+            float ar = fabs((qu[i] - qu[0]) * (qw[j] - qw[0]) - (qw[i] - qw[0]) * (qu[j] - qu[0]));
+            if (ar > best) {
+                best = ar;
+                b = i;
+                k = j;
+            }
+        }
+    }
+
+    {
+        float d = (qu[b] - qu[a]) * (qw[k] - qw[a]) - (qu[k] - qu[a]) * (qw[b] - qw[a]);
+        if (fabs(d) < 1e-9f) {
+            *out = q->v[0];
+            VectorCopy(p, out->xyz);
+            return;
+        }
+        bary[1] = ((pu - qu[a]) * (qw[k] - qw[a]) - (qu[k] - qu[a]) * (pw - qw[a])) / d;
+        bary[2] = ((qu[b] - qu[a]) * (pw - qw[a]) - (pu - qu[a]) * (qw[b] - qw[a])) / d;
+        bary[0] = 1.0f - bary[1] - bary[2];
+    }
+
+    Com_Memset(out, 0, sizeof(*out));
+    VectorCopy(p, out->xyz);
+    for (i = 0; i < 2; i++) {
+        out->st[i] = bary[0] * q->v[a].st[i] + bary[1] * q->v[b].st[i] + bary[2] * q->v[k].st[i];
+        out->lm[i] = bary[0] * q->v[a].lm[i] + bary[1] * q->v[b].lm[i] + bary[2] * q->v[k].lm[i];
+    }
+    for (i = 0; i < 4; i++)
+        out->color[i] = bary[0] * q->v[a].color[i] + bary[1] * q->v[b].color[i] + bary[2] * q->v[k].color[i];
+}
+
+static void EC_CutPoly(const ecCut_t* c, const ecPoly_t* qin, ecPolys_t* out) {
+    ecPoly_t q = *qin;
+    float area = 0.0f;
+    int i, nb = 0, numKept = 0, numCut = 0;
+    qboolean flip = qfalse;
+
+    if (q.n < 3)
+        return;
+
+    // counter clockwise in (u, w)
+    for (i = 0; i < q.n; i++) {
+        const float* p0 = q.v[i].xyz;
+        const float* p1 = q.v[(i + 1) % q.n].xyz;
+        area += EC_CutU(c, p0) * EC_CutW(c, p1) - EC_CutU(c, p1) * EC_CutW(c, p0);
+    }
+    if (area < 0.0f) {
+        for (i = 0; i < q.n / 2; i++) {
+            ecVert_t tmp = q.v[i];
+            q.v[i] = q.v[q.n - 1 - i];
+            q.v[q.n - 1 - i] = tmp;
+        }
+        flip = qtrue;  // put back the original facing when emitting
+    }
+
+    // outline with the crossings
+    for (i = 0; i < q.n && nb < EC_MAX_LOOP - 64; i++) {
+        int num;
+
+        EC_LoopPtSet(c, &ec_bnd[nb], &q.v[i]);
+        nb++;
+        num = EC_EdgeCrossings(c, &q.v[i], &q.v[(i + 1) % q.n], &ec_bnd[nb], 60);
+        nb += num;
+    }
+
+    // which pieces of the outline are cut away
+    for (i = 0; i < nb; i++) {
+        vec3_t mid;
+        ec_bndNext[i] = (i + 1) % nb;
+        ec_bndUsed[i] = 0;
+        VectorAdd(ec_bnd[i].v.xyz, ec_bnd[ec_bndNext[i]].v.xyz, mid);
+        VectorScale(mid, 0.5f, mid);
+        ec_bndOutCut[i] = EC_CutF(c, mid) < -EC_F_EPS;
+    }
+    for (i = 0; i < nb; i++) {
+        if (ec_bndOutCut[i])
+            numCut++;
+        else
+            numKept++;
+    }
+    if (!numCut) {
+        EC_PolysAdd(out, qin->v, qin->n);
+        return;
+    }
+    if (!numKept)
+        return;
+
+    for (;;) {
+        int start = -1, cur, nl = 0, steps = 0;
+
+        for (i = 0; i < nb; i++) {
+            if (!ec_bndUsed[i] && !ec_bndOutCut[i] && ec_bnd[i].cls >= 0) {
+                start = i;
+                break;
+            }
+        }
+        if (start < 0)
+            break;
+
+        cur = start;
+        while (steps++ < 4 * EC_MAX_LOOP && nl < EC_MAX_LOOP - 2) {
+            if (ec_bndUsed[cur])
+                break;
+            ec_bndUsed[cur] = 1;
+            ec_loop[nl++] = ec_bnd[cur];
+
+            if (ec_bndOutCut[cur]) {
+                // down into the cut: follow the line to where the outline comes back out
+                int j, exit = -1, k;
+                float bestU = 1e30f;
+                const ecLoopPt_t* from = &ec_bnd[cur];
+                ecVert_t prev = from->v;
+
+                for (j = 0; j < nb; j++) {
+                    int pj = (j + nb - 1) % nb;
+                    if (j == cur || ec_bndOutCut[j] || !ec_bndOutCut[pj])
+                        continue;
+                    if (ec_bnd[j].u > from->u + 0.0001f && ec_bnd[j].u < bestU) {
+                        bestU = ec_bnd[j].u;
+                        exit = j;
+                    }
+                }
+                if (exit < 0)
+                    break;
+
+                for (k = 1; k < c->n && nl < EC_MAX_LOOP - 2; k++) {
+                    vec3_t p;
+                    ecVert_t gv;
+
+                    if (c->su[k] <= from->u + 0.0001f || c->su[k] >= bestU - 0.0001f)
+                        continue;
+                    VectorMA(c->e->org, c->su[k], c->e->dir, p);
+                    VectorMA(p, c->sd[k], c->t, p);
+                    EC_PolyAttribs(c, &q, p, &gv);
+                    EC_LoopPtSet(c, &ec_loop[nl], &gv);
+                    ec_loop[nl].cls = 0;
+                    EC_AddSeg(c->edge, c->side, c->surf, &prev, &gv);
+                    prev = gv;
+                    nl++;
+                }
+                EC_AddSeg(c->edge, c->side, c->surf, &prev, &ec_bnd[exit].v);
+                cur = exit;
+                continue;
+            }
+
+            cur = ec_bndNext[cur];
+        }
+
+        if (nl >= 3)
+            EC_EarClip(ec_loop, nl, out, flip);
+    }
+}
+
+// cuts the band of one edge out of a polygon list
+static void EC_ClipBand(const ecPolys_t* in, ecPolys_t* out, int edge, int sideIdx, int surf) {
+    ecCut_t c;
+    int p;
+
+    c.e = &ec.edges[edge];
+    c.edge = edge;
+    c.side = sideIdx;
+    c.surf = surf;
+    c.t = c.e->t[sideIdx];
+    c.su = ec.su + c.e->firstSample;
+    c.sd = ec.sd[sideIdx] + c.e->firstSample;
+    c.orgT = DotProduct(c.e->org, c.t);
+    c.orgU = DotProduct(c.e->org, c.e->dir);
+    c.n = c.e->numSamples - 1;
+
+    for (p = 0; p < in->numP; p++) {
+        ecPoly_t poly, front, back;
+        float umin = 1e30f, umax = -1e30f, wmin = 1e30f;
+        int i;
+
+        poly.n = MIN(in->count[p], EC_MAX_PPTS);
+        Com_Memcpy(poly.v, in->v + in->first[p], poly.n * sizeof(ecVert_t));
+
+        for (i = 0; i < poly.n; i++) {
+            float u = EC_CutU(&c, poly.v[i].xyz);
+            float w = EC_CutW(&c, poly.v[i].xyz);
+            umin = MIN(umin, u);
+            umax = MAX(umax, u);
+            wmin = MIN(wmin, w);
+        }
+
+        if (wmin >= c.e->vmax[sideIdx] || umax <= c.e->ua || umin >= c.e->ub) {
+            EC_PolysAdd(out, poly.v, poly.n);
+            continue;
+        }
+
+        // beyond the edge line: another face of this plane, never cut
+        if (wmin < -EC_F_EPS) {
+            EC_Split(&poly, c.t, c.orgT, &front, &back);
+            EC_PolysAdd(out, back.v, back.n);
+            poly = front;
+            if (poly.n < 3)
+                continue;
+        }
+
+        EC_CutPoly(&c, &poly, out);
+    }
+}
+
+/*
+=============================================================================
+building the new surfaces
+=============================================================================
+*/
+
+static void EC_UnpackVert(const srfVert_t* sv, ecVert_t* v) {
+    int i;
+    VectorCopy(sv->xyz, v->xyz);
+    for (i = 0; i < 2; i++) {
+        v->st[i] = sv->st[i];
+        v->lm[i] = sv->lightmap[i];
+    }
+    for (i = 0; i < 4; i++)
+        v->color[i] = sv->color[i] / 65535.0f;
+}
+
+
+static unsigned EC_VertHash(const srfVert_t* sv) {
+    const unsigned* xyz = (const unsigned*)sv->xyz;
+    const unsigned* st = (const unsigned*)sv->st;
+    unsigned h = EC_Hash(xyz[0] ^ EC_Hash(xyz[1] ^ EC_Hash(xyz[2])));
+
+    h ^= EC_Hash(st[0] + 31U * st[1]);
+    h ^= (unsigned)(sv->normal[0] * 7 + sv->normal[1] * 13 + sv->normal[2] * 17);
+    return h;
+}
+
+static void EC_BuildRehash(ecBuild_t* b, int newSize) {
+    int i;
+
+    EC_FREE(b->hash);
+    b->hash = malloc(newSize * sizeof(int));
+    b->hashSize = newSize;
+    for (i = 0; i < newSize; i++)
+        b->hash[i] = -1;
+    for (i = 0; i < b->numVerts; i++) {
+        unsigned h = EC_VertHash(&b->verts[i]) & (newSize - 1);
+        b->next[i] = b->hash[h];
+        b->hash[h] = i;
+    }
+}
+
+// adds a vertex to a surface being built, welding identical ones
+static int EC_BuildVert(ecBuild_t* b, const ecVert_t* v, const vec3_t normal, float shade) {
+    srfVert_t sv;
+    vec4_t color;
+    vec3_t n;
+    unsigned h;
+    int i;
+
+    Com_Memset(&sv, 0, sizeof(sv));
+    VectorCopy(v->xyz, sv.xyz);
+    sv.st[0] = v->st[0];
+    sv.st[1] = v->st[1];
+    sv.lightmap[0] = v->lm[0];
+    sv.lightmap[1] = v->lm[1];
+    VectorCopy(normal, n);
+    R_VaoPackNormal(sv.normal, n);
+    for (i = 0; i < 4; i++)
+        color[i] = Com_Clamp(0.0f, 1.0f, v->color[i]);
+    R_VaoPackColor(sv.color, color);
+
+    if (!b->hash)
+        EC_BuildRehash(b, 1024);
+
+    h = EC_VertHash(&sv) & (b->hashSize - 1);
+    for (i = b->hash[h]; i >= 0; i = b->next[i]) {
+        const srfVert_t* o = &b->verts[i];
+        if (o->xyz[0] == sv.xyz[0] && o->xyz[1] == sv.xyz[1] && o->xyz[2] == sv.xyz[2] && o->st[0] == sv.st[0] && o->st[1] == sv.st[1] &&
+            o->lightmap[0] == sv.lightmap[0] && o->lightmap[1] == sv.lightmap[1] && o->normal[0] == sv.normal[0] &&
+            o->normal[1] == sv.normal[1] && o->normal[2] == sv.normal[2] && b->shade[i] == shade)
+            return i;
+    }
+
+    if (b->numVerts + 1 > b->maxVerts) {
+        int newMax = b->maxVerts ? b->maxVerts * 2 : 256;
+        srfVert_t* nv = malloc(newMax * sizeof(*nv));
+        float* ns = malloc(newMax * sizeof(*ns));
+        int* nn = malloc(newMax * sizeof(*nn));
+
+        if (b->verts) {
+            Com_Memcpy(nv, b->verts, b->numVerts * sizeof(*nv));
+            Com_Memcpy(ns, b->shade, b->numVerts * sizeof(*ns));
+            Com_Memcpy(nn, b->next, b->numVerts * sizeof(*nn));
+            free(b->verts);
+            free(b->shade);
+            free(b->next);
+        }
+        b->verts = nv;
+        b->shade = ns;
+        b->next = nn;
+        b->maxVerts = newMax;
+    }
+
+    b->verts[b->numVerts] = sv;
+    b->shade[b->numVerts] = shade;
+    b->next[b->numVerts] = b->hash[h];
+    b->hash[h] = b->numVerts;
+    b->numVerts++;
+
+    if (b->numVerts > b->hashSize * 2)
+        EC_BuildRehash(b, b->hashSize * 4);
+
+    return b->numVerts - 1;
+}
+
+static void EC_BuildTri(ecBuild_t* b, int i0, int i1, int i2) {
+    if (i0 == i1 || i1 == i2 || i0 == i2)
+        return;
+    EC_GROW(b->indexes, b->numIndexes, b->maxIndexes, 3);
+    b->indexes[b->numIndexes++] = i0;
+    b->indexes[b->numIndexes++] = i1;
+    b->indexes[b->numIndexes++] = i2;
+}
+
+static void EC_BuildFree(ecBuild_t* b) {
+    EC_FREE(b->verts);
+    EC_FREE(b->shade);
+    EC_FREE(b->next);
+    EC_FREE(b->indexes);
+    EC_FREE(b->hash);
+}
+
+static float EC_TriArea2(const float* a, const float* b, const float* c) {
+    vec3_t e1, e2, n;
+    VectorSubtract(b, a, e1);
+    VectorSubtract(c, a, e2);
+    CrossProduct(e1, e2, n);
+    return DotProduct(n, n);
+}
+
+// attributes of a point next to a surface, extrapolated from its original triangles
+static void EC_SampleSurface(int surfNum, const vec3_t p, ecVert_t* out) {
+    const msurface_t* surf = &ec.w->surfaces[surfNum];
+    const srfBspSurface_t* cv = (const srfBspSurface_t*)surf->data;
+    const float* n = cv->cullPlane.normal;
+    vec3_t q;
+    float best = -1e30f, bestBary[3] = {1.0f, 0.0f, 0.0f};
+    int i, a0, a1, bestTri = 0;
+
+    VectorMA(p, -(DotProduct(p, n) - cv->cullPlane.dist), n, q);
+    EC_PlaneAxes(n, &a0, &a1);
+
+    for (i = 0; i + 2 < cv->numIndexes; i += 3) {
+        float bary[3], m;
+        if (!EC_Bary(cv->verts[cv->indexes[i]].xyz, cv->verts[cv->indexes[i + 1]].xyz, cv->verts[cv->indexes[i + 2]].xyz, q, a0, a1, bary))
+            continue;
+        m = MIN(bary[0], MIN(bary[1], bary[2]));
+        if (m > best) {
+            best = m;
+            bestTri = i;
+            VectorCopy(bary, bestBary);
+            if (m >= 0.0f)
+                break;
+        }
+    }
+
+    {
+        ecVert_t v[3];
+        int k;
+
+        for (k = 0; k < 3; k++)
+            EC_UnpackVert(&cv->verts[cv->indexes[bestTri + k]], &v[k]);
+        Com_Memset(out, 0, sizeof(*out));
+        VectorCopy(p, out->xyz);
+        for (k = 0; k < 3; k++) {
+            int j;
+            for (j = 0; j < 2; j++) {
+                out->st[j] += bestBary[k] * v[k].st[j];
+                out->lm[j] += bestBary[k] * v[k].lm[j];
+            }
+            for (j = 0; j < 4; j++)
+                out->color[j] += bestBary[k] * v[k].color[j];
+        }
+    }
+}
+
+
+// +1 if the surface's triangles wind counter clockwise about its plane's normal, -1 if clockwise
+static float EC_SurfaceWinding(int surfNum) {
+    const srfBspSurface_t* cv = (const srfBspSurface_t*)ec.w->surfaces[surfNum].data;
+    int i;
+
+    for (i = 0; i + 2 < cv->numIndexes; i += 3) {
+        vec3_t e1, e2, n;
+        float d;
+        VectorSubtract(cv->verts[cv->indexes[i + 1]].xyz, cv->verts[cv->indexes[i]].xyz, e1);
+        VectorSubtract(cv->verts[cv->indexes[i + 2]].xyz, cv->verts[cv->indexes[i]].xyz, e2);
+        CrossProduct(e1, e2, n);
+        d = DotProduct(n, cv->cullPlane.normal);
+        if (fabs(d) > 1e-4f)
+            return (d > 0.0f) ? 1.0f : -1.0f;
+    }
+    return -1.0f;
+}
+
+/*
+=============================================================================
+step 4: the chamfers
+=============================================================================
+*/
+
+typedef struct {
+    vec3_t xyz;
+    float u;
+    int surf;  // surface of the cut line from this point to the next
+    float depth;  // how far it sank into the brush, for the shading
+    vec3_t normal;
+    int cacheSurf, cacheIdx;
+} ecStripPt_t;
+
+static int EC_SegCmp(const void* a, const void* b) {
+    const ecSeg_t* sa = a;
+    const ecSeg_t* sb = b;
+    if (sa->edge != sb->edge)
+        return sa->edge - sb->edge;
+    if (sa->side != sb->side)
+        return sa->side - sb->side;
+    return (sa->ua < sb->ua) ? -1 : (sa->ua > sb->ua) ? 1 : 0;
+}
+
+static int EC_PolylineFromSegs(int first, int num, ecStripPt_t* pts, int maxPts) {
+    int i, n = 0;
+
+    for (i = first; i < first + num && n + 2 <= maxPts; i++) {
+        const ecSeg_t* sg = &ec.segs[i];
+
+        if (!n || sg->ua - pts[n - 1].u > 0.01f || Distance(sg->pa, pts[n - 1].xyz) > 0.01f) {
+            if (n && sg->ua < pts[n - 1].u - 0.01f)
+                continue;  // overlaps what is there
+            VectorCopy(sg->pa, pts[n].xyz);
+            pts[n].u = sg->ua;
+            n++;
+        }
+        pts[n - 1].surf = sg->surf;
+        VectorCopy(sg->pb, pts[n].xyz);
+        pts[n].u = sg->ub;
+        pts[n].surf = sg->surf;
+        n++;
+    }
+    return n;
+}
+
+static int EC_SurfAtU(const ecStripPt_t* pts, int n, float u) {
+    int i;
+    for (i = 0; i + 1 < n; i++) {
+        if (u <= pts[i + 1].u)
+            return pts[i].surf;
+    }
+    return pts[n - 1].surf;
+}
+
+#define EC_MAX_ROWS 4
+#define EC_MAX_ROWPTS 4096
+
+static ecStripPt_t ec_rows[EC_MAX_ROWS][EC_MAX_ROWPTS];
+
+typedef struct {
+    int r[3], i[3];  // row and index of each corner
+    int zone;
+} ecStripTri_t;
+
+static ecStripTri_t ec_tris[EC_MAX_ROWS * EC_MAX_ROWPTS * 2];
+
+static int ec_stripsBuilt, ec_stripsSkipped, ec_stripsPatched, ec_stripTris;
+
+static void EC_BuildStrip(int edge, int firstSeg[2], int numSeg[2]) {
+    const ecEdge_t* e = &ec.edges[edge];
+    int rowN[EC_MAX_ROWS];
+    int numRows = (ec.level >= 2) ? 4 : 3;
+    int s, r, k, numTris = 0, t;
+    vec3_t w, ref;
+    qboolean flip;
+
+    rowN[0] = EC_PolylineFromSegs(firstSeg[0], numSeg[0], ec_rows[0], EC_MAX_ROWPTS);
+    rowN[numRows - 1] = EC_PolylineFromSegs(firstSeg[1], numSeg[1], ec_rows[numRows - 1], EC_MAX_ROWPTS);
+    if (rowN[0] < 2 && rowN[numRows - 1] < 2) {
+        ec_stripsSkipped++;
+        return;
+    }
+
+    // a face that was not cut (none of its surfaces reached): close against the edge itself
+    for (s = 0; s < 2; s++) {
+        int row = s ? numRows - 1 : 0;
+        int other = s ? 0 : numRows - 1;
+
+        if (rowN[row] >= 2)
+            continue;
+        rowN[row] = MIN(e->numSamples, EC_MAX_ROWPTS);
+        for (k = 0; k < rowN[row]; k++) {
+            ecStripPt_t* pt = &ec_rows[row][k];
+            VectorMA(e->org, ec.su[e->firstSample + k], e->dir, pt->xyz);
+            pt->u = ec.su[e->firstSample + k];
+            pt->surf = EC_SurfAtU(ec_rows[other], rowN[other], pt->u);
+        }
+        ec_stripsPatched++;
+    }
+    for (k = 0; k < rowN[0]; k++)
+        ec_rows[0][k].depth = 0.0f;
+    for (k = 0; k < rowN[numRows - 1]; k++)
+        ec_rows[numRows - 1][k].depth = 0.0f;
+
+    // the rows between, sunk into the brush
+    for (r = 1; r < numRows - 1; r++) {
+        float f = (float)r / (float)(numRows - 1);
+        const float* sr = (r == 1) ? ec.sr : ec.sr2;
+
+        rowN[r] = MIN(e->numSamples, EC_MAX_ROWPTS);
+        for (k = 0; k < rowN[r]; k++) {
+            int si = e->firstSample + k;
+            ecStripPt_t* pt = &ec_rows[r][k];
+            float sink = sr[si];
+
+            // a single middle row sinks fully, two rows a bit less
+            if (numRows > 3)
+                sink *= 0.8f;
+            VectorMA(e->org, ec.su[si], e->dir, pt->xyz);
+            VectorMA(pt->xyz, (1.0f - f) * ec.sd[0][si], e->t[0], pt->xyz);
+            VectorMA(pt->xyz, f * ec.sd[1][si], e->t[1], pt->xyz);
+            VectorMA(pt->xyz, -sink, e->bis, pt->xyz);
+            pt->u = ec.su[si];
+            pt->surf = -1;
+            pt->depth = sink / MAX(MAX(ec.sd[0][si], ec.sd[1][si]), 0.5f);
+        }
+    }
+
+    // zipper each pair of rows along the edge
+    for (r = 0; r + 1 < numRows; r++) {
+        int i = 0, j = 0, na = rowN[r], nb = rowN[r + 1];
+        ecStripPt_t* A = ec_rows[r];
+        ecStripPt_t* B = ec_rows[r + 1];
+
+        while ((i < na - 1 || j < nb - 1) && numTris < (int)ARRAY_LEN(ec_tris)) {
+            ecStripTri_t* tri = &ec_tris[numTris];
+            qboolean advanceA;
+
+            if (i >= na - 1)
+                advanceA = qfalse;
+            else if (j >= nb - 1)
+                advanceA = qtrue;
+            else
+                advanceA = (A[i + 1].u <= B[j + 1].u);
+
+            tri->zone = r;
+            tri->r[0] = r;
+            tri->i[0] = i;
+            tri->r[1] = r + 1;
+            tri->i[1] = j;
+            if (advanceA) {
+                tri->r[2] = r;
+                tri->i[2] = i + 1;
+                i++;
+            } else {
+                tri->r[2] = r + 1;
+                tri->i[2] = j + 1;
+                j++;
+            }
+            if (EC_TriArea2(ec_rows[tri->r[0]][tri->i[0]].xyz, ec_rows[tri->r[1]][tri->i[1]].xyz, ec_rows[tri->r[2]][tri->i[2]].xyz) > 1e-8f)
+                numTris++;
+        }
+    }
+
+    // facing out of the brush: (row r -> row r+1) x (along the edge)
+    VectorSubtract(e->t[1], e->t[0], w);
+    CrossProduct(w, e->dir, ref);
+    flip = DotProduct(ref, e->bis) < 0.0f;
+
+    // smooth normals
+    for (r = 0; r < numRows; r++) {
+        for (k = 0; k < rowN[r]; k++) {
+            VectorClear(ec_rows[r][k].normal);
+            ec_rows[r][k].cacheSurf = -1;
+        }
+    }
+    for (t = 0; t < numTris; t++) {
+        ecStripTri_t* tri = &ec_tris[t];
+        float* p0 = ec_rows[tri->r[0]][tri->i[0]].xyz;
+        float* p1 = ec_rows[tri->r[1]][tri->i[1]].xyz;
+        float* p2 = ec_rows[tri->r[2]][tri->i[2]].xyz;
+        vec3_t e1, e2, n;
+        int c;
+
+        VectorSubtract(p1, p0, e1);
+        VectorSubtract(p2, p0, e2);
+        CrossProduct(e1, e2, n);
+        if (flip)
+            VectorScale(n, -1.0f, n);
+        for (c = 0; c < 3; c++)
+            VectorAdd(ec_rows[tri->r[c]][tri->i[c]].normal, n, ec_rows[tri->r[c]][tri->i[c]].normal);
+    }
+    for (r = 0; r < numRows; r++) {
+        for (k = 0; k < rowN[r]; k++) {
+            if (VectorNormalize(ec_rows[r][k].normal) < 1e-8f)
+                VectorCopy(e->bis, ec_rows[r][k].normal);
+        }
+    }
+
+    // each half of the chamfer goes to the surface of its face
+    for (t = 0; t < numTris; t++) {
+        ecStripTri_t* tri = &ec_tris[t];
+        qboolean top = (tri->zone < (numRows - 1 + 1) / 2);
+        const ecStripPt_t* line = top ? ec_rows[0] : ec_rows[numRows - 1];
+        int lineN = top ? rowN[0] : rowN[numRows - 1];
+        float u = (ec_rows[tri->r[0]][tri->i[0]].u + ec_rows[tri->r[1]][tri->i[1]].u + ec_rows[tri->r[2]][tri->i[2]].u) / 3.0f;
+        int surfNum = EC_SurfAtU(line, lineN, u);
+        ecBuild_t* b;
+        const float* nf;
+        int idx[3], c;
+
+        if (surfNum < 0)
+            continue;
+        b = &ec.builds[surfNum];
+        nf = ((srfBspSurface_t*)ec.w->surfaces[surfNum].data)->cullPlane.normal;
+
+        for (c = 0; c < 3; c++) {
+            ecStripPt_t* pt = &ec_rows[tri->r[c]][tri->i[c]];
+
+            if (pt->cacheSurf != surfNum) {
+                ecVert_t v;
+                vec3_t L;
+                float lamC, lamF, shade;
+
+                EC_SampleSurface(surfNum, pt->xyz, &v);
+                VectorCopy(nf, L);
+                R_LightDirForPoint(pt->xyz, L, (float*)nf, ec.w);
+                lamC = 0.55f + 0.45f * DotProduct(pt->normal, L);
+                lamF = 0.55f + 0.45f * DotProduct(nf, L);
+                shade = lamC / MAX(lamF, 0.1f);
+                shade *= 0.92f * (1.0f - 0.3f * Com_Clamp(0.0f, 1.0f, pt->depth));
+                shade = Com_Clamp(0.35f, 1.0f, shade);
+
+                pt->cacheSurf = surfNum;
+                pt->cacheIdx = EC_BuildVert(b, &v, pt->normal, shade);
+            }
+            idx[c] = pt->cacheIdx;
+        }
+
+        // wound like the surface's own triangles (the map's front faces are clockwise)
+        {
+            vec3_t e1, e2, n, outward;
+            const float* p0 = ec_rows[tri->r[0]][tri->i[0]].xyz;
+
+            VectorSubtract(ec_rows[tri->r[1]][tri->i[1]].xyz, p0, e1);
+            VectorSubtract(ec_rows[tri->r[2]][tri->i[2]].xyz, p0, e2);
+            CrossProduct(e1, e2, n);
+            VectorAdd(ec_rows[tri->r[0]][tri->i[0]].normal, ec_rows[tri->r[1]][tri->i[1]].normal, outward);
+            VectorAdd(outward, ec_rows[tri->r[2]][tri->i[2]].normal, outward);
+            if (DotProduct(n, outward) * EC_SurfaceWinding(surfNum) < 0.0f)
+                EC_BuildTri(b, idx[0], idx[2], idx[1]);
+            else
+                EC_BuildTri(b, idx[0], idx[1], idx[2]);
+        }
+        ec_stripTris++;
+    }
+
+    ec_stripsBuilt++;
+}
+
+/*
+=============================================================================
+entry
+=============================================================================
+*/
+
+static void EC_BandBounds(const ecEdge_t* e, int s, vec3_t mins, vec3_t maxs) {
+    vec3_t p;
+    int i;
+
+    ClearBounds(mins, maxs);
+    for (i = 0; i < 4; i++) {
+        VectorMA(e->org, (i & 1) ? e->ub : e->ua, e->dir, p);
+        if (i & 2)
+            VectorMA(p, e->vmax[s], e->t[s], p);
+        AddPointToBounds(p, mins, maxs);
+    }
+}
+
+static qboolean EC_BoundsTouch(const vec3_t mins, const vec3_t maxs, const vec3_t bmins, const vec3_t bmaxs) {
+    int i;
+    for (i = 0; i < 3; i++) {
+        if (mins[i] > bmaxs[i] + 0.1f || maxs[i] < bmins[i] - 0.1f)
+            return qfalse;
+    }
+    return qtrue;
+}
+
+/*
+=============================================================================
+the static buffer: every chipped surface's vertexes and indexes in one VAO,
+drawn by index ranges (SF_EDGECHIP), so nothing of it streams per frame
+=============================================================================
+*/
+
+static srfVert_t* ecv_verts;
+static int ecv_numVerts, ecv_maxVerts;
+static unsigned* ecv_indexes;
+static int ecv_numIndexes, ecv_maxIndexes;
+
+static vao_t* ec_vao;  // of the loaded world; freed with the other VAOs
+
+typedef void(APIENTRYP PFN_ECMULTIDRAW)(GLenum mode, const GLsizei* count, GLenum type, const void* const* indices, GLsizei drawcount);
+static PFN_ECMULTIDRAW ec_qglMultiDrawElements;
+
+static void EC_FinishSurface(int surfNum, int* addedTris) {
+    msurface_t* surf = &ec.w->surfaces[surfNum];
+    srfBspSurface_t* orig = (srfBspSurface_t*)surf->data;
+    ecBuild_t* b = &ec.builds[surfNum];
+    srfEdgeChip_t* chip;
+    srfVert_t* verts;
+    int i, base;
+
+    if (!b->numIndexes)
+        return;
+
+    base = ecv_numVerts;
+    EC_GROW(ecv_verts, ecv_numVerts, ecv_maxVerts, b->numVerts);
+    EC_GROW(ecv_indexes, ecv_numIndexes, ecv_maxIndexes, b->numIndexes);
+    verts = ecv_verts + base;
+    Com_Memcpy(verts, b->verts, b->numVerts * sizeof(*verts));
+
+    for (i = 0; i + 2 < b->numIndexes; i += 3) {
+        srfVert_t* dv[3];
+        dv[0] = &verts[b->indexes[i]];
+        dv[1] = &verts[b->indexes[i + 1]];
+        dv[2] = &verts[b->indexes[i + 2]];
+        R_CalcTangentVectors(dv);
+    }
+
+    for (i = 0; i < b->numVerts; i++) {
+        vec3_t normal, lightDir;
+
+        R_VaoUnpackNormal(normal, verts[i].normal);
+        VectorCopy(normal, lightDir);
+        R_LightDirForPoint(verts[i].xyz, lightDir, normal, ec.w);
+        R_VaoPackNormal(verts[i].lightdir, lightDir);
+        // the chamfer's darkening (lightall, USE_EDGECHIP); 0 everywhere else
+        verts[i].lightdir[3] = (int16_t)((1.0f - b->shade[i]) * 32767.0f + 0.5f);
+    }
+
+    chip = ri.Hunk_Alloc(sizeof(*chip), h_low);
+    chip->surfaceType = SF_EDGECHIP;
+    chip->firstIndex = ecv_numIndexes;
+    chip->numIndexes = b->numIndexes;
+    chip->numVerts = b->numVerts;
+    for (i = 0; i < b->numIndexes; i++)
+        ecv_indexes[ecv_numIndexes++] = (unsigned)(base + b->indexes[i]);
+    ecv_numVerts += b->numVerts;
+
+    surf->chipData = (surfaceType_t*)chip;
+    // the chamfer faces away from the plane: no plane culling
+    surf->cullinfo.type &= ~CULLINFO_PLANE;
+
+    *addedTris += b->numIndexes / 3 - orig->numIndexes / 3;
+}
+
+static void EC_CreateVao(void) {
+    vao_t* vao;
+
+    ec_vao = NULL;
+    if (!ecv_numIndexes)
+        return;
+
+    vao = R_CreateVao("EdgeChip", (byte*)ecv_verts, ecv_numVerts * sizeof(srfVert_t), (byte*)ecv_indexes, ecv_numIndexes * sizeof(unsigned), VAO_USAGE_STATIC);
+
+    vao->attribs[ATTR_INDEX_POSITION].enabled = 1;
+    vao->attribs[ATTR_INDEX_TEXCOORD].enabled = 1;
+    vao->attribs[ATTR_INDEX_LIGHTCOORD].enabled = 1;
+    vao->attribs[ATTR_INDEX_NORMAL].enabled = 1;
+    vao->attribs[ATTR_INDEX_TANGENT].enabled = 1;
+    vao->attribs[ATTR_INDEX_LIGHTDIRECTION].enabled = 1;
+    vao->attribs[ATTR_INDEX_COLOR].enabled = 1;
+
+    vao->attribs[ATTR_INDEX_POSITION].count = 3;
+    vao->attribs[ATTR_INDEX_TEXCOORD].count = 2;
+    vao->attribs[ATTR_INDEX_LIGHTCOORD].count = 2;
+    vao->attribs[ATTR_INDEX_NORMAL].count = 4;
+    vao->attribs[ATTR_INDEX_TANGENT].count = 4;
+    vao->attribs[ATTR_INDEX_LIGHTDIRECTION].count = 4;
+    vao->attribs[ATTR_INDEX_COLOR].count = 4;
+
+    vao->attribs[ATTR_INDEX_POSITION].type = GL_FLOAT;
+    vao->attribs[ATTR_INDEX_TEXCOORD].type = GL_FLOAT;
+    vao->attribs[ATTR_INDEX_LIGHTCOORD].type = GL_FLOAT;
+    vao->attribs[ATTR_INDEX_NORMAL].type = GL_SHORT;
+    vao->attribs[ATTR_INDEX_TANGENT].type = GL_SHORT;
+    vao->attribs[ATTR_INDEX_LIGHTDIRECTION].type = GL_SHORT;
+    vao->attribs[ATTR_INDEX_COLOR].type = GL_UNSIGNED_SHORT;
+
+    vao->attribs[ATTR_INDEX_POSITION].normalized = GL_FALSE;
+    vao->attribs[ATTR_INDEX_TEXCOORD].normalized = GL_FALSE;
+    vao->attribs[ATTR_INDEX_LIGHTCOORD].normalized = GL_FALSE;
+    vao->attribs[ATTR_INDEX_NORMAL].normalized = GL_TRUE;
+    vao->attribs[ATTR_INDEX_TANGENT].normalized = GL_TRUE;
+    vao->attribs[ATTR_INDEX_LIGHTDIRECTION].normalized = GL_TRUE;
+    vao->attribs[ATTR_INDEX_COLOR].normalized = GL_TRUE;
+
+    vao->attribs[ATTR_INDEX_POSITION].offset = offsetof(srfVert_t, xyz);
+    vao->attribs[ATTR_INDEX_TEXCOORD].offset = offsetof(srfVert_t, st);
+    vao->attribs[ATTR_INDEX_LIGHTCOORD].offset = offsetof(srfVert_t, lightmap);
+    vao->attribs[ATTR_INDEX_NORMAL].offset = offsetof(srfVert_t, normal);
+    vao->attribs[ATTR_INDEX_TANGENT].offset = offsetof(srfVert_t, tangent);
+    vao->attribs[ATTR_INDEX_LIGHTDIRECTION].offset = offsetof(srfVert_t, lightdir);
+    vao->attribs[ATTR_INDEX_COLOR].offset = offsetof(srfVert_t, color);
+
+    vao->attribs[ATTR_INDEX_POSITION].stride = sizeof(srfVert_t);
+    vao->attribs[ATTR_INDEX_TEXCOORD].stride = sizeof(srfVert_t);
+    vao->attribs[ATTR_INDEX_LIGHTCOORD].stride = sizeof(srfVert_t);
+    vao->attribs[ATTR_INDEX_NORMAL].stride = sizeof(srfVert_t);
+    vao->attribs[ATTR_INDEX_TANGENT].stride = sizeof(srfVert_t);
+    vao->attribs[ATTR_INDEX_LIGHTDIRECTION].stride = sizeof(srfVert_t);
+    vao->attribs[ATTR_INDEX_COLOR].stride = sizeof(srfVert_t);
+
+    Vao_SetVertexPointers(vao);
+    R_BindNullVao();
+
+    ec_qglMultiDrawElements = (PFN_ECMULTIDRAW)SDL_GL_GetProcAddress("glMultiDrawElements");
+    ec_vao = vao;
+}
+
+/*
+=============================================================================
+back end: the chipped surfaces of a batch are index ranges of the static VAO,
+drawn after whatever else the batch holds, with the same stage state
+=============================================================================
+*/
+
+#define ECD_MAX_RANGES 4096
+
+static struct {
+    GLsizei counts[ECD_MAX_RANGES];
+    const void* offsets[ECD_MAX_RANGES];
+    int numRanges;
+    int lastEnd;  // index after the last range, to merge neighbours
+    int numIndexes, numVerts;
+} ecd;
+
+void RB_EdgeChipReset(void) {
+    ecd.numRanges = 0;
+    ecd.lastEnd = -1;
+    ecd.numIndexes = ecd.numVerts = 0;
+}
+
+qboolean RB_EdgeChipPending(void) {
+    return ecd.numRanges > 0;
+}
+
+int RB_EdgeChipPendingIndexes(void) {
+    return ecd.numIndexes;
+}
+
+int RB_EdgeChipPendingVerts(void) {
+    return ecd.numVerts;
+}
+
+void RB_SurfaceEdgeChip(srfEdgeChip_t* surf) {
+    if (!ec_vao || !surf->numIndexes)
+        return;
+
+    if (ecd.numRanges >= ECD_MAX_RANGES) {
+        RB_EndSurface();
+        RB_BeginSurface(tess.shader, tess.fogNum, tess.cubemapIndex);
+    }
+
+    tess.dlightBits |= surf->dlightBits;
+    tess.pshadowBits |= surf->pshadowBits;
+
+    if (ecd.numRanges && ecd.lastEnd == surf->firstIndex) {
+        ecd.counts[ecd.numRanges - 1] += surf->numIndexes;
+    } else {
+        ecd.counts[ecd.numRanges] = surf->numIndexes;
+        ecd.offsets[ecd.numRanges] = BUFFER_OFFSET(surf->firstIndex * sizeof(unsigned));
+        ecd.numRanges++;
+    }
+    ecd.lastEnd = surf->firstIndex + surf->numIndexes;
+    ecd.numIndexes += surf->numIndexes;
+    ecd.numVerts += surf->numVerts;
+}
+
+void RB_EdgeChipDraw(void) {
+    vao_t* prev = glState.currentVao;
+    int i;
+
+    if (!ecd.numRanges || !ec_vao)
+        return;
+
+    R_BindVao(ec_vao);
+    if (glRefConfig.intelGraphics || !glRefConfig.vertexArrayObject)
+        qglBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ec_vao->indexesIBO);
+
+    if (ec_qglMultiDrawElements) {
+        ec_qglMultiDrawElements(GL_TRIANGLES, ecd.counts, GL_UNSIGNED_INT, ecd.offsets, ecd.numRanges);
+    } else {
+        for (i = 0; i < ecd.numRanges; i++)
+            qglDrawElements(GL_TRIANGLES, ecd.counts[i], GL_UNSIGNED_INT, ecd.offsets[i]);
+    }
+
+    if (prev && prev != ec_vao)
+        R_BindVao(prev);
+}
+
+void R_EdgeChipWorld(world_t* w, const byte* fileBase, const dheader_t* header) {
+    const dmodel_t* model;
+    int startTime, i, b, e, s, numChipped = 0, addedTris = 0, origTris = 0;
+    int numSides = 0;
+
+    ec_vao = NULL;
+    if (!r_edgeChip->integer)
+        return;
+
+    startTime = ri.Milliseconds();
+
+    Com_Memset(&ec, 0, sizeof(ec));
+    ec_stripsBuilt = ec_stripsSkipped = ec_stripsPatched = ec_stripTris = 0;
+    ec.w = w;
+    ec.level = r_edgeChip->integer;
+    ec.depthScale = Com_Clamp(0.25f, 3.0f, r_edgeChipDepth->value);
+
+    if (header->lumps[LUMP_MODELS].filelen < (int)sizeof(dmodel_t))
+        return;
+    model = (const dmodel_t*)(fileBase + header->lumps[LUMP_MODELS].fileofs);
+
+    ec.brushes = (const dbrush_t*)(fileBase + header->lumps[LUMP_BRUSHES].fileofs);
+    ec.numBrushes = header->lumps[LUMP_BRUSHES].filelen / sizeof(dbrush_t);
+    ec.sides = (const dbrushside_t*)(fileBase + header->lumps[LUMP_BRUSHSIDES].fileofs);
+    ec.nodes = (const dnode_t*)(fileBase + header->lumps[LUMP_NODES].fileofs);
+    ec.numNodes = header->lumps[LUMP_NODES].filelen / sizeof(dnode_t);
+    ec.leafs = (const dleaf_t*)(fileBase + header->lumps[LUMP_LEAFS].fileofs);
+    ec.numLeafs = header->lumps[LUMP_LEAFS].filelen / sizeof(dleaf_t);
+    ec.leafBrushes = (const int*)(fileBase + header->lumps[LUMP_LEAFBRUSHES].fileofs);
+    ec.numLeafBrushes = header->lumps[LUMP_LEAFBRUSHES].filelen / sizeof(int);
+
+    // solid brushes of the world model
+    ec.brushSolid = malloc(ec.numBrushes + 1);
+    Com_Memset(ec.brushSolid, 0, ec.numBrushes + 1);
+    ec.brushFirstSide = malloc(sizeof(int) * (ec.numBrushes + 1));
+    for (b = 0; b < ec.numBrushes; b++) {
+        const dbrush_t* brush = &ec.brushes[b];
+        ec.brushFirstSide[b] = -1;
+        if (b < model->firstBrush || b >= model->firstBrush + model->numBrushes)
+            continue;
+        if (brush->shaderNum < 0 || brush->shaderNum >= w->numShaders)
+            continue;
+        if (!(w->shaders[brush->shaderNum].contentFlags & CONTENTS_SOLID))
+            continue;
+        ec.brushSolid[b] = 1;
+        ec.brushFirstSide[b] = numSides;
+        numSides += brush->numSides;
+    }
+    ec.numBSides = numSides;
+
+    EC_BuildSides();
+    EC_FindCandidates();
+    EC_FindEdges();
+
+    // which bands touch which surface
+    ec.surfFirstBand = malloc(sizeof(int) * (w->numsurfaces + 1));
+    ec.surfNumBands = malloc(sizeof(int) * (w->numsurfaces + 1));
+    Com_Memset(ec.surfNumBands, 0, sizeof(int) * (w->numsurfaces + 1));
+    for (i = 0; i < 2; i++) {
+        int total = 0;
+
+        for (e = 0; e < ec.numEdges; e++) {
+            for (s = 0; s < 2; s++) {
+                const ecSide_t* side = &ec.bsides[ec.edges[e].side[s]];
+                vec3_t mins, maxs;
+                int c;
+
+                EC_BandBounds(&ec.edges[e], s, mins, maxs);
+                for (c = 0; c < side->numCand; c++) {
+                    int sn = ec.cands[side->firstCand + c];
+                    msurface_t* surf = &w->surfaces[sn];
+
+                    if (!EC_BoundsTouch(mins, maxs, surf->cullinfo.bounds[0], surf->cullinfo.bounds[1]))
+                        continue;
+                    if (i == 0)
+                        ec.surfNumBands[sn]++;
+                    else
+                        ec.bandEdge[ec.surfFirstBand[sn] + ec.surfNumBands[sn]++] = e * 2 + s;
+                }
+            }
+        }
+
+        if (i == 0) {
+            for (s = 0; s < w->numsurfaces; s++) {
+                ec.surfFirstBand[s] = total;
+                total += ec.surfNumBands[s];
+                ec.surfNumBands[s] = 0;
+            }
+            ec.numBands = total;
+            ec.bandEdge = malloc(sizeof(int) * (total + 1));
+        }
+    }
+
+    // cut the faces
+    ec.builds = malloc(sizeof(*ec.builds) * (w->numsurfaces + 1));
+    Com_Memset(ec.builds, 0, sizeof(*ec.builds) * (w->numsurfaces + 1));
+    for (s = 0; s < w->numsurfaces; s++) {
+        srfBspSurface_t* cv;
+        ecPolys_t polys[2];
+        int cur = 0, p;
+        vec3_t normal;
+
+        if (!ec.surfNumBands[s])
+            continue;
+
+        cv = (srfBspSurface_t*)w->surfaces[s].data;
+        Com_Memset(polys, 0, sizeof(polys));
+        for (i = 0; i + 2 < cv->numIndexes; i += 3) {
+            ecVert_t v[3];
+            int k;
+            for (k = 0; k < 3; k++)
+                EC_UnpackVert(&cv->verts[cv->indexes[i + k]], &v[k]);
+            EC_PolysAdd(&polys[0], v, 3);
+        }
+
+        for (i = 0; i < ec.surfNumBands[s]; i++) {
+            int band = ec.bandEdge[ec.surfFirstBand[s] + i];
+
+            polys[cur ^ 1].numP = polys[cur ^ 1].numV = 0;
+            EC_ClipBand(&polys[cur], &polys[cur ^ 1], band >> 1, band & 1, s);
+            cur ^= 1;
+        }
+
+        VectorCopy(cv->cullPlane.normal, normal);
+        for (p = 0; p < polys[cur].numP; p++) {
+            const ecVert_t* v = polys[cur].v + polys[cur].first[p];
+            int n = polys[cur].count[p], k;
+            int i0 = -1;
+
+            for (k = 1; k + 1 < n; k++) {
+                if (EC_TriArea2(v[0].xyz, v[k].xyz, v[k + 1].xyz) < 1e-8f)
+                    continue;
+                if (i0 < 0)
+                    i0 = EC_BuildVert(&ec.builds[s], &v[0], normal, 1.0f);
+                EC_BuildTri(&ec.builds[s], i0, EC_BuildVert(&ec.builds[s], &v[k], normal, 1.0f), EC_BuildVert(&ec.builds[s], &v[k + 1], normal, 1.0f));
+            }
+        }
+
+        EC_PolysFree(&polys[0]);
+        EC_PolysFree(&polys[1]);
+    }
+
+    // close the gaps
+    if (ec.numSegs)
+        qsort(ec.segs, ec.numSegs, sizeof(*ec.segs), EC_SegCmp);
+    for (i = 0; i < ec.numSegs;) {
+        int firstSeg[2] = {0, 0}, numSeg[2] = {0, 0};
+        int edge = ec.segs[i].edge;
+
+        while (i < ec.numSegs && ec.segs[i].edge == edge) {
+            int side = ec.segs[i].side;
+            if (!numSeg[side])
+                firstSeg[side] = i;
+            numSeg[side]++;
+            i++;
+        }
+        EC_BuildStrip(edge, firstSeg, numSeg);
+    }
+
+    ecv_numVerts = ecv_numIndexes = 0;
+    for (s = 0; s < w->numsurfaces; s++) {
+        if (!ec.builds[s].numIndexes)
+            continue;
+        origTris += ((srfBspSurface_t*)w->surfaces[s].data)->numIndexes / 3;
+        EC_FinishSurface(s, &addedTris);
+        if (w->surfaces[s].chipData)
+            numChipped++;
+    }
+    EC_CreateVao();
+
+    ri.Printf(PRINT_ALL, "r_edgeChip %d: %d convex edges, %d open stretches (%d closed, %d against a plain face, %d not cut), %d surfaces chipped, %d -> %d triangles (+%d, chamfers %d), static buffer %.1f MB, %d ms\n",
+              ec.level, ec.numEdgesFound, ec.numEdgesExposed, ec_stripsBuilt, ec_stripsPatched, ec_stripsSkipped, numChipped, origTris, origTris + addedTris, addedTris, ec_stripTris,
+              (ecv_numVerts * sizeof(srfVert_t) + ecv_numIndexes * sizeof(unsigned)) / (1024.0f * 1024.0f), ri.Milliseconds() - startTime);
+
+    // free
+    EC_FREE(ecv_verts);
+    EC_FREE(ecv_indexes);
+    ecv_maxVerts = ecv_maxIndexes = 0;
+    for (s = 0; s < w->numsurfaces; s++)
+        EC_BuildFree(&ec.builds[s]);
+    EC_FREE(ec.builds);
+    EC_FREE(ec.bandEdge);
+    EC_FREE(ec.surfFirstBand);
+    EC_FREE(ec.surfNumBands);
+    EC_FREE(ec.segs);
+    EC_FREE(ec.su);
+    EC_FREE(ec.sd[0]);
+    EC_FREE(ec.sd[1]);
+    EC_FREE(ec.sr);
+    EC_FREE(ec.sr2);
+    EC_FREE(ec.edges);
+    EC_FREE(ec.cands);
+    EC_FREE(ec.faces);
+    EC_FREE(ec.surfOk);
+    EC_FREE(ec.pts);
+    EC_FREE(ec.bsides);
+    EC_FREE(ec.brushFirstSide);
+    EC_FREE(ec.brushSolid);
+}
