@@ -1863,6 +1863,7 @@ extern vmCvar_t cg_speedometer;
 extern vmCvar_t cg_flagPOIs;
 extern vmCvar_t cg_gametype;
 extern vmCvar_t cg_poiMaxWidth;
+extern vmCvar_t cg_poiMaxPixels;
 extern vmCvar_t cg_poiMinWidth;
 extern vmCvar_t cg_powerupPOIs;
 extern vmCvar_t cg_teammatePOIs;

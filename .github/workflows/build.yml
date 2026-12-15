@@ -71,7 +71,7 @@ jobs:
         cp build/release-linux-$BIN_ARCH/baseq3/ui$BIN_ARCH.so     staging/libs/
         cp -L "$GITHUB_WORKSPACE/sdl3-local/lib/libSDL3.so.0" build/release-linux-$BIN_ARCH/
         tar -C build/release-linux-$BIN_ARCH -cf staging/engine/linux-$BIN_ARCH.tar \
-          ioquakelive.$BIN_ARCH ioquakelive-vulkan.$BIN_ARCH opengl2$BIN_ARCH.so opengl1$BIN_ARCH.so vulkan$BIN_ARCH.so libSDL3.so.0
+          openql.$BIN_ARCH openql-vulkan.$BIN_ARCH opengl2$BIN_ARCH.so opengl1$BIN_ARCH.so vulkan$BIN_ARCH.so libSDL3.so.0
     - uses: actions/upload-artifact@v4
       with:
         name: libs-linux-${{ matrix.arch }}
@@ -119,7 +119,7 @@ jobs:
       run: ./code/tools/Build-SDL3.ps1
 
     - name: Build Solution
-      run: msbuild misc/msvc/ioquakelive.sln /p:Configuration=Release /p:Platform=${{ matrix.platform }} /p:PlatformToolset=v145 /m
+      run: msbuild misc/msvc/openql.sln /p:Configuration=Release /p:Platform=${{ matrix.platform }} /p:PlatformToolset=v145 /m
 
     - name: Stage build outputs
       shell: pwsh
@@ -168,8 +168,8 @@ jobs:
             rm "$tar"
           fi
         done
-        ls -l engines/engine-linux-x86_64/ioquakelive.x86_64
-        ls -l engines/engine-linux-arm64/ioquakelive.arm64
+        ls -l engines/engine-linux-x86_64/openql.x86_64
+        ls -l engines/engine-linux-arm64/openql.arm64
     - name: Download game library artifacts
       uses: actions/download-artifact@v4
       with:

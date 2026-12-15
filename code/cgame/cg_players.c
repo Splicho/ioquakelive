@@ -1659,6 +1659,20 @@ static void CG_PlayerFloatSprite(centity_t* cent, qhandle_t shader, qboolean sam
         ent.reType = RT_SPRITE;
         ent.customShader = shader;
         ent.radius = 10;
+        {
+            vec3_t delta;
+            float depth, halfHeight, maxRadius;
+
+            VectorSubtract(ent.origin, cg.refdef.vieworg, delta);
+            depth = DotProduct(delta, cg.refdef.viewaxis[0]);
+            if (depth > 0.0f) {
+                halfHeight = 240.0f / tan(cg.refdef.fov_y * (M_PI / 360.0f));
+                maxRadius = cg_poiMaxPixels.value * 0.5f * depth / halfHeight;
+                if (ent.radius > maxRadius) {
+                    ent.radius = maxRadius;
+                }
+            }
+        }
         ent.renderfx = ownHead ? RF_THIRD_PERSON : 0;
         ent.shaderRGBA[0] = ent.shaderRGBA[1] = ent.shaderRGBA[2] = ent.shaderRGBA[3] = 255;
         trap_R_AddRefEntityToScene(&ent);

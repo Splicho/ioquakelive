@@ -583,6 +583,13 @@ void CG_DrawFloatingEffects(void) {
             size = fabs(ty - sy) * 2.0f;
         }
 
+        /* A player right in front of the camera projects their head size to
+           thousands of pixels, which covers the whole screen.  There was a
+           minimum size but no maximum. */
+        if (cg_poiMaxPixels.value > 0.0f && size > cg_poiMaxPixels.value) {
+            size = cg_poiMaxPixels.value;
+        }
+
         life = (cg.time - fx->spawnTime) / fx->lifeRate;
         arc = life * life;
         mx = fx->velX * life + fx->accX * arc;

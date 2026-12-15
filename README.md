@@ -1,13 +1,13 @@
 <p align="center">
-  <img src="misc/ioquakelive.png" width="128" alt="ioquakelive">
+  <img src="misc/openql.png" width="128" alt="OpenQL">
 </p>
 
-<h1 align="center">ioquakelive</h1>
+<h1 align="center">OpenQL</h1>
 
 <p align="center">
-  <a href="https://github.com/Splicho/ioquakelive/releases/latest"><img src="https://img.shields.io/github/v/release/Splicho/ioquakelive?label=version&color=4073FF" alt="Latest version"></a>
-  <a href="https://github.com/Splicho/ioquakelive/releases"><img src="https://img.shields.io/github/downloads/Splicho/ioquakelive/total?label=downloads&color=4073FF" alt="Downloads"></a>
-  <a href="https://github.com/Splicho/ioquakelive/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/Splicho/ioquakelive/build.yml?branch=main&label=build" alt="Build"></a>
+  <a href="https://github.com/Splicho/openql/releases/latest"><img src="https://img.shields.io/github/v/release/Splicho/openql?label=version&color=4073FF" alt="Latest version"></a>
+  <a href="https://github.com/Splicho/openql/releases"><img src="https://img.shields.io/github/downloads/Splicho/openql/total?label=downloads&color=4073FF" alt="Downloads"></a>
+  <a href="https://github.com/Splicho/openql/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/Splicho/openql/build.yml?branch=main&label=build" alt="Build"></a>
   <a href="COPYING.txt"><img src="https://img.shields.io/badge/license-GPL--2.0-4073FF" alt="License"></a>
 </p>
 
@@ -17,11 +17,11 @@ The project builds on the work of [Thomas Jones](https://github.com/tjone270/ioq
 
 ## How to play
 
-You will need a legitimate copy of [Quake Live](https://store.steampowered.com/app/282440/Quake_Live/). ioquakelive does not include the original game files, so it uses the ones from your own installation.
+You will need a legitimate copy of [Quake Live](https://store.steampowered.com/app/282440/Quake_Live/). OpenQL does not include the original game files, so it uses the ones from your own installation.
 
-1. Download the latest version from [Releases](https://github.com/Splicho/ioquakelive/releases).
+1. Download the latest version from [Releases](https://github.com/Splicho/openql/releases).
 2. Extract the files wherever you prefer.
-3. Run `ioquakelive.x86_64.exe` for the OpenGL renderer, or `ioquakelive-vulkan.x86_64.exe` if you prefer Vulkan.
+3. Run `openql.x86_64.exe` for the OpenGL renderer, or `openql-vulkan.x86_64.exe` if you prefer Vulkan.
 
 There is no launcher: the engine starts directly and checks for, downloads and applies updates by itself, restarting the game when necessary.
 
@@ -48,10 +48,10 @@ Run the commands from a **Developer PowerShell for Visual Studio**:
 
 ```powershell
 # Visual Studio 2022 (v143 toolset)
-msbuild misc\msvc\ioquakelive.sln /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143
+msbuild misc\msvc\openql.sln /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143
 
 # Visual Studio 2026 (v145 toolset, as used by CI)
-msbuild misc\msvc\ioquakelive.sln /p:Configuration=Release /p:Platform=x64
+msbuild misc\msvc\openql.sln /p:Configuration=Release /p:Platform=x64
 ```
 
 The binaries are written to `build\Release\x64\`.
@@ -100,7 +100,7 @@ CFLAGS="-fpermissive" make release -j"$(nproc)" \
 
 ### macOS
 
-On an Apple Silicon Mac, `install-macos.sh` builds the game with the OpenGL renderers and installs `ioquakelive.app` into `/Applications`. It needs the Xcode Command Line Tools, `cmake` and `pkgconf` (`brew install cmake pkgconf`).
+On an Apple Silicon Mac, `install-macos.sh` builds the game with the OpenGL renderers and installs `openql.app` into `/Applications`. It needs the Xcode Command Line Tools, `cmake` and `pkgconf` (`brew install cmake pkgconf`).
 
 ```bash
 ./install-macos.sh
@@ -146,7 +146,7 @@ The exact commands used by CI, including packaging, are in [`.github/workflows/m
 
 ## If your antivirus blocks it
 
-ioquakelive is a new project and does not have a digital signature yet, so its reputation on Windows is low and your browser or Microsoft Defender may flag it as suspicious. This tends to happen with every new version until more people download it. It is not a virus: the game is open source and every release is built on GitHub from this repository, so always download it from [Releases](https://github.com/Splicho/ioquakelive/releases).
+OpenQL is a new project and does not have a digital signature yet, so its reputation on Windows is low and your browser or Microsoft Defender may flag it as suspicious. This tends to happen with every new version until more people download it. It is not a virus: the game is open source and every release is built on GitHub from this repository, so always download it from [Releases](https://github.com/Splicho/openql/releases).
 
 1. If your browser blocks the download, choose "Keep".
 2. If Windows shows "Windows protected your PC" when you open it, click "More info" and then "Run anyway".

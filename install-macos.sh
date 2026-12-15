@@ -1,11 +1,11 @@
 #!/bin/bash
-# Build ioquakelive from this checkout and install ioquakelive.app into /Applications.
+# Build openql from this checkout and install openql.app into /Applications.
 # For Apple Silicon Macs. Needs the Xcode Command Line Tools, cmake and pkg-config.
 # The Vulkan renderer is not built, and the app is signed ad hoc.
 set -euo pipefail
 
 ARCH="arm64"
-APP="/Applications/ioquakelive.app"
+APP="/Applications/openql.app"
 DATA="/Applications/baseq3"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -22,7 +22,7 @@ done
 cd "$(dirname "$0")"
 case "$PWD" in *" "*) die "the Makefile cannot build from a path with spaces: $PWD" ;; esac
 B="build/release-darwin-$ARCH"
-BUILT_APP="$B/ioquakelive.app"
+BUILT_APP="$B/openql.app"
 SDL="$PWD/sdl3-local"
 JOBS="$(sysctl -n hw.logicalcpu)"
 
@@ -43,7 +43,7 @@ step "Building the game"
 PKG_CONFIG_PATH="$SDL/lib/pkgconfig" \
 	make release USE_LOCAL_HEADERS=0 ARCH="$ARCH" BUILD_RENDERER_VULKAN=0 -j"$JOBS"
 
-step "Packaging ioquakelive.app"
+step "Packaging openql.app"
 rm -rf "$BUILT_APP"
 cp "$SDL/lib/libSDL3.0.dylib" "$B/"
 bash ./make-macosx-app.sh release "$ARCH"

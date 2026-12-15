@@ -2,7 +2,7 @@
 	{
 		"id": "_lgtrack",
 		"title": "LG Tracking",
-		"author": "ioquakelive",
+		"author": "OpenQL",
 		"description": "Lightning gun tracking against a bot that only dodges.",
 		"basegt": "ffa",
 		"cvars": {

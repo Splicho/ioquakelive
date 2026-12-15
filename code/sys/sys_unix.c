@@ -55,6 +55,32 @@ static char gogPath[MAX_OSPATH] = {0};
 
 static char microsoftStorePath[MAX_OSPATH] = {0};
 
+static void Sys_MoveOldHomePath(const char* base, const char* name, const char* oldName) {
+    char oldPath[MAX_OSPATH];
+    char newPath[MAX_OSPATH];
+    struct stat st;
+
+    if (!base || !*base || (com_homepath && com_homepath->string[0])) {
+        return;
+    }
+
+    Com_sprintf(newPath, sizeof(newPath), "%s%c%s", base, PATH_SEP, name);
+    if (stat(newPath, &st) == 0) {
+        return;
+    }
+
+    Com_sprintf(oldPath, sizeof(oldPath), "%s%c%s", base, PATH_SEP, oldName);
+    if (stat(oldPath, &st) != 0) {
+        return;
+    }
+
+    if (rename(oldPath, newPath) == 0) {
+        Com_Printf("Moved your data from %s to %s\n", oldPath, newPath);
+    } else {
+        Com_Printf("WARNING: couldn't move %s to %s\n", oldPath, newPath);
+    }
+}
+
 char* Sys_DefaultHomePath(void) {
     char* p;
 
@@ -65,6 +91,14 @@ char* Sys_DefaultHomePath(void) {
 
             Q_strcat(homePath, sizeof(homePath),
                      "Library/Application Support/");
+
+            if (!com_homepath->string[0]) {
+                char base[MAX_OSPATH];
+
+                Com_sprintf(base, sizeof(base), "%s%c%s", p, PATH_SEP, "Library/Application Support");
+                Sys_MoveOldHomePath(base, HOMEPATH_NAME_MACOSX, "ioquakelive");
+                Sys_MoveOldHomePath(base, HOMEPATH_NAME_MACOSX, "quakelive");
+            }
 
             if (com_homepath->string[0])
                 Q_strcat(homePath, sizeof(homePath), com_homepath->string);
@@ -90,6 +124,16 @@ char* Sys_DefaultHomePath(void) {
                 if (dir[0] == '.' && dir[1] != '\0')
                     dir++;
 
+                if (!com_homepath->string[0]) {
+                    char base[MAX_OSPATH];
+
+                    Q_strncpyz(base, homePath, sizeof(base));
+                    if (base[0] && base[strlen(base) - 1] == PATH_SEP)
+                        base[strlen(base) - 1] = '\0';
+                    Sys_MoveOldHomePath(base, dir, "ioquakelive");
+                    Sys_MoveOldHomePath(base, dir, "quakelive");
+                }
+
                 Q_strcat(homePath, sizeof(homePath), dir);
             }
         } else if ((p = getenv("HOME")) != NULL) {
@@ -97,8 +141,11 @@ char* Sys_DefaultHomePath(void) {
 
             if (com_homepath->string[0])
                 Q_strcat(homePath, sizeof(homePath), com_homepath->string);
-            else
+            else {
+                Sys_MoveOldHomePath(p, HOMEPATH_NAME_UNIX, ".ioquakelive");
+                Sys_MoveOldHomePath(p, HOMEPATH_NAME_UNIX, ".quakelive");
                 Q_strcat(homePath, sizeof(homePath), HOMEPATH_NAME_UNIX);
+            }
         }
 #endif
     }

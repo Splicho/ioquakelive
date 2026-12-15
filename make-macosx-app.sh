@@ -16,7 +16,7 @@ if [ ! -d "${BUILT_PRODUCTS_DIR}" ]; then
 	exit 1
 fi
 
-PRODUCT_NAME="ioquakelive"
+PRODUCT_NAME="openql"
 WRAPPER_NAME="${PRODUCT_NAME}.app"
 CONTENTS="${BUILT_PRODUCTS_DIR}/${WRAPPER_NAME}/Contents"
 MACOS="${CONTENTS}/MacOS"
