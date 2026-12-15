@@ -2,7 +2,7 @@ name: macOS
 
 # macOS runs in its own workflow so an unavailable Apple Silicon hosted runner can
 # never fail or block the release workflow. When this succeeds it attaches
-# ioquakelive-macos-arm64.zip to the release that Build published.
+# openql-macos-arm64.zip to the release that Build published.
 
 on:
   push:
@@ -129,7 +129,7 @@ jobs:
     - name: Verify bundled pk3s
       run: |
         set -euo pipefail
-        APP=build/release-darwin-arm64/ioquakelive.app
+        APP=build/release-darwin-arm64/openql.app
         BASE="$APP/Contents/Resources/baseq3"
         ls -la "$BASE" || { echo "ERROR: $BASE does not exist" >&2; exit 1; }
         for pk3 in iobin.pk3 pak01.pk3; do
@@ -145,7 +145,7 @@ jobs:
       if: env.CERT_B64 != ''
       run: |
         set -euo pipefail
-        APP=build/release-darwin-arm64/ioquakelive.app
+        APP=build/release-darwin-arm64/openql.app
         find "$APP" -type f \( -name "*.dylib" -o -name "*.so" \) -print0 \
           | while IFS= read -r -d '' lib; do
               codesign --force --options runtime --timestamp --sign "$IDENTITY" "$lib"
@@ -168,14 +168,14 @@ jobs:
       run: |
         set -euo pipefail
         echo "$KEY_P8" | base64 -d > AuthKey.p8
-        APP=build/release-darwin-arm64/ioquakelive.app
-        ditto -c -k --keepParent "$APP" ioquakelive-notarise.zip
-        SUBMIT_OUT="$(xcrun notarytool submit ioquakelive-notarise.zip \
+        APP=build/release-darwin-arm64/openql.app
+        ditto -c -k --keepParent "$APP" openql-notarise.zip
+        SUBMIT_OUT="$(xcrun notarytool submit openql-notarise.zip \
           --key AuthKey.p8 --key-id "$KEY_ID" --issuer "$KEY_ISSUER" \
           --wait 2>&1 | tee /dev/stderr)"
         SUBMIT_ID="$(echo "$SUBMIT_OUT" | awk '/^  id:/ {print $2; exit}')"
         STATUS="$(echo "$SUBMIT_OUT" | awk '/^  status:/ {print $2; exit}')"
-        rm -f AuthKey.p8 ioquakelive-notarise.zip
+        rm -f AuthKey.p8 openql-notarise.zip
         if [ "$STATUS" != "Accepted" ]; then
           echo "ERROR: notarisation status was '$STATUS', expected 'Accepted'" >&2
           exit 1
@@ -186,9 +186,9 @@ jobs:
       run: |
         set -euo pipefail
         ditto -c -k --keepParent \
-          build/release-darwin-arm64/ioquakelive.app \
-          ioquakelive-macos-arm64.zip
-        ls -l ioquakelive-macos-arm64.zip
+          build/release-darwin-arm64/openql.app \
+          openql-macos-arm64.zip
+        ls -l openql-macos-arm64.zip
     - name: Attach the zip to the release
       env:
         GH_TOKEN: ${{ github.token }}
@@ -198,9 +198,9 @@ jobs:
         TAG="v${VERSION}"
         for i in $(seq 1 60); do
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" ioquakelive-macos-arm64.zip \
+            gh release upload "$TAG" openql-macos-arm64.zip \
               --repo "$GITHUB_REPOSITORY" --clobber
-            echo "Uploaded ioquakelive-macos-arm64.zip to $TAG"
+            echo "Uploaded openql-macos-arm64.zip to $TAG"
             exit 0
           fi
           echo "Waiting for release $TAG ($i/60)..."

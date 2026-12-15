@@ -1,4 +1,4 @@
-// Minimal ioquakelive FX script.
+// Minimal OpenQL FX script.
 // Load with:  set cg_fxfile "scripts/example.fx"; fxload
 // Run with:   runfx test/spark
 

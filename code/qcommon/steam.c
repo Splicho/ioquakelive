@@ -1211,7 +1211,7 @@ static qboolean Steam_OfferToStart(void) {
     if (Sys_SteamRunning()) {
         return qfalse;
     }
-    if (Sys_Dialog(DT_YES_NO, "Steam is not running. Open Steam to play online?", "ioquakelive") != DR_YES) {
+    if (Sys_Dialog(DT_YES_NO, "Steam is not running. Open Steam to play online?", "OpenQL") != DR_YES) {
         return qfalse;
     }
     if (!Sys_StartSteam()) {
@@ -3240,7 +3240,7 @@ void Steam_P2PAccept(uint64_t who, qboolean asServer) {
 
 void Steam_P2PHello(uint64_t to, qboolean asServer) {
     void* self = Steam_P2P(asServer);
-    static const char hello[] = "ioquakelive voice keepalive";
+    static const char hello[] = "openql voice keepalive";
 
     if (self && st.SendP2PPacket && to) {
         st.SendP2PPacket(self, to, hello, (unsigned int)sizeof(hello), STEAM_P2P_RELIABLE,

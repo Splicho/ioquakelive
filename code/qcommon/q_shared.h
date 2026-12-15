@@ -22,19 +22,19 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #ifndef __Q_SHARED_H
 #define __Q_SHARED_H
 
-#define PRODUCT_NAME            "ioquakelive"
+#define PRODUCT_NAME            "OpenQL"
 #define BASEGAME                "baseqz"
 #define BASEGAME_DIR            "baseq3"
-#define CLIENT_WINDOW_TITLE     "ioquakelive"
-#define HOMEPATH_NAME_UNIX      ".ioquakelive"
-#define HOMEPATH_NAME_WIN       "ioquakelive"
+#define CLIENT_WINDOW_TITLE     "OpenQL"
+#define HOMEPATH_NAME_UNIX      ".openql"
+#define HOMEPATH_NAME_WIN       "openql"
 #define HOMEPATH_NAME_MACOSX    HOMEPATH_NAME_WIN
 #define PROTOCOL_HANDLER        "quakelive"
 #define STEAMPATH_NAME			"Quake Live"
 #define STEAMPATH_APPID         "282440"
 
 #ifndef PRODUCT_VERSION
-#define PRODUCT_VERSION "2.2.41"
+#define PRODUCT_VERSION "2.2.43"
 #endif
 
 #ifndef PRODUCT_DATE

@@ -1,6 +1,6 @@
 /*
 ===========================================================================
-Copyright (C) 2026 ioquakelive contributors
+Copyright (C) 2026 OpenQL contributors
 
 This file is part of Quake III Arena source code.
 
@@ -36,9 +36,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <unistd.h>
 #endif
 
-#define DISCORD_APP_ID "1568042335189868616"
-#define DISCORD_IMAGE "https://raw.githubusercontent.com/Splicho/ioquakelive/main/misc/ioquakelive.png"
-#define DISCORD_SITE "https://github.com/Splicho/ioquakelive/releases"
+#define DISCORD_APP_ID "1582257566111629405"
+#define DISCORD_IMAGE "https://raw.githubusercontent.com/Splicho/openql/main/misc/openql.png"
+#define DISCORD_SITE "https://github.com/Splicho/openql/releases"
 #define DISCORD_RETRY_MSEC 20000
 #define DISCORD_GAP_MSEC 5000
 #define DISCORD_POLL_MSEC 100
@@ -401,7 +401,7 @@ static void Discord_Activity(char* json, int size) {
     Q_strncpyz(discordWhere, where, sizeof(discordWhere));
 
     json[0] = '\0';
-    Q_strcat(json, size, "\"assets\":{\"large_image\":\"" DISCORD_IMAGE "\",\"large_text\":\"ioquakelive " PRODUCT_VERSION "\"}");
+    Q_strcat(json, size, "\"assets\":{\"large_image\":\"" DISCORD_IMAGE "\",\"large_text\":\"" PRODUCT_NAME " " PRODUCT_VERSION "\"}");
     Discord_Field(json, size, "details", details);
     Discord_Field(json, size, "state", state);
     if (where[0]) {
@@ -411,7 +411,7 @@ static void Discord_Activity(char* json, int size) {
         Q_strcat(json, size, va(",\"party\":{\"id\":\"ioql-%08x\",\"size\":[%i,%i]}",
                                 Discord_Hash(where), players, maxPlayers));
     }
-    Q_strcat(json, size, ",\"buttons\":[{\"label\":\"ioquakelive on GitHub\",\"url\":\"" DISCORD_SITE "\"}]");
+    Q_strcat(json, size, ",\"buttons\":[{\"label\":\"OpenQL on GitHub\",\"url\":\"" DISCORD_SITE "\"}]");
 }
 
 static int Discord_Pid(void) {
