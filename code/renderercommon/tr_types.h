@@ -114,6 +114,13 @@ typedef enum {
     // lava surface), oldorigin its maxs (z as high as the heat reaches),
     // shaderTexCoord[0] the shimmer strength and [1] the smoke density,
     // shaderRGBA the lava's light on the smoke, radius the soft edge.
+    // Frames 3 and 4 run along a rail shot, origin to oldorigin (cg_railStyle
+    // 3 and 6): 3 is a cone of shocked air whose tip sweeps along the line
+    // (radius the widest the cone gets now, width its shell, shaderTexCoord[1]
+    // where the tip is, 0 to 1 and past), 4 a thin tear in the view (radius
+    // its half width, width how far the world beside it is pushed aside,
+    // shaderTexCoord[1] how much of its length is still open, shaderRGBA the
+    // colour of its edges).
     // Renderers without that pass ignore it.
     RT_SHOCKWAVE,
 

@@ -1989,6 +1989,7 @@ Q3CGOBJ_ = \
   $(B)/$(BASEGAME)/cgame/cg_gorestain.o \
   $(B)/$(BASEGAME)/cgame/cg_gorefluid.o \
   $(B)/$(BASEGAME)/cgame/cg_shockwave.o \
+  $(B)/$(BASEGAME)/cgame/cg_railstyles.o \
   $(B)/$(BASEGAME)/cgame/cg_lightfx.o \
   $(B)/$(BASEGAME)/cgame/cg_eventfx.o \
   $(B)/$(BASEGAME)/cgame/cg_ents.o \

@@ -319,6 +319,78 @@ static void CG_RailTrailCore(clientInfo_t* ci, vec3_t start, vec3_t end) {
     AxisClear(re->axis);
 }
 
+/*
+Where the drawn trail starts: the shot's start moved to the gun the viewer
+sees (their own view weapon, or another player's gun).
+*/
+static void CG_RailMuzzle(clientInfo_t* ci, const vec3_t start, vec3_t origin) {
+    int viewer = cg.predictedPlayerState.clientNum;
+    int owner = ci - cgs.clientinfo;
+    int i;
+
+    VectorCopy(start, origin);
+    if (viewer != owner) {
+        VectorMA(origin, 5.0f, cg.refdef.viewaxis[1], origin);
+        VectorMA(origin, -4.0f, cg.refdef.viewaxis[2], origin);
+    } else if (!cg.renderingThirdPerson) {
+        float fovOffset = (cg_fov.integer > 90) ? -0.2f * (cg_fov.integer - 90) : 0.0f;
+        VectorMA(origin, cg_gun_x.value + 4.0f, cg.refdef.viewaxis[0], origin);
+        VectorMA(origin, cg_gun_y.value * 0.75f, cg.refdef.viewaxis[1], origin);
+        VectorMA(origin, fovOffset + cg_gun_z.value - 4.0f, cg.refdef.viewaxis[2], origin);
+    } else {
+        static const char* const shortModels[] = {
+            "bitterman", "major", "orbb", "razor", "sarge", "slash", "visor", "xaero",
+        };
+        float zOffset = -3.5f;
+
+        for (i = 0; i < (int)ARRAY_LEN(shortModels); i++) {
+            if (!Q_stricmp(ci->modelName, shortModels[i])) {
+                zOffset = 1.0f;
+                break;
+            }
+        }
+        if (i == (int)ARRAY_LEN(shortModels)) {
+            if (!Q_stricmp(ci->modelName, "ranger")) {
+                zOffset = -4.0f;
+            } else if (!Q_stricmp(ci->modelName, "uriel")) {
+                zOffset = -8.0f;
+            }
+        }
+        VectorMA(origin, -5.5f, cg.refdef.viewaxis[1], origin);
+        VectorMA(origin, zOffset, cg.refdef.viewaxis[2], origin);
+    }
+}
+
+/*
+cg_railStyle 3 and up (cg_railstyles.c).  A black rail keeps the stock
+trail: these styles are made of light.  Returns qfalse if the stock trail
+should be drawn.
+*/
+static qboolean CG_RailStyleTrail(clientInfo_t* ci, vec3_t start, vec3_t end) {
+    vec3_t muzzle, core, ring;
+    byte ringByte[3];
+
+    if (cg_railStyle.integer < 3 || CG_RailCoreIsBlack(ci) || CG_RailDiscIsBlack(ci)) {
+        return qfalse;
+    }
+    if (!CG_GetRailColorFloat(ci, core, NULL)) {
+        VectorScale(ci->color1, 0.75f, core);
+    }
+    if (CG_GetRailColorByte(ci, ringByte)) {
+        VectorSet(ring, ringByte[0] / 255.0f, ringByte[1] / 255.0f, ringByte[2] / 255.0f);
+    } else {
+        VectorCopy(ci->color2, ring);
+    }
+    // a forced black colour is black too
+    if (VectorLength(core) < 0.02f) {
+        return qfalse;
+    }
+    // the core colour at full strength: these styles fade it themselves
+    VectorScale(core, 1.0f / 0.75f, core);
+    CG_RailMuzzle(ci, start, muzzle);
+    return CG_RailStyleShot(cg_railStyle.integer, muzzle, end, core, ring);
+}
+
 void CG_RailTrail(clientInfo_t* ci, vec3_t start, vec3_t end) {
     vec3_t axis[36], move, move2, vec, temp;
     float len;
@@ -342,6 +414,9 @@ void CG_RailTrail(clientInfo_t* ci, vec3_t start, vec3_t end) {
     VectorNormalize(temp);
     CG_EventFxRailLine(start, end);
     if (CG_FX_RunRailScript(EffectScripts.weapons[WP_RAILGUN].trailScript, ci, start, end)) {
+        return;
+    }
+    if (CG_RailStyleTrail(ci, start, end)) {
         return;
     }
 
@@ -375,41 +450,7 @@ void CG_RailTrail(clientInfo_t* ci, vec3_t start, vec3_t end) {
 
     AxisClear(re->axis);
 
-    {
-        int viewer = cg.predictedPlayerState.clientNum;
-        int owner = ci - cgs.clientinfo;
-
-        if (viewer != owner) {
-            VectorMA(re->origin, 5.0f, cg.refdef.viewaxis[1], re->origin);
-            VectorMA(re->origin, -4.0f, cg.refdef.viewaxis[2], re->origin);
-        } else if (!cg.renderingThirdPerson) {
-            float fovOffset = (cg_fov.integer > 90) ? -0.2f * (cg_fov.integer - 90) : 0.0f;
-            VectorMA(re->origin, cg_gun_x.value + 4.0f, cg.refdef.viewaxis[0], re->origin);
-            VectorMA(re->origin, cg_gun_y.value * 0.75f, cg.refdef.viewaxis[1], re->origin);
-            VectorMA(re->origin, fovOffset + cg_gun_z.value - 4.0f, cg.refdef.viewaxis[2], re->origin);
-        } else {
-            static const char* const shortModels[] = {
-                "bitterman", "major", "orbb", "razor", "sarge", "slash", "visor", "xaero",
-            };
-            float zOffset = -3.5f;
-
-            for (i = 0; i < (int)ARRAY_LEN(shortModels); i++) {
-                if (!Q_stricmp(ci->modelName, shortModels[i])) {
-                    zOffset = 1.0f;
-                    break;
-                }
-            }
-            if (i == (int)ARRAY_LEN(shortModels)) {
-                if (!Q_stricmp(ci->modelName, "ranger")) {
-                    zOffset = -4.0f;
-                } else if (!Q_stricmp(ci->modelName, "uriel")) {
-                    zOffset = -8.0f;
-                }
-            }
-            VectorMA(re->origin, -5.5f, cg.refdef.viewaxis[1], re->origin);
-            VectorMA(re->origin, zOffset, cg.refdef.viewaxis[2], re->origin);
-        }
-    }
+    CG_RailMuzzle(ci, start, re->origin);
 
     if (cg_railStyle.integer != 2) {
         CG_RailTrailCore(ci, re->origin, re->oldorigin);
@@ -1019,6 +1060,7 @@ void CG_RegisterWeapon(int weaponNum) {
             cgs.media.railCoreShader = trap_R_RegisterShader("railCore");
             cgs.media.railRingsBlackShader = trap_R_RegisterShader("railDiscBlack");
             cgs.media.railCoreBlackShader = trap_R_RegisterShader("railCoreBlack");
+            CG_RailStylesRegister();
             break;
 
         case WP_BFG:

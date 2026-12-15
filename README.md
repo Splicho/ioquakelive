@@ -142,6 +142,7 @@ The exact commands used by CI, including packaging, are in [`.github/workflows/m
 - Custom crosshair builder under Settings, Crosshair: shapes, thickness, gap, length, outer lines, centre dot, outline, opacity, exact colours, dynamic gap and presets.
 - Bunch of QoL improvements, native quake 3 gore, cpma fullbright skins etc.
 - `.fx` scripting engine, known from wolfcam/q3mme.
+- New rail trails (`cg_railStyle` 3 to 6): Hypersonic, Quantum Spiral, Frozen Lightning and Reality Tear; they last `cg_railTrailTime`, and 3 and 6 also bend the view with `r_shockwave`.
 - New console commands: `help <command or cvar>` and `searchconsole`.
 
 ## If your antivirus blocks it

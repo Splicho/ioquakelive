@@ -154,6 +154,14 @@ static qboolean CG_ShockwaveWanted(void) {
     return (qboolean)(r == 1 || (r == 2 && cg.demoPlayback));
 }
 
+/*
+Whether a rail style should send its line of bent view (cg_railStyle 3 and
+6): the same switches as the rail impact ring.
+*/
+qboolean CG_ShockwaveLineWanted(void) {
+    return CG_ShockwaveWanted();
+}
+
 static cgShockwave_t* CG_AllocShockwave(void) {
     cgShockwave_t* oldest = &cg_waves[0];
     int i;
