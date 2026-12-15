@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make and convert 3D colour LUTs for the ioquakelive film look (r_filmLut).
+"""Make and convert 3D colour LUTs for the openql film look (r_filmLut).
 
 Needs only Python 3 and numpy.  PNG images (8 or 16 bit) are read and written
 with a small built in codec; other image formats need Pillow.
@@ -309,7 +309,7 @@ def write_cube(path, lattice, size, title):
     lattice = np.clip(lattice, 0, 1)
     with open(path, "w", newline="\n") as f:
         f.write(f'TITLE "{title}"\n')
-        f.write("# Made by misc/luts/make_luts.py for the ioquakelive film look\n")
+        f.write("# Made by misc/luts/make_luts.py for the openql film look\n")
         f.write(f"LUT_3D_SIZE {size}\n")
         f.write("DOMAIN_MIN 0.0 0.0 0.0\nDOMAIN_MAX 1.0 1.0 1.0\n")
         np.savetxt(f, lattice, fmt="%.5f")
@@ -510,7 +510,7 @@ def cmd_presets(args):
         fn, desc = PRESETS[name]
         lattice = np.clip(fn(ident.copy()), 0, 1)
         path = os.path.join(args.out, name + ".cube")
-        write_cube(path, lattice, args.size, f"ioquakelive {name}")
+        write_cube(path, lattice, args.size, f"openql {name}")
         print(f"{path}: {desc}")
 
 

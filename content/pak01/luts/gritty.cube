@@ -1,5 +1,5 @@
-TITLE "ioquakelive gritty"
-# Made by misc/luts/make_luts.py for the ioquakelive film look
+TITLE "openql gritty"
+# Made by misc/luts/make_luts.py for the openql film look
 LUT_3D_SIZE 33
 DOMAIN_MIN 0.0 0.0 0.0
 DOMAIN_MAX 1.0 1.0 1.0
