@@ -3954,7 +3954,7 @@ static void CG_DrawVersion(void) {
 		return;
 	}
 	trap_Cvar_VariableStringBuffer("ioql_build", build, sizeof(build));
-	s = build[0] ? va("ioquakelive %s (%s)", version, build) : va("ioquakelive %s", version);
+	s = build[0] ? va(PRODUCT_NAME " %s (%s)", version, build) : va(PRODUCT_NAME " %s", version);
 	CG_SetWidescreen(WIDESCREEN_LEFT);
 	CG_DrawText(2.0f, 478.0f, 2, 0.16f, faint, s, 0, 0, 0);
 	CG_SetWidescreen(WIDESCREEN_STRETCH);
