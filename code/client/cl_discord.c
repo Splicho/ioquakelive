@@ -36,7 +36,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <unistd.h>
 #endif
 
-#define DISCORD_APP_ID "1568042335189868616"
+#define DISCORD_APP_ID "1582257566111629405"
 #define DISCORD_IMAGE "https://raw.githubusercontent.com/Splicho/ioquakelive/main/misc/ioquakelive.png"
 #define DISCORD_SITE "https://github.com/Splicho/ioquakelive/releases"
 #define DISCORD_RETRY_MSEC 20000
