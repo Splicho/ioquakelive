@@ -772,7 +772,7 @@ static float EC_SideWidth(const ecSide_t* side, const vec3_t org, const vec3_t t
 static void EC_AddRun(const ecEdge_t* proto, float ua, float ub, const float dmax[2]) {
     ecEdge_t* e;
     int n, k, s;
-    float step = (ec.level >= 2) ? 2.0f : 3.0f;
+    float step = (ec.level >= 2) ? 2.0f : 4.0f;
     float cell = (ec.level >= 2) ? 20.0f : 28.0f;
     float chipChance = (ec.level >= 2) ? 0.5f : 0.35f;
 
