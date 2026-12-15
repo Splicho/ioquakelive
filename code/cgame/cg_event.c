@@ -1915,7 +1915,7 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
 }
 
 qboolean CG_EventIsStale(void) {
-    return cg.seeking && cg.time - cg.snap->serverTime > 100;
+    return cg.seekStep || (cg.seeking && cg.time - cg.snap->serverTime > 100);
 }
 
 void CG_CheckEvents(centity_t* cent) {

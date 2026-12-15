@@ -209,6 +209,17 @@ void CL_ConfigstringModified(void) {
     }
 }
 
+// Server commands of a demo that cycled out of clc.serverCommands before the
+// cgame took them, since the last seek began.
+static int demoDroppedCommands;
+
+int CL_DemoResetDroppedCommands(void) {
+    int n = demoDroppedCommands;
+
+    demoDroppedCommands = 0;
+    return n;
+}
+
 qboolean CL_GetServerCommand(int serverCommandNumber) {
     char* s;
     char* cmd;
@@ -216,8 +227,13 @@ qboolean CL_GetServerCommand(int serverCommandNumber) {
     int argc;
 
     if (serverCommandNumber <= clc.serverCommandSequence - MAX_RELIABLE_COMMANDS) {
-        if (clc.demoplaying)
+        if (clc.demoplaying) {
+            // the commands from before the gamestate are not news
+            if (clc.lastExecutedServerCommand > 0) {
+                demoDroppedCommands++;
+            }
             return qfalse;
+        }
         Com_Error(ERR_DROP, "CL_GetServerCommand: a reliable command was cycled out");
         return qfalse;
     }
@@ -1261,12 +1277,27 @@ void CL_SetCGameTime(void) {
 
     CL_DemoSeekApply();
 
+    CL_DemoReadMessages(qfalse);
+}
+
+/*
+Reads the demo up to cl.serverTime.  seekStep: a fast seek, which draws no
+frame: before the next message the cgame takes the server commands of the
+last one (CG_DEMO_SEEK_STEP), so none cycles out of clc.serverCommands however
+far the jump.  Only up to a snapshot not after cl.serverTime, as in playback:
+the commands of the snapshot past it wait for it.  qfalse: the demo left
+CA_ACTIVE (it ended or loads another map).
+*/
+qboolean CL_DemoReadMessages(qboolean seekStep) {
     while (cl.serverTime >= cl.snap.serverTime) {
         int before = cl.snap.serverTime;
 
+        if (seekStep && cgvm && cl.snap.valid && clc.lastExecutedServerCommand < clc.serverCommandSequence) {
+            VM_Call(cgvm, CG_DEMO_SEEK_STEP, cl.snap.serverTime);
+        }
         CL_ReadDemoMessage();
         if (clc.state != CA_ACTIVE) {
-            return;
+            return qfalse;
         }
         if (cl.snap.serverTime < before - 1000) {
             cl.serverTimeDelta += cl.snap.serverTime - cl.serverTime;
@@ -1274,4 +1305,5 @@ void CL_SetCGameTime(void) {
             break;
         }
     }
+    return qtrue;
 }

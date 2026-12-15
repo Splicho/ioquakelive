@@ -284,6 +284,11 @@ extern cvar_t* cl_smoothClock;
 extern cvar_t* cl_freezeDemo;
 
 void CL_DemoSeekApply(void);
+qboolean CL_DemoFastSeeking(void);
+qboolean CL_DemoSeekFrame(void);
+void CL_DemoDrawSeekFrame(void);
+qboolean CL_DemoReadMessages(qboolean seekStep);
+int CL_DemoResetDroppedCommands(void);
 void CL_DemoGamestate(void);
 void CL_DemoSnapshotRead(void);
 int CL_DemoSuspend(void);

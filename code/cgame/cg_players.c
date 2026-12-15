@@ -2045,15 +2045,15 @@ static void Color_UnpackScale(refEntity_t* ent, int packed, int scale) {
     ent->shaderRGBA[3] = packed & 0xff;
 }
 
-static qboolean CG_PlayerTeamSkins(centity_t* cent, refEntity_t* legs, refEntity_t* torso, refEntity_t* head) {
+// Whether a player wears the enemy colours (cg_enemy*Color) or the team ones,
+// as the viewer sees them.
+qboolean CG_PlayerUsesEnemyColors(int clientNum) {
     int viewerTeam;
     int playerTeam;
     qboolean useEnemy;
-    int scale;
-    vmCvar_t *legsColor, *torsoColor, *headColor;
 
     viewerTeam = cgs.clientinfo[cg.predictedPlayerState.clientNum].team;
-    playerTeam = cgs.clientinfo[cent->currentState.clientNum].team;
+    playerTeam = cgs.clientinfo[clientNum].team;
 
     if (cgs.gametype < GT_TEAM || !(cg.predictedPlayerState.pm_type & 2) ||
         (cg.predictedPlayerState.pm_flags & PMF_FOLLOW) || viewerTeam == TEAM_RED || viewerTeam == TEAM_BLUE) {
@@ -2073,6 +2073,15 @@ static qboolean CG_PlayerTeamSkins(centity_t* cent, refEntity_t* legs, refEntity
     } else if (playerTeam == TEAM_BLUE && cg_forceBlueTeamModel.string[0]) {
         useEnemy = qtrue;
     }
+    return useEnemy;
+}
+
+static qboolean CG_PlayerTeamSkins(centity_t* cent, refEntity_t* legs, refEntity_t* torso, refEntity_t* head) {
+    qboolean useEnemy;
+    int scale;
+    vmCvar_t *legsColor, *torsoColor, *headColor;
+
+    useEnemy = CG_PlayerUsesEnemyColors(cent->currentState.clientNum);
 
     scale = 1;
     if (trap_Cvar_VariableValue("r_colorCorrectActive") == 0) {
