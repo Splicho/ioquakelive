@@ -56,12 +56,13 @@ static struct {
     qboolean timing;  // this view's blended surfaces are being timed
     float copy[SOFT_SAMPLES], blended[SOFT_SAMPLES];
     int numCopy, numBlended;
+    int hardSprites;  // stages of soft candidate sprites drawn without the fade: a bug when not 0
 } softStats;
 
 void R_SoftSpritesInit(void) {
     r_softSprites = ri.Cvar_Get("r_softSprites", "1", CVAR_ARCHIVE);
-    ri.Cvar_SetDescription(r_softSprites, "Soft particles: explosions, impact flashes and other blended sprites fade where they meet walls and floors instead of showing a hard cut. 0 off, 1 on. Switching it on when it was off at start needs a vid_restart.");
-    ri.Cvar_CheckRange(r_softSprites, 0, 1, qtrue);
+    ri.Cvar_SetDescription(r_softSprites, "Soft particles: explosions, impact flashes and other blended sprites fade where they meet walls and floors instead of showing a hard cut. 0 off, 1 on, 2 debug: soft sprites drawn opaque, green where they keep their alpha, red where they fade. Switching it on when it was off at start needs a vid_restart.");
+    ri.Cvar_CheckRange(r_softSprites, 0, 2, qtrue);
 
     r_softSpritesScale = ri.Cvar_Get("r_softSpritesScale", "0.5", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_softSpritesScale, "Soft particles: the depth over which a sprite fades into the scene, as a fraction of its size, 0.05 to 2.");
@@ -123,9 +124,10 @@ static qboolean Soft_StatsBegin(void) {
         float blended = Soft_Median(softStats.blended, softStats.numBlended);
 
         // sorted by Soft_Median: the best is the first, the least disturbed by other GPU work
-        ri.Printf(PRINT_ALL, "softsprites: copy %.3f ms (best %.3f, %d of %d frames), blended surfaces %.3f ms (best %.3f), median gpu (r_softSprites %d)\n",
-                  copy, copies ? softStats.copy[0] : 0.0f, copies, frames, blended, softStats.blended[0], r_softSprites->integer);
-        softStats.numCopy = softStats.numBlended = 0;
+        ri.Printf(PRINT_ALL, "softsprites: copy %.3f ms (best %.3f, %d of %d frames), blended surfaces %.3f ms (best %.3f), median gpu, hard sprites %d (r_softSprites %d)\n",
+                  copy, copies ? softStats.copy[0] : 0.0f, copies, frames, blended, softStats.blended[0], softStats.hardSprites,
+                  r_softSprites->integer);
+        softStats.numCopy = softStats.numBlended = softStats.hardSprites = 0;
     }
     return !softStats.pending[softStats.index];
 }
@@ -343,12 +345,18 @@ void RB_SetSoftParams(shaderProgram_t* sp, const shaderStage_t* pStage) {
     if (sp->uniforms[UNIFORM_SOFTPARAMS] == -1)
         return;
 
-    if (tess.softSize > 0.0f && backEnd.softSprites && (mode = RB_SoftBlendMode(pStage->stateBits)) >= 0) {
+    mode = RB_SoftBlendMode(pStage->stateBits);
+    if (tess.softSize <= 0.0f && backEnd.softSprites && mode >= 0 && r_softSpritesStats->integer && tess.shader->softSprite &&
+        backEnd.currentEntity && backEnd.currentEntity != &tr.worldEntity && backEnd.currentEntity->e.reType == RT_SPRITE &&
+        !(backEnd.currentEntity->e.renderfx & (RF_DEPTHHACK | RF_FIRST_PERSON))) {
+        softStats.hardSprites++;
+    }
+    if (tess.softSize > 0.0f && backEnd.softSprites && mode >= 0) {
         vec4_t viewInfo;
         float fade = MAX(tess.softSize * r_softSpritesScale->value, 2.0f);
 
         params[0] = 1.0f / fade;
-        params[1] = (float)mode;
+        params[1] = r_softSprites->integer == 2 ? 3.0f : (float)mode;
         VectorSet4(viewInfo, backEnd.viewParms.zFar / r_znear->value, backEnd.viewParms.zFar,
                    1.0f / tr.softDepthImage->width, 1.0f / tr.softDepthImage->height);
         GLSL_SetUniformVec4(sp, UNIFORM_VIEWINFO, viewInfo);

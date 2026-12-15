@@ -11,7 +11,7 @@ uniform vec4      u_AoParams;  // x 1 where it applies, z 1 multiple bounces
 // soft sprites (tr_softsprites.c): a blended sprite fades where it meets the
 // scene behind it instead of being cut along a line
 uniform sampler2D u_SoftDepthMap;
-uniform vec4      u_SoftParams;  // x 1 / fade distance (0 off), y 0 fade alpha, 1 colour and alpha, 2 colour to white
+uniform vec4      u_SoftParams;  // x 1 / fade distance (0 off), y 0 fade alpha, 1 colour and alpha, 2 colour to white, 3 debug
 uniform vec4      u_ViewInfo;    // x zFar / zNear, y zFar, zw 1 / depth texture size
 
 varying vec2      var_DiffuseTex;
@@ -67,8 +67,14 @@ void main()
 			gl_FragColor.rgb *= soft;
 			alpha *= soft;
 		}
-		else
+		else if (u_SoftParams.y < 2.5)
 			gl_FragColor.rgb = mix(vec3(1.0), gl_FragColor.rgb, soft);
+		else
+		{
+			// r_softSprites 2: what fades and what does not
+			gl_FragColor.rgb = vec3(1.0 - soft, soft, 0.0);
+			alpha = 1.0;
+		}
 	}
 	gl_FragColor.a = alpha;
 }
