@@ -1218,7 +1218,7 @@ static qboolean Smoke_InitVolume(void) {
     ri.Hunk_FreeTempMemory(noise);
     for (i = 0; i < 3; i++)
         smoke.coarseSize[i] = sq->size[i] / 2;
-    smoke.curlTex = Smoke_NewTexture(GL_TEXTURE_3D, GL_LINEAR, GL_CLAMP_TO_EDGE);   // filtered for the ray march
+    smoke.curlTex = Smoke_NewTexture(GL_TEXTURE_3D, GL_LINEAR, GL_CLAMP_TO_EDGE);   // filtered for the light volume's swirl
     Smoke_Upload3D(smoke.curlTex, GL_RGBA16F, sq->size[0], sq->size[1], sq->size[2], GL_RGBA, GL_HALF_FLOAT, NULL);
     // light changes slowly across the cloud: it can be coarser than the grid
     smoke.lightTex = Smoke_NewTexture(GL_TEXTURE_3D, GL_LINEAR, GL_CLAMP_TO_EDGE);
@@ -3375,6 +3375,11 @@ static void Smoke_LightVolume(const smokeLight_t* light) {
     Smoke_BindTexture(STMU_SCALAR, GL_TEXTURE_3D, smoke.scalarTex[smoke.current]);
     Smoke_BindTexture(STMU_OBSTACLE, GL_TEXTURE_3D, smoke.obstacleTex);
     Smoke_BindTexture(STMU_OCCUPANCY, GL_TEXTURE_3D, smoke.occupancyTex);
+    // with turbulence, how hard the smoke swirls goes in the alpha, from the
+    // curl of the last step, which is still where the grid was then
+    Smoke_SetVec4(p, SU_TURBULENCE, Com_Clamp(0.0f, 2.0f, r_smokeTurbulence->value), 0.0f, 0.0f, 0.0f);
+    Smoke_SetIVec3(p, SU_SHIFT, smoke.curlShift);
+    Smoke_BindTexture(STMU_CURL, GL_TEXTURE_3D, smoke.curlTex);
     sBindImageTexture(4, smoke.lightTex, 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA16F);
     Smoke_Dispatch(p, lmin, lmax, 4);
     Smoke_Barrier();
@@ -3495,11 +3500,9 @@ static void Smoke_DrawVolume(FBO_t* fbo, ivec4_t box) {
                   (float)(backEnd.refdef.time % 997), 0.6f);
     Smoke_SetVec4(p, SU_SMOKECOLOR, 0.72f, 0.71f, 0.69f, 0.75f);
     Smoke_SetVec4(p, SU_OCCUPANCYPARAMS, sq->voxel * SMOKE_OCC_CELL, 1.0f / (sq->voxel * SMOKE_OCC_CELL), 0.0f, 0.0f);
-    // detail finer than the voxels where the smoke swirls: the curl of the
-    // last step, which is still where the grid was then
+    // detail finer than the voxels where the smoke swirls (the light
+    // volume's alpha says where)
     Smoke_SetVec4(p, SU_TURBULENCE, Com_Clamp(0.0f, 2.0f, r_smokeTurbulence->value), 0.0f, 0.0f, 0.0f);
-    Smoke_SetIVec3(p, SU_SHIFT, smoke.curlShift);
-    Smoke_SetIVec3(p, SU_GRIDSIZE, smoke.gridSize);
     Smoke_SetInt(p, SU_NUMHEADS, smoke.midScene ? 0 : smoke.frameNumHeads);
     Smoke_SetVec4Array(p, SU_HEADS, smoke.frameHeads, smoke.frameNumHeads);
 
@@ -3507,7 +3510,6 @@ static void Smoke_DrawVolume(FBO_t* fbo, ivec4_t box) {
     Smoke_BindTexture(STMU_LIGHTVOL, GL_TEXTURE_3D, smoke.lightTex);
     Smoke_BindTexture(STMU_NOISE, GL_TEXTURE_3D, smoke.noiseTex);
     Smoke_BindTexture(STMU_OCCUPANCY, GL_TEXTURE_3D, smoke.occupancyTex);
-    Smoke_BindTexture(STMU_CURL, GL_TEXTURE_3D, smoke.curlTex);
     Smoke_BindTexture(STMU_DEPTH, GL_TEXTURE_2D, tr.renderDepthImage->texnum);
 
     FBO_Bind(&smoke.volFbo[0]);

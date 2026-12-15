@@ -18,7 +18,8 @@
 // it keeps are the same ones, so the picture does not change.
 //
 // With r_smokeTurbulence the detail noise follows the swirl of the flow: where
-// the curl of the last simulation step is strong, its finer octaves are
+// the curl of the last simulation step is strong (the light volume's alpha,
+// worked out once a frame per cell by PASS_LIGHT), its finer octaves are
 // warped by a slowly churning field, one more octave about a voxel across
 // is mixed in and the erosion gets sharper (in the spirit of wavelet
 // turbulence), so eddies down to a voxel and below show without a bigger
@@ -26,13 +27,10 @@
 
 uniform sampler2D u_ScreenDepthMap;
 uniform sampler3D u_Scalar;          // r: density, g: temperature
-uniform sampler3D u_LightVolume;     // rgb: light reaching the voxel towards the camera
+uniform sampler3D u_LightVolume;     // rgb: light reaching the voxel towards the camera, a: swirl
 uniform sampler3D u_Noise;           // tiling detail noise
 uniform sampler3D u_Occupancy;       // r: the most density a read inside each cell can find
 uniform vec4 u_OccupancyParams;      // x: cell size, y: 1 / cell size
-uniform sampler3D u_Curl;            // xyz: curl of the last step, in the grid as it was then
-uniform ivec3 u_Shift;               // how far the grid moved since then, in voxels
-uniform ivec3 u_GridSize;
 uniform vec4 u_Turbulence;           // x: r_smokeTurbulence (0 off)
 
 uniform vec3 u_ViewOrigin;
@@ -162,20 +160,21 @@ void main()
 		// detail finer than the voxels: three octaves of tiling noise rising
 		// with the warm air erode the thin edges of the cloud into wisps
 		// and leave its dense core whole
+		vec4 lit = texture(u_LightVolume, (pos - u_VolumeMin) * u_VolumeInvSize);
+
 		vec3 np = pos + vec3(0.0, 0.0, -u_ViewInfo.z * 24.0);
+		vec4 coarse = texture(u_Noise, np * (1.0 / 150.0));
 		vec3 dp = np;
 		float swirl = 0.0;
 		if (u_Turbulence.x > 0.0)
 		{
-			vec3 cc = (pos - u_VolumeMin) * u_VolumeInvSize + vec3(u_Shift) / vec3(u_GridSize);
-			swirl = u_Turbulence.x * smoothstep(0.5, 6.0, length(texture(u_Curl, cc).xyz));
+			// far away the finer detail is under a pixel: leave it out
+			swirl = lit.a * (1.0 - smoothstep(1500.0, 3000.0, t * rayLen));
+			// the warp: the coarse octave's spare channels, so no extra read
 			if (swirl > 0.02)
-			{
-				vec3 warp = texture(u_Noise, np * (1.0 / 70.0) + vec3(0.0, u_ViewInfo.z * 0.07, 0.0)).rgb - 0.5;
-				dp = np + warp * (swirl * 30.0);
-			}
+				dp = np + (coarse.gba - 0.5) * (swirl * 30.0);
 		}
-		float detail = texture(u_Noise, np * (1.0 / 150.0)).r * 0.55
+		float detail = coarse.r * 0.55
 		             + texture(u_Noise, dp * (1.0 / 53.0)).g * 0.3
 		             + texture(u_Noise, dp * (1.0 / 19.0)).b * 0.15;
 		float sw = min(swirl, 1.0);
@@ -188,11 +187,9 @@ void main()
 		float sigma = density * u_MarchParams.y;
 		float stepT = exp(-sigma * stepLen);
 
-		vec3 lit = texture(u_LightVolume, (pos - u_VolumeMin) * u_VolumeInvSize).rgb;
-
 		// emission grows with density like scattering does, so both share
 		// the step integral below
-		vec3 src = lit * u_SmokeColor.rgb + blackbody(s.g) * u_MarchParams.w;
+		vec3 src = lit.rgb * u_SmokeColor.rgb + blackbody(s.g) * u_MarchParams.w;
 		light += transmittance * src * (1.0 - stepT);
 		depthSum += t * transmittance * (1.0 - stepT);
 		if (halfT < 0.0 && transmittance * stepT < 0.5)

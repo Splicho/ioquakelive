@@ -31,7 +31,9 @@
 //   PASS_LIGHT    once a frame: the light that reaches each voxel (light
 //                 grid, sun shadow and self-shadowing towards the dominant
 //                 light, dynamic lights, the missiles' motors), so the ray
-//                 march only has to read it back.  The light volume can be
+//                 march only has to read it back.  With r_smokeTurbulence
+//                 its alpha says how hard the smoke swirls there (from the
+//                 curl of the last step), for the detail of the march.  The light volume can be
 //                 coarser than the grid (half the resolution by default).
 //   PASS_OCCUPANCY  after the steps: the most density in each cell of
 //                 SMOKE_OCC_CELL^3 voxels and the voxels one past its sides,
@@ -635,6 +637,10 @@ uniform vec4 u_Heads[MAX_SMOKE_HEADS];   // missiles in flight: xyz, radius
 
 uniform sampler3D u_Occupancy;       // see PASS_OCCUPANCY
 
+uniform sampler3D u_Curl;            // xyz: curl of the last step, in the grid as it was then
+uniform ivec3 u_Shift;               // how far the grid moved since, in voxels
+uniform vec4  u_Turbulence;          // x: r_smokeTurbulence (0 off)
+
 float sunShadow(vec3 pos)
 {
 	vec4 sp = u_ShadowMvp * vec4(pos, 1.0);
@@ -778,7 +784,13 @@ void main()
 		light += vec3(1.0, 0.55, 0.2) * (1500.0 / (dot(d, d) + 400.0));
 	}
 
-	imageStore(u_OutLight, id, vec4(light, 1.0));
+	// how hard the smoke swirls here, 0..r_smokeTurbulence: the march
+	// sharpens its detail by it
+	float swirl = 0.0;
+	if (u_Turbulence.x > 0.0)
+		swirl = u_Turbulence.x * smoothstep(0.5, 6.0, length(texture(u_Curl, (pos - u_GridMin) * invSize + vec3(u_Shift) / vec3(u_GridSize)).xyz));
+
+	imageStore(u_OutLight, id, vec4(light, swirl));
 }
 
 // ---------------------------------------------------------------------------
