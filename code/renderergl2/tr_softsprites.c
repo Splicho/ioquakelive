@@ -120,9 +120,11 @@ static qboolean Soft_StatsBegin(void) {
     if (softStats.numBlended >= MIN(r_softSpritesStats->integer, SOFT_SAMPLES)) {
         int frames = softStats.numBlended, copies = softStats.numCopy;
         float copy = Soft_Median(softStats.copy, softStats.numCopy);
+        float blended = Soft_Median(softStats.blended, softStats.numBlended);
 
-        ri.Printf(PRINT_ALL, "softsprites: copy %.3f ms (%d of %d frames), blended surfaces %.3f ms, median gpu (r_softSprites %d)\n",
-                  copy, copies, frames, Soft_Median(softStats.blended, softStats.numBlended), r_softSprites->integer);
+        // sorted by Soft_Median: the best is the first, the least disturbed by other GPU work
+        ri.Printf(PRINT_ALL, "softsprites: copy %.3f ms (best %.3f, %d of %d frames), blended surfaces %.3f ms (best %.3f), median gpu (r_softSprites %d)\n",
+                  copy, copies ? softStats.copy[0] : 0.0f, copies, frames, blended, softStats.blended[0], r_softSprites->integer);
         softStats.numCopy = softStats.numBlended = 0;
     }
     return !softStats.pending[softStats.index];
