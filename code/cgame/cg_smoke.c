@@ -196,3 +196,367 @@ void CG_SmokeRail(const vec3_t start, const vec3_t end) {
         return;
     CG_SmokeMover(0, SMOKE_EVENT_RAIL, start, end, NULL, NULL, 8.0f, WP_RAILGUN);
 }
+
+/*
+=============================================================================
+
+Muzzle smoke and shot trails (cg_muzzleSmoke, cg_shotSmoke)
+
+Smoke out of the real openings of the guns: each weapon model has a small
+table of where its openings are (in the model's own space, x forward) and
+which way the gas leaves them.  Every frame a gun that fired lately reports
+where each opening is now; the renderer blows a puff out of it at every shot
+and lets a thin wisp seep out for a moment after it (tr_smoke.c).  Both the
+carried weapon models of the players and the first person gun report, the
+first person one with its density scaled by cg_muzzleSmokeView.
+
+The openings were read off the MD3s (tag_flash, the barrel geometry) and
+checked against the models with cg_muzzleSmokeDebug 1, which marks them.
+
+Shot trails: every shotgun pellet and every machinegun, heavy machinegun or
+chaingun bullet leaves a very thin line of smoke from the gun's opening to
+where it hit.
+=============================================================================
+*/
+
+typedef struct {
+    float pos[3];   // model space of the weapon model, or of its barrel model
+    float dir[3];
+} muzzleOpening_t;
+
+typedef struct {
+    int kind;                        // the renderer's preset, see tr_smoke.c
+    int numOpenings;
+    muzzleOpening_t openings[4];
+    qboolean onBarrel;               // openings are on the spinning barrel model
+    int barrels;                     // a ring of barrels around the barrel axis: smoke from the top one
+    float barrelRing;                // its radius
+} muzzleWeapon_t;
+
+enum {
+    MUZZLE_KIND_SHOTGUN = 1,
+    MUZZLE_KIND_MACHINEGUN,
+    MUZZLE_KIND_HEAVY,
+    MUZZLE_KIND_ROCKET,
+    MUZZLE_KIND_GRENADE
+};
+
+#define MUZZLE_VIEW 0x100
+#define MUZZLE_WINDOW 1600   // ms after a shot an opening is reported
+
+static const muzzleWeapon_t *CG_MuzzleWeapon(int weapon) {
+    // the two barrels side by side, half a unit inside their muzzles
+    static const muzzleWeapon_t shotgun = {MUZZLE_KIND_SHOTGUN, 2, {{{18.6f, -1.73f, 2.25f}, {1, 0, 0}}, {{18.6f, 1.06f, 2.25f}, {1, 0, 0}}}};
+    // the bore on the spinning barrel's axis, recessed in its square muzzle
+    static const muzzleWeapon_t machinegun = {MUZZLE_KIND_MACHINEGUN, 1, {{{24.9f, -0.31f, 0.17f}, {1, 0, 0}}}};
+    // the thin barrel's tip
+    static const muzzleWeapon_t hmg = {MUZZLE_KIND_HEAVY, 1, {{{20.4f, -0.03f, 0.73f}, {1, 0, 0}}}};
+    // six barrels on the barrel model, 2 units around its axis
+    static const muzzleWeapon_t chaingun = {MUZZLE_KIND_HEAVY, 1, {{{12.9f, 0.0f, 0.0f}, {1, 0, 0}}}, qtrue, 6, 2.0f};
+    // the two exhaust slits cut through the top fin behind the muzzle
+    static const muzzleWeapon_t rocket = {MUZZLE_KIND_ROCKET, 2, {{{24.15f, -0.28f, 2.6f}, {0.25f, 0, 1}}, {{25.7f, -0.28f, 2.6f}, {0.25f, 0, 1}}}};
+    // the tube's bore
+    static const muzzleWeapon_t grenade = {MUZZLE_KIND_GRENADE, 1, {{{11.2f, -0.35f, 3.1f}, {1, 0, 0}}}};
+
+    switch (weapon) {
+        case WP_SHOTGUN:
+            return &shotgun;
+        case WP_MACHINEGUN:
+            return &machinegun;
+        case WP_HMG:
+            return &hmg;
+        case WP_CHAINGUN:
+            return &chaingun;
+        case WP_ROCKET_LAUNCHER:
+            return &rocket;
+        case WP_GRENADE_LAUNCHER:
+            return &grenade;
+        default:
+            return NULL;   // energy weapons, nailgun, gauntlet...
+    }
+}
+
+// where each client's gun opening was last seen: 0 carried model, 1 first person
+static struct {
+    int time;
+    vec3_t origin;
+    vec3_t dir;
+} cg_muzzleSeen[MAX_CLIENTS][2];
+
+static void CG_MuzzleMarker(const vec3_t p, float radius, const byte color[4], int renderfx) {
+    refEntity_t re;
+
+    memset(&re, 0, sizeof(re));
+    re.reType = RT_SPRITE;
+    VectorCopy(p, re.origin);
+    re.radius = radius;
+    re.customShader = cgs.media.whiteShader;
+    re.shaderRGBA[0] = color[0];
+    re.shaderRGBA[1] = color[1];
+    re.shaderRGBA[2] = color[2];
+    re.shaderRGBA[3] = color[3];
+    re.renderfx = renderfx;
+    trap_R_AddRefEntityToScene(&re);
+}
+
+// The openings of a placed gun in world space; returns how many.
+static int CG_MuzzleOpenings(const muzzleWeapon_t *mw, const refEntity_t *gun, const refEntity_t *barrel, vec3_t pos[4], vec3_t dir[4]) {
+    const refEntity_t *frame = gun;
+    int i, k, best = 0;
+
+    if (mw->onBarrel) {
+        if (!barrel)
+            return 0;
+        frame = barrel;
+        // the barrel of the ring that is on top now
+        if (mw->barrels > 0) {
+            float bestUp = -2.0f;
+            for (k = 0; k < mw->barrels; k++) {
+                float a = k * 2.0f * M_PI / mw->barrels;
+                float up = sin(a) * DotProduct(barrel->axis[1], gun->axis[2]) + cos(a) * DotProduct(barrel->axis[2], gun->axis[2]);
+                if (up > bestUp) {
+                    bestUp = up;
+                    best = k;
+                }
+            }
+        }
+    }
+
+    for (i = 0; i < mw->numOpenings; i++) {
+        const muzzleOpening_t *o = &mw->openings[i];
+        vec3_t local;
+
+        VectorCopy(o->pos, local);
+        if (mw->barrels > 0) {
+            float a = best * 2.0f * M_PI / mw->barrels;
+            local[1] += sin(a) * mw->barrelRing;
+            local[2] += cos(a) * mw->barrelRing;
+        }
+        VectorCopy(frame->origin, pos[i]);
+        VectorMA(pos[i], local[0], frame->axis[0], pos[i]);
+        VectorMA(pos[i], local[1], frame->axis[1], pos[i]);
+        VectorMA(pos[i], local[2], frame->axis[2], pos[i]);
+        VectorScale(frame->axis[0], o->dir[0], dir[i]);
+        VectorMA(dir[i], o->dir[1], frame->axis[1], dir[i]);
+        VectorMA(dir[i], o->dir[2], frame->axis[2], dir[i]);
+        VectorNormalize(dir[i]);
+    }
+    return mw->numOpenings;
+}
+
+// cg_muzzleSmokeDebug: a dot on each opening and a row of dots along the way the smoke leaves it
+static void CG_MuzzleMarkers(const refEntity_t *gun, int n, vec3_t pos[4], vec3_t dir[4], float size) {
+    static const byte markColor[4] = {255, 0, 255, 255};
+    static const byte axisColor[4] = {0, 255, 255, 255};
+    int renderfx = gun->renderfx & (RF_DEPTHHACK | RF_FIRST_PERSON | RF_THIRD_PERSON);
+    int i, k;
+
+    for (i = 0; i < n; i++) {
+        vec3_t p;
+        CG_MuzzleMarker(pos[i], 0.35f * size, markColor, renderfx);
+        for (k = 1; k <= 6; k++) {
+            VectorMA(pos[i], k * 1.2f * size, dir[i], p);
+            CG_MuzzleMarker(p, 0.18f * size, axisColor, renderfx);
+        }
+    }
+}
+
+/*
+Called for every gun drawn this frame, once its model (and its spinning
+barrel, if any) has been placed.  view: the first person gun.
+*/
+void CG_MuzzleSmoke(centity_t *cent, const refEntity_t *gun, const refEntity_t *barrel, int weapon, qboolean view) {
+    const muzzleWeapon_t *mw = CG_MuzzleWeapon(weapon);
+    int client = cent->currentState.clientNum;
+    int age = cg.time - cent->muzzleFlashTime;
+    float scale = view ? cg_muzzleSmokeView.value : 1.0f;
+    vec3_t pos[4], dir[4], mean = {0, 0, 0}, meanDir = {0, 0, 0};
+    int i, n;
+
+    if (!mw || client < 0 || client >= MAX_CLIENTS)
+        return;
+    // the carried gun of the player seen from inside is not drawn
+    if (!view && (gun->renderfx & RF_THIRD_PERSON))
+        return;
+    n = CG_MuzzleOpenings(mw, gun, barrel, pos, dir);
+    if (!n)
+        return;
+    if (cg_muzzleSmokeDebug.integer == 1)
+        CG_MuzzleMarkers(gun, n, pos, dir, 1.0f);
+
+    for (i = 0; i < n; i++) {
+        VectorAdd(mean, pos[i], mean);
+        VectorAdd(meanDir, dir[i], meanDir);
+    }
+    VectorScale(mean, 1.0f / n, mean);
+    VectorNormalize(meanDir);
+    cg_muzzleSeen[client][view ? 1 : 0].time = cg.time;
+    VectorCopy(mean, cg_muzzleSeen[client][view ? 1 : 0].origin);
+    VectorCopy(meanDir, cg_muzzleSeen[client][view ? 1 : 0].dir);
+
+    if (cg_muzzleSmoke.integer <= 0 || CG_SmokeMode() <= 0 || scale <= 0.0f || cent->muzzleFlashTime <= 0 || age < 0 ||
+        age >= MUZZLE_WINDOW)
+        return;
+
+    for (i = 0; i < n; i++) {
+        refEntity_t re;
+
+        memset(&re, 0, sizeof(re));
+        re.reType = RT_SMOKE;
+        VectorCopy(pos[i], re.origin);
+        VectorCopy(dir[i], re.oldorigin);
+        re.radius = scale;
+        re.frame = cg.time;
+        re.oldframe = mw->kind | (view ? MUZZLE_VIEW : 0);
+        re.skinNum = 0x30000 + (client * 2 + (view ? 1 : 0)) * 8 + i;
+        re.hModel = SMOKE_MUZZLE;
+        re.axis[0][0] = (float)age;
+        trap_R_AddRefEntityToScene(&re);
+    }
+}
+
+/*
+cg_muzzleSmokeDebug 2: every gun with openings, in two columns in front of
+the camera, with their markers, to check the table against the models.
+3 to 8: one of them alone, large (shotgun, rocket launcher, machinegun,
+grenade launcher, heavy machinegun, chaingun).
+cg_muzzleSmokeDebugYaw turns them: 0 points them to the right, 90 at the
+camera, 180 to the left; above 360 they are seen from above.
+*/
+void CG_MuzzleSmokeShowcase(void) {
+    static const int weapons[6] = {WP_SHOTGUN, WP_ROCKET_LAUNCHER, WP_MACHINEGUN, WP_GRENADE_LAUNCHER, WP_HMG, WP_CHAINGUN};
+    float yaw = cg_muzzleSmokeDebugYaw.value;
+    qboolean top = yaw >= 360.0f;
+    vec3_t fwd, up;
+    float dist;
+    int i;
+
+    if (cg_muzzleSmokeDebug.integer < 2 || cg_muzzleSmokeDebug.integer > 8)
+        return;
+    if (cg_muzzleSmokeDebug.integer > 2) {
+        // one gun: a narrow view, like a long lens, so it is not distorted
+        float aspect = tan(DEG2RAD(cg.refdef.fov_y * 0.5f)) / tan(DEG2RAD(cg.refdef.fov_x * 0.5f));
+        cg.refdef.fov_x = 30.0f;
+        cg.refdef.fov_y = RAD2DEG(2.0f * atan(tan(DEG2RAD(15.0f)) * aspect));
+    }
+    // near enough for the two columns (or the one gun) to fill the width of the view
+    dist = (cg_muzzleSmokeDebug.integer == 2 ? 48.0f : 24.0f) / tan(DEG2RAD(cg.refdef.fov_x * 0.5f));
+    yaw = DEG2RAD(fmod(yaw, 360.0f));
+    // the gun's forward and up in the camera's frame
+    VectorScale(cg.refdef.viewaxis[1], -cos(yaw), fwd);
+    VectorMA(fwd, -sin(yaw), cg.refdef.viewaxis[0], fwd);
+    VectorCopy(top ? cg.refdef.viewaxis[0] : cg.refdef.viewaxis[2], up);
+    if (top)
+        VectorNegate(up, up);
+
+    for (i = 0; i < 6; i++) {
+        const muzzleWeapon_t *mw = CG_MuzzleWeapon(weapons[i]);
+        weaponInfo_t *wi;
+        refEntity_t gun, barrel;
+        vec3_t pos[4], dir[4];
+        int n;
+
+        if (cg_muzzleSmokeDebug.integer > 2 && i != cg_muzzleSmokeDebug.integer - 3)
+            continue;
+        CG_RegisterWeapon(weapons[i]);
+        wi = &cg_weapons[weapons[i]];
+        if (!wi->weaponModel || !mw)
+            continue;
+        memset(&gun, 0, sizeof(gun));
+        gun.hModel = wi->weaponModel;
+        // drawn over the world, which is not there for this
+        gun.renderfx = RF_MINLIGHT | RF_NOSHADOW | RF_DEPTHHACK;
+        VectorMA(cg.refdef.vieworg, dist, cg.refdef.viewaxis[0], gun.origin);
+        if (cg_muzzleSmokeDebug.integer == 2) {
+            VectorMA(gun.origin, (i & 1) ? -22.0f : 22.0f, cg.refdef.viewaxis[1], gun.origin);
+            VectorMA(gun.origin, 15.0f - (i / 2) * 15.0f, cg.refdef.viewaxis[2], gun.origin);
+        }
+        VectorCopy(fwd, gun.axis[0]);
+        VectorCopy(up, gun.axis[2]);
+        CrossProduct(gun.axis[2], gun.axis[0], gun.axis[1]);
+        // centred on the middle of the model
+        VectorMA(gun.origin, -wi->weaponMidpoint[0], gun.axis[0], gun.origin);
+        VectorMA(gun.origin, -wi->weaponMidpoint[1], gun.axis[1], gun.origin);
+        VectorMA(gun.origin, -wi->weaponMidpoint[2], gun.axis[2], gun.origin);
+        VectorCopy(gun.origin, gun.lightingOrigin);
+        trap_R_AddRefEntityToScene(&gun);
+
+        memset(&barrel, 0, sizeof(barrel));
+        if (wi->barrelModel) {
+            barrel.hModel = wi->barrelModel;
+            barrel.renderfx = gun.renderfx;
+            AxisClear(barrel.axis);
+            CG_PositionRotatedEntityOnTag(&barrel, &gun, wi->weaponModel, "tag_barrel");
+            VectorCopy(gun.origin, barrel.lightingOrigin);
+            trap_R_AddRefEntityToScene(&barrel);
+        }
+        n = CG_MuzzleOpenings(mw, &gun, wi->barrelModel ? &barrel : NULL, pos, dir);
+        CG_MuzzleMarkers(&gun, n, pos, dir, 0.6f);
+    }
+}
+
+qboolean CG_MuzzleSmokeActive(void) {
+    return cg_muzzleSmoke.integer > 0 && CG_SmokeMode() > 0;
+}
+
+/*
+Where a shot of this entity left its gun: the opening of the gun as it is
+drawn (the first person one when the camera is in that player), else the
+point the game fires from.
+*/
+static void CG_ShotStart(int entityNum, const vec3_t fallback, vec3_t start, qboolean *view) {
+    int slot;
+
+    *view = qfalse;
+    VectorCopy(fallback, start);
+    if (entityNum < 0 || entityNum >= MAX_CLIENTS)
+        return;
+    *view = entityNum == cg.snap->ps.clientNum && !cg.renderingThirdPerson;
+    slot = *view ? 1 : 0;
+    if (cg_muzzleSeen[entityNum][slot].time && cg.time - cg_muzzleSeen[entityNum][slot].time >= 0 &&
+        cg.time - cg_muzzleSeen[entityNum][slot].time < 250)
+        VectorCopy(cg_muzzleSeen[entityNum][slot].origin, start);
+}
+
+/*
+A shot's smoke trail: from the gun of entityNum (or from 'from' when its gun
+is not known) to where it hit.
+*/
+void CG_ShotSmoke(int entityNum, int weapon, const vec3_t from, const vec3_t end) {
+    refEntity_t re;
+    vec3_t start;
+    qboolean view;
+    int kind;
+    static int serial;
+
+    if (cg_shotSmoke.value <= 0.0f || CG_SmokeMode() <= 0)
+        return;
+    switch (weapon) {
+        case WP_SHOTGUN:
+            kind = MUZZLE_KIND_SHOTGUN;
+            break;
+        case WP_MACHINEGUN:
+            kind = MUZZLE_KIND_MACHINEGUN;
+            break;
+        case WP_HMG:
+        case WP_CHAINGUN:
+            kind = MUZZLE_KIND_HEAVY;
+            break;
+        default:
+            return;
+    }
+    CG_ShotStart(entityNum, from, start, &view);
+    if (Distance(start, end) < 8.0f)
+        return;
+
+    memset(&re, 0, sizeof(re));
+    re.reType = RT_SMOKE;
+    VectorCopy(start, re.origin);
+    VectorCopy(end, re.oldorigin);
+    re.radius = Com_Clamp(0.0f, 2.0f, cg_shotSmoke.value);
+    re.frame = cg.time;
+    re.oldframe = kind | (view ? MUZZLE_VIEW : 0);
+    re.skinNum = (++serial) & 0xFFFF;
+    re.hModel = SMOKE_SHOT;
+    trap_R_AddRefEntityToScene(&re);
+}

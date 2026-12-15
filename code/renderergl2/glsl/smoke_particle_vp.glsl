@@ -130,7 +130,7 @@ void main()
 	vec4 d0 = texelFetch(u_ParticleData, ivec2(0, particle), 0);  // base position, radius
 	vec4 d1 = texelFetch(u_ParticleData, ivec2(1, particle), 0);  // noise seed position, swirl amplitude
 	vec4 d2 = texelFetch(u_ParticleData, ivec2(2, particle), 0);  // life fraction, alpha, rotation, heat
-	vec4 d3 = texelFetch(u_ParticleData, ivec2(3, particle), 0);  // age in seconds, tint
+	vec4 d3 = texelFetch(u_ParticleData, ivec2(3, particle), 0);  // age in seconds, half length of a stretched one
 
 	vec3 center = d0.xyz + curlNoise(d1.xyz + vec3(0.0, 0.0, d3.x * 0.45)) * d1.w;
 	float radius = d0.w;
@@ -153,6 +153,17 @@ void main()
 	var_Corner = c;
 
 	vec3 world = center + (c.x * g_right + c.y * g_up) * radius;
+
+	// a segment of a shot trail: the quad stretched along the trail (d3.yzw,
+	// half its length) and as wide as the radius across it, facing the camera
+	if (dot(d3.yzw, d3.yzw) > 0.0001)
+	{
+		vec3 along = d3.yzw;
+		vec3 across = cross(normalize(along), center - u_ViewOrigin);
+		if (dot(across, across) < 0.0001)
+			across = u_ViewUp;
+		world = center + c.x * (along + normalize(along) * radius) + c.y * normalize(across) * radius;
+	}
 	gl_Position = u_ModelViewProjection * vec4(world, 1.0);
 	var_World = world;
 

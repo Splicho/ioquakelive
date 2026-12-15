@@ -1535,6 +1535,9 @@ void CG_AddPlayerWeapon(refEntity_t* parent, playerState_t* ps, centity_t* cent,
         CG_AddWeaponWithPowerups(&barrel, cent->currentState.powerups, own);
     }
 
+    // smoke out of the gun's openings after it fired
+    CG_MuzzleSmoke(cent, &gun, weapon->barrelModel ? &barrel : NULL, weaponNum, ps != NULL);
+
     if (weapon->ammoModel && !cent->pe.lightningFiring && weaponNum == WP_GRAPPLING_HOOK) {
         memset(&barrel, 0, sizeof(barrel));
         VectorCopy(parent->lightingOrigin, barrel.lightingOrigin);
@@ -2454,6 +2457,9 @@ static void CG_ShotgunPellet(vec3_t start, vec3_t end, int skipNum) {
         CG_Trace(&tr, start, NULL, NULL, end, skipNum, MASK_SHOT);
     }
 
+    // the pellet's thin smoke trail, from the gun to where it hit
+    CG_ShotSmoke(skipNum, WP_SHOTGUN, start, tr.endpos);
+
     sourceContentType = CG_PointContents(start, 0);
     destContentType = CG_PointContents(tr.endpos, 0);
 
@@ -2540,7 +2546,8 @@ void CG_ShotgunFire(entityState_t* es) {
     int contents;
 
     CG_ShotgunPattern(es->pos.trBase, es->origin2, es->eventParm, es->otherEntityNum);
-    if (cg_smoke_SG.integer) {
+    // the muzzle smoke of cg_muzzleSmoke stands for the classic puff
+    if (cg_smoke_SG.integer && !CG_MuzzleSmokeActive()) {
         contents = CG_PointContents(es->pos.trBase, 0);
         if (!(contents & CONTENTS_WATER) && cgs.glconfig.hardwareType != GLHW_RAGEPRO) {
             vec3_t up;
@@ -2687,6 +2694,12 @@ void CG_Bullet(vec3_t end, int sourceEntityNum, vec3_t normal, qboolean flesh, i
     trace_t trace;
     int sourceContentType, destContentType;
     vec3_t start;
+
+    // the bullet's thin smoke trail, from the shooter's gun
+    if (sourceEntityNum >= 0 && sourceEntityNum < MAX_GENTITIES && CG_CalcMuzzlePoint(sourceEntityNum, start)) {
+        int weapon = sourceEntityNum == cg.snap->ps.clientNum ? cg.snap->ps.weapon : cg_entities[sourceEntityNum].currentState.weapon;
+        CG_ShotSmoke(sourceEntityNum, weapon, start, end);
+    }
 
     if (flesh && CG_FX_RunImpactScript(EffectScripts.weapons[WP_MACHINEGUN].impactFleshScript, NULL, end, normal)) {
         return;

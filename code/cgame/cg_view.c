@@ -1237,6 +1237,7 @@ void CG_DrawActiveFrame(int serverTime, stereoFrame_t stereoView, qboolean demoP
     if (!cg.hyperspace) {
         CG_AddPacketEntities();
         CG_SmokeAddInteractions();
+        CG_MuzzleSmokeShowcase();
         CG_AddMarks();
         CG_AddParticles();
         CG_AddLavaFx();
