@@ -274,6 +274,14 @@ void FBO_Init(void) {
         qglClear(GL_DEPTH_BUFFER_BIT);
     }
 
+    // soft sprites copy the opaque depth here; no render target, nothing to copy
+    if (tr.softDepthImage && tr.renderFbo) {
+        tr.softDepthFbo = FBO_Create("_softdepth", tr.softDepthImage->width, tr.softDepthImage->height);
+        FBO_AttachImage(tr.softDepthFbo, tr.softDepthImage, GL_DEPTH_ATTACHMENT, 0);
+        if (!R_CheckFBO(tr.softDepthFbo))
+            tr.softDepthFbo = NULL;
+    }
+
     if (MAX_DRAWN_PSHADOWS && tr.pshadowMaps[0]) {
         for (i = 0; i < MAX_DRAWN_PSHADOWS; i++) {
             tr.pshadowFbos[i] = FBO_Create(va("_shadowmap%d", i), tr.pshadowMaps[i]->width, tr.pshadowMaps[i]->height);

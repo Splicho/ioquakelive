@@ -2365,7 +2365,7 @@ static void InitShader(const char* name, int lightmapIndex) {
 }
 
 static shader_t* FinishShader(void) {
-    int stage;
+    int stage, i;
     qboolean hasLightmapStage;
     qboolean vertexLightmap;
 
@@ -2480,6 +2480,13 @@ static shader_t* FinishShader(void) {
 
     if (stage == 0 && !shader.isSky)
         shader.sort = SS_FOG;
+
+    // soft sprites (tr_softsprites.c): blended, writing no depth, no decal
+    shader.softSprite = stage > 0 && shader.sort >= SS_BLEND0 && !shader.polygonOffset && !shader.isSky && !shader.isPortal;
+    for (i = 0; i < stage && shader.softSprite; i++) {
+        if (stages[i].stateBits & GLS_DEPTHMASK_TRUE)
+            shader.softSprite = qfalse;
+    }
 
     ComputeStageIteratorFunc();
 
