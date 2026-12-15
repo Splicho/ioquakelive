@@ -883,6 +883,15 @@ void R_FluidAddEntity(const refEntity_t* ent) {
 }
 
 /* Hands this scene's blood to the back end (world views only). */
+/* r_effectsStatus: why the liquid gore cannot run, NULL when it can (or has not been tried yet) */
+const char* R_FluidFailure(void) {
+    if (fluid.glFailed)
+        return "its programs did not build";
+    if (!r_fluidCaps || !r_fluidCaps->integer)
+        return "this GL cannot draw it (r_fluidCaps 0)";
+    return NULL;
+}
+
 void R_FluidBeginScene(const trRefdef_t* refdef) {
     int i, numWet;
     double t0 = Fluid_Us();

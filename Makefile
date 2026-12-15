@@ -1430,6 +1430,7 @@ Q3R2OBJ = \
   $(B)/renderergl2/tr_curve.o \
   $(B)/renderergl2/tr_depthhaze.o \
   $(B)/renderergl2/tr_dof.o \
+  $(B)/renderergl2/tr_effects.o \
   $(B)/renderergl2/tr_dsa.o \
   $(B)/renderergl2/tr_extramath.o \
   $(B)/renderergl2/tr_extensions.o \

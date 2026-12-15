@@ -218,6 +218,15 @@ static qboolean SSR_LoadProcs(void) {
 Whether this GL can do it at all: GLSL 1.50, framebuffer objects and multiple
 render targets.  The material programs are only built when it can.
 */
+/* r_effectsStatus: why the reflections cannot run, NULL when they can (or have not been tried yet) */
+const char* R_SsrFailure(void) {
+    if (ssr.glFailed)
+        return "its programs did not build (needs OpenGL 3.2, GLSL 1.50)";
+    if (ssr.targetsFailed)
+        return "its render targets could not be made";
+    return NULL;
+}
+
 qboolean R_SsrSupported(void) {
     if (!glRefConfig.framebufferObject || qglesMajorVersion != 0 || !QGL_VERSION_ATLEAST(3, 2))
         return qfalse;

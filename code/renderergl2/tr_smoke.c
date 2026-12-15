@@ -1823,6 +1823,18 @@ Front end: events, emitters, particles, simulation steps
 =============================================================================
 */
 
+/* r_effectsStatus: why the missile smoke cannot run as cg_smoke asks, NULL when it can */
+const char* R_SmokeFailure(void) {
+    if (smoke.glFailed)
+        return "its shaders failed: classic smoke";
+    if (cg_smoke && cg_smoke->integer >= 2 && smoke.volumeFailed)
+        return "the volume's compute shaders failed: lit particles instead";
+    if (cg_smoke && cg_smoke->integer > smoke.caps)
+        return smoke.caps ? "volume smoke needs compute shaders (OpenGL 4.3): lit particles instead"
+                          : "this GL cannot draw it (r_smokeCaps 0): classic smoke";
+    return NULL;
+}
+
 int R_SmokeMode(void) {
     int mode;
 
