@@ -762,6 +762,10 @@ void SCR_DebugGraph(float value);
 
 #define AVI_LINE_PADDING 4
 
+/* video frame layouts (refexport_t CaptureVideoFrame) */
+#define VIDEOFRAME_BGR 0  /* bottom-up BGR rows padded to AVI_LINE_PADDING, as TakeVideoFrame writes them */
+#define VIDEOFRAME_I420 1 /* top-down planar Y, U, V 4:2:0 (2x2 average), bt709 limited range, no padding */
+
 void SV_Init(void);
 void SV_RegisterGameCvars(void);
 void SV_Shutdown(char* finalmsg);
