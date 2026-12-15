@@ -1585,6 +1585,28 @@ void CL_DemoSeekApply(void) {
 	Cvar_Set("cl_demoPos", va("%d", CL_DemoPos()));
 }
 
+/*
+A fast seek and its smoke prewarm run frames as fast as they go, past
+com_maxfps and the caps of an unfocused or minimized window: nobody watches
+them, and the prewarm is 60 drawn frames.  A video capture owns
+com_uncappedFrames when it runs.
+*/
+static void CL_DemoSeekUncap(void) {
+	static qboolean	uncapped;
+	qboolean		busy = clc.demoplaying && clc.state == CA_ACTIVE && cl_demoFastSeek->integer
+		&& (demoSeekTarget >= 0 || demoPrewarmEnd >= 0);
+
+	if (busy && !com_uncappedFrames) {
+		com_uncappedFrames = qtrue;
+		uncapped = qtrue;
+	} else if (!busy && uncapped) {
+		uncapped = qfalse;
+		if (!CL_VideoRecording()) {
+			com_uncappedFrames = qfalse;
+		}
+	}
+}
+
 static float CL_SeekSeconds(float fallback) {
 	return Cmd_Argc() > 1 ? atof(Cmd_Argv(1)) : fallback;
 }
@@ -3465,6 +3487,7 @@ void CL_Frame(int msec) {
     CL_CheckTimeout();
 
     CL_SetCGameTime();
+    CL_DemoSeekUncap();
 
     CL_SendCmd();
 
