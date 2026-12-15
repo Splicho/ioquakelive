@@ -440,6 +440,7 @@ typedef struct {
     int numLeafs;
     const int* leafBrushes;
     int numLeafBrushes;
+    int numBrushSides;
     byte* brushSolid;
 
     ecSide_t* bsides;  // one per brush side of the world model
@@ -482,18 +483,77 @@ static ecState_t ec;
 
 /*
 =============================================================================
+Lump validation: the map file comes from servers, treat it as untrusted
+=============================================================================
+*/
+
+#define EC_MAX_BRUSH_SIDES 1024
+#define EC_MAX_TOTAL_SIDES (4 * 1024 * 1024)
+
+// Lump within the file and a whole number of elements; its element count in *count.
+static qboolean EC_Lump(const dheader_t* header, int fileLen, int lump, size_t size, int* count) {
+    const lump_t* l = &header->lumps[lump];
+
+    *count = 0;
+    if (l->fileofs < 0 || l->filelen < 0 || (long long)l->fileofs + l->filelen > fileLen)
+        return qfalse;
+    if (l->filelen % size)
+        return qfalse;
+    *count = l->filelen / size;
+    return qtrue;
+}
+
+// Every node's plane and children in range; otherwise point queries are disabled.
+static qboolean EC_ValidNodes(void) {
+    int n, c;
+
+    for (n = 0; n < ec.numNodes; n++) {
+        const dnode_t* node = &ec.nodes[n];
+        if (node->planeNum < 0 || node->planeNum >= ec.w->numplanes)
+            return qfalse;
+        for (c = 0; c < 2; c++) {
+            int child = node->children[c];
+            if (child >= 0 ? child >= ec.numNodes : (-1 - child) >= ec.numLeafs)
+                return qfalse;
+        }
+    }
+    return qtrue;
+}
+
+// A brush whose sides are all inside the brushsides lump and whose planes all exist.
+static qboolean EC_ValidBrush(const dbrush_t* brush) {
+    int i;
+
+    if (brush->numSides < 1 || brush->numSides > EC_MAX_BRUSH_SIDES)
+        return qfalse;
+    if (brush->firstSide < 0 || (long long)brush->firstSide + brush->numSides > ec.numBrushSides)
+        return qfalse;
+    for (i = 0; i < brush->numSides; i++) {
+        int pn = ec.sides[brush->firstSide + i].planeNum;
+        if (pn < 0 || pn >= ec.w->numplanes)
+            return qfalse;
+    }
+    return qtrue;
+}
+
+/*
+=============================================================================
 point queries
 =============================================================================
 */
 
 static qboolean EC_PointInSolid(const vec3_t p) {
-    int num = 0, i, j;
+    int num = 0, i, j, steps;
 
     if (!ec.numNodes)
         return qfalse;
 
-    while (num >= 0) {
-        const dnode_t* node = &ec.nodes[num];
+    // nodes were validated in EC_ValidNodes; the step cap only guards against cycles
+    for (steps = 0; num >= 0; steps++) {
+        const dnode_t* node;
+        if (steps > ec.numNodes)
+            return qfalse;
+        node = &ec.nodes[num];
         const cplane_t* plane = &ec.w->planes[node->planeNum];
         float d = DotProduct(p, plane->normal) - plane->dist;
 
@@ -502,6 +562,9 @@ static qboolean EC_PointInSolid(const vec3_t p) {
 
     num = -1 - num;
     if (num < 0 || num >= ec.numLeafs)
+        return qfalse;
+    if (ec.leafs[num].firstLeafBrush < 0 || ec.leafs[num].numLeafBrushes < 0 ||
+        (long long)ec.leafs[num].firstLeafBrush + ec.leafs[num].numLeafBrushes > ec.numLeafBrushes)
         return qfalse;
 
     for (i = 0; i < ec.leafs[num].numLeafBrushes; i++) {
@@ -621,8 +684,16 @@ step 1: windings, candidate surfaces
 static void EC_BuildSides(void) {
     int b, i, j, k;
 
-    ec.bsides = malloc(sizeof(*ec.bsides) * (ec.numBSides + 1));
-    Com_Memset(ec.bsides, 0, sizeof(*ec.bsides) * (ec.numBSides + 1));
+    ec.bsides = calloc(ec.numBSides + 1, sizeof(*ec.bsides));
+    if (!ec.bsides) {
+        // out of memory: chip nothing
+        ec.numBSides = 0;
+        for (b = 0; b < ec.numBrushes; b++) {
+            ec.brushFirstSide[b] = -1;
+            ec.brushSolid[b] = 0;
+        }
+        return;
+    }
 
     for (b = 0; b < ec.numBrushes; b++) {
         const dbrush_t* brush = &ec.brushes[b];
@@ -2323,10 +2394,11 @@ void RB_EdgeChipDraw(void) {
         R_BindVao(prev);
 }
 
-void R_EdgeChipWorld(world_t* w, const byte* fileBase, const dheader_t* header) {
+void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheader_t* header) {
     const dmodel_t* model;
     int startTime, i, b, e, s, numChipped = 0, addedTris = 0, origTris = 0;
-    int numSides = 0;
+    long long numSides = 0;
+    int numModels;
 
     ec_vao = NULL;
     if (!r_edgeChip->integer)
@@ -2340,24 +2412,34 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, const dheader_t* header) 
     ec.level = r_edgeChip->integer;
     ec.depthScale = Com_Clamp(0.25f, 3.0f, r_edgeChipDepth->value);
 
-    if (header->lumps[LUMP_MODELS].filelen < (int)sizeof(dmodel_t))
+    if (!EC_Lump(header, fileLen, LUMP_MODELS, sizeof(dmodel_t), &numModels) || numModels < 1 ||
+        !EC_Lump(header, fileLen, LUMP_BRUSHES, sizeof(dbrush_t), &ec.numBrushes) ||
+        !EC_Lump(header, fileLen, LUMP_BRUSHSIDES, sizeof(dbrushside_t), &ec.numBrushSides) ||
+        !EC_Lump(header, fileLen, LUMP_NODES, sizeof(dnode_t), &ec.numNodes) ||
+        !EC_Lump(header, fileLen, LUMP_LEAFS, sizeof(dleaf_t), &ec.numLeafs) ||
+        !EC_Lump(header, fileLen, LUMP_LEAFBRUSHES, sizeof(int), &ec.numLeafBrushes)) {
+        ri.Printf(PRINT_WARNING, "edge chips: bad map lumps, skipped\n");
         return;
+    }
     model = (const dmodel_t*)(fileBase + header->lumps[LUMP_MODELS].fileofs);
-
     ec.brushes = (const dbrush_t*)(fileBase + header->lumps[LUMP_BRUSHES].fileofs);
-    ec.numBrushes = header->lumps[LUMP_BRUSHES].filelen / sizeof(dbrush_t);
     ec.sides = (const dbrushside_t*)(fileBase + header->lumps[LUMP_BRUSHSIDES].fileofs);
     ec.nodes = (const dnode_t*)(fileBase + header->lumps[LUMP_NODES].fileofs);
-    ec.numNodes = header->lumps[LUMP_NODES].filelen / sizeof(dnode_t);
     ec.leafs = (const dleaf_t*)(fileBase + header->lumps[LUMP_LEAFS].fileofs);
-    ec.numLeafs = header->lumps[LUMP_LEAFS].filelen / sizeof(dleaf_t);
     ec.leafBrushes = (const int*)(fileBase + header->lumps[LUMP_LEAFBRUSHES].fileofs);
-    ec.numLeafBrushes = header->lumps[LUMP_LEAFBRUSHES].filelen / sizeof(int);
+    if (!EC_ValidNodes()) {
+        ri.Printf(PRINT_WARNING, "edge chips: bad map nodes, no solid tests\n");
+        ec.numNodes = 0;
+    }
 
     // solid brushes of the world model
-    ec.brushSolid = malloc(ec.numBrushes + 1);
-    Com_Memset(ec.brushSolid, 0, ec.numBrushes + 1);
+    ec.brushSolid = calloc(ec.numBrushes + 1, 1);
     ec.brushFirstSide = malloc(sizeof(int) * (ec.numBrushes + 1));
+    if (!ec.brushSolid || !ec.brushFirstSide) {
+        EC_FREE(ec.brushSolid);
+        EC_FREE(ec.brushFirstSide);
+        return;
+    }
     for (b = 0; b < ec.numBrushes; b++) {
         const dbrush_t* brush = &ec.brushes[b];
         ec.brushFirstSide[b] = -1;
@@ -2367,11 +2449,19 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, const dheader_t* header) 
             continue;
         if (!(w->shaders[brush->shaderNum].contentFlags & CONTENTS_SOLID))
             continue;
+        if (!EC_ValidBrush(brush))
+            continue;
+        if (numSides + brush->numSides > EC_MAX_TOTAL_SIDES) {
+            ri.Printf(PRINT_WARNING, "edge chips: too many brush sides, skipped\n");
+            EC_FREE(ec.brushSolid);
+            EC_FREE(ec.brushFirstSide);
+            return;
+        }
         ec.brushSolid[b] = 1;
         ec.brushFirstSide[b] = numSides;
         numSides += brush->numSides;
     }
-    ec.numBSides = numSides;
+    ec.numBSides = (int)numSides;
 
     EC_BuildSides();
     EC_FindCandidates();

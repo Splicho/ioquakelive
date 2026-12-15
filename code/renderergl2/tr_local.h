@@ -2361,7 +2361,7 @@ int RB_EdgeChipPendingIndexes(void);
 int RB_EdgeChipPendingVerts(void);
 void RB_SurfaceEdgeChip(srfEdgeChip_t* surf);
 void RB_EdgeChipDraw(void);
-void R_EdgeChipWorld(world_t* w, const byte* fileBase, const dheader_t* header);
+void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheader_t* header);
 qboolean R_EdgeChipNear(const msurface_t* surf);
 
 /* ambient occlusion (tr_ao.c) */
