@@ -52,12 +52,6 @@ uniform sampler2D u_AoMap;
 uniform vec4      u_AoParams;  // x 1 where it applies, y detail from the normal map, z 1 multiple bounces
 #endif
 
-#if defined(USE_EDGEWEAR) && defined(USE_LIGHT)
-// edge wear (tr_edgewear.c): rgb the tilt of the normal, a the light factor
-uniform sampler2D u_EdgeWearMap;
-uniform vec4      u_EdgeWearParams;  // x 1 where it applies
-#endif
-
 varying vec4      var_TexCoords;
 
 varying vec4      var_Color;
@@ -315,12 +309,6 @@ void main()
 			discard;
 	}
 
-#if defined(USE_EDGEWEAR) && defined(USE_LIGHT)
-	vec4 edgeWear = vec4(0.0, 0.0, 0.0, 1.0);
-	if (u_EdgeWearParams.x > 0.5)
-		edgeWear = texture2D(u_EdgeWearMap, gl_FragCoord.xy * r_FBufScale);
-#endif
-
 #if defined(USE_LIGHT) && !defined(USE_FAST_LIGHT)
 	L = var_LightDir.xyz;
   #if defined(USE_DELUXEMAP)
@@ -415,11 +403,6 @@ void main()
   #endif
 
 	NL = clamp(dot(N, L), 0.0, 1.0);
-  #if defined(USE_EDGEWEAR)
-	// the rounded edge: the reflections and the sun follow the tilted normal;
-	// the baked light already has its share in the light factor
-	N = normalize(N + edgeWear.rgb);
-  #endif
 	NE = clamp(dot(N, E), 0.0, 1.0);
 	H = normalize(L + E);
 	EH = clamp(dot(E, H), 0.0, 1.0);
@@ -556,10 +539,6 @@ void main()
 
 	gl_FragColor.rgb = diffuse.rgb * lightColor;
 
-#endif
-
-#if defined(USE_EDGEWEAR) && defined(USE_LIGHT)
-	gl_FragColor.rgb *= edgeWear.a;
 #endif
 
 	gl_FragColor.a = alpha;

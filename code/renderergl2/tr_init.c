@@ -1194,7 +1194,6 @@ void R_Register(void) {
     r_depthPrepass = ri.Cvar_Get("r_depthPrepass", "0", CVAR_ARCHIVE);
     r_ssao = ri.Cvar_Get("r_ssao", "0", CVAR_LATCH | CVAR_ARCHIVE);
     R_AoInit();
-    R_EdgeWearInit();
 
     r_normalMapping = ri.Cvar_Get("r_normalMapping", "0", CVAR_ARCHIVE | CVAR_LATCH);
     r_specularMapping = ri.Cvar_Get("r_specularMapping", "0", CVAR_ARCHIVE | CVAR_LATCH);
@@ -1476,7 +1475,6 @@ void R_Init(void) {
     GLSL_InitGPUShaders();
 
     R_AoStartup();
-    R_EdgeWearStartup();
 
     R_InitVaos();
 
@@ -1528,7 +1526,6 @@ void RE_Shutdown(qboolean destroyWindow) {
         R_SsrShutdown();
         R_LavaShutdown();
         R_AoShutdown();
-        R_EdgeWearShutdown();
         if (glRefConfig.framebufferObject)
             FBO_Shutdown();
         R_DeleteTextures();

@@ -931,9 +931,6 @@ const void* RB_DrawSurfs(const void* data) {
             // ambient occlusion for the main pass, main view only
             RB_AoPass(oldFbo);
 
-            // worn convex edges for the main pass, main view only
-            RB_EdgeWearPass(oldFbo);
-
             // the material pass of the screen space reflections, main view only
             RB_SsrMaterialPass(cmd->drawSurfs, cmd->numDrawSurfs, oldFbo);
         }
@@ -1005,7 +1002,6 @@ const void* RB_DrawSurfs(const void* data) {
     }
 
     RB_AoEndView();
-    RB_EdgeWearEndView();
 
     backEnd.viewParms.isMirror = qfalse;
     backEnd.viewParms.flags = 0;
@@ -1310,7 +1306,6 @@ const void* RB_PostProcess(const void* data) {
 
     // r_aoDebug: the occlusion as it is, past the exposure and tone mapping
     RB_AoDebug(srcFbo);
-    RB_EdgeWearDebug(srcFbo);
 
     // From here on the image is display-referred, which is what the passes
     // below expect: they go through an 8 bit scratch target.

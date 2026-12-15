@@ -661,8 +661,6 @@ static void ComputeFogColorMask(shaderStage_t* pStage, vec4_t fogColorMask) {
 }
 
 static void RB_SetAoParams(shaderProgram_t* sp, qboolean on);
-static qboolean RB_EdgeWearWorld(void);
-static void RB_SetEdgeWearParams(shaderProgram_t* sp, qboolean on);
 
 static void ForwardDlight(void) {
     int l;
@@ -726,8 +724,6 @@ static void ForwardDlight(void) {
 
         // a dynamic light is direct light: no ambient occlusion
         RB_SetAoParams(sp, qfalse);
-        // but the chips and the bevel are of the surface: they take it too
-        RB_SetEdgeWearParams(sp, RB_EdgeWearWorld() && tess.shader->sort <= SS_OPAQUE);
 
         GLSL_SetUniformMat4(sp, UNIFORM_MODELVIEWPROJECTIONMATRIX, glState.modelviewProjection);
         GLSL_SetUniformVec3(sp, UNIFORM_VIEWORIGIN, backEnd.viewParms.or.origin);
@@ -992,8 +988,8 @@ is ambient, the lightmap and the light grid, on opaque surfaces of the main
 view.  Dynamic lights, the sun of r_sunlightMode 2 and anything added on top
 (glows, additive passes) keep their full strength.
 */
-static qboolean RB_BakedLightStage(const shaderCommands_t* input, const shaderStage_t* pStage) {
-    if (backEnd.depthFill || input->shader->sort > SS_OPAQUE || r_lightmap->integer)
+static qboolean RB_AoStage(const shaderCommands_t* input, const shaderStage_t* pStage) {
+    if (!R_AoActive() || backEnd.depthFill || input->shader->sort > SS_OPAQUE || r_lightmap->integer)
         return qfalse;
     // the view weapon is drawn squashed into the near depth range
     if (backEnd.currentEntity && (backEnd.currentEntity->e.renderfx & RF_DEPTHHACK))
@@ -1014,38 +1010,6 @@ static qboolean RB_BakedLightStage(const shaderCommands_t* input, const shaderSt
         default:
             return qfalse;
     }
-}
-
-static qboolean RB_AoStage(const shaderCommands_t* input, const shaderStage_t* pStage) {
-    return R_AoActive() && RB_BakedLightStage(input, pStage);
-}
-
-/*
-Whether the edge wear (tr_edgewear.c) goes on this stage: the same lit
-stages as the ambient occlusion, of the world only (not the models, not the
-moving brush models, whose normals are their own).
-*/
-static qboolean RB_EdgeWearWorld(void) {
-    return R_EdgeWearActive() && (!backEnd.currentEntity || backEnd.currentEntity == &tr.worldEntity);
-}
-
-static qboolean RB_EdgeWearStage(const shaderCommands_t* input, const shaderStage_t* pStage) {
-    return RB_EdgeWearWorld() && RB_BakedLightStage(input, pStage);
-}
-
-static void RB_SetEdgeWearParams(shaderProgram_t* sp, qboolean on) {
-    vec4_t params;
-
-    // by how the programs were built, not by the cvar now: turned off in
-    // game, they must still be told to stop reading it
-    if (!R_EdgeWearCompiled())
-        return;
-    VectorSet4(params, 0.0f, 0.0f, 0.0f, 0.0f);
-    if (on) {
-        RB_EdgeWearBindResult();
-        params[0] = 1.0f;
-    }
-    GLSL_SetUniformVec4(sp, UNIFORM_EDGEWEARPARAMS, params);
 }
 
 static void RB_SetAoParams(shaderProgram_t* sp, qboolean on) {
@@ -1164,10 +1128,8 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
 
         GLSL_BindProgram(sp);
 
-        if (!backEnd.depthFill) {
+        if (!backEnd.depthFill)
             RB_SetAoParams(sp, RB_AoStage(input, pStage));
-            RB_SetEdgeWearParams(sp, RB_EdgeWearStage(input, pStage));
-        }
 
         GLSL_SetUniformMat4(sp, UNIFORM_MODELVIEWPROJECTIONMATRIX, glState.modelviewProjection);
         GLSL_SetUniformVec3(sp, UNIFORM_VIEWORIGIN, backEnd.viewParms.or.origin);
