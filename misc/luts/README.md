@@ -30,6 +30,7 @@ Shipped looks (in `pak01.pk3`, folder `luts/`):
 |-----------------|------|
 | `filmic`        | Subtle film: gentle S curve, soft highlights, a little warmth. A safe default. |
 | `quake`         | Tuned for Quake Live maps: richer rust and brown, cooler grey stone, more depth. |
+| `natural`       | Photographic: neutral balance, gentle filmic toe and shoulder, highlights that lose colour near white (like ACES), the most saturated colours eased a little. Only scales colours or moves them towards their grey, so no hue shifts (skin and blood keep theirs). |
 | `teal_orange`   | Blockbuster: warm skin, fire and rust; teal shadows and walls. |
 | `steel`         | Cold blue steel: cool, less colour, firm contrast. |
 | `golden`        | Warm golden hour: amber highlights, soft contrast. |
