@@ -2098,19 +2098,23 @@ static void CG_GoreFluidBurst(const vec3_t origin, const vec3_t gibDir, float k,
     }
 }
 
-static void CG_GoreExplodeParts(const vec3_t bodyOrigin, const vec3_t dir, goreCause_t cause, qboolean metal);
+static void CG_GoreExplodeParts(const vec3_t bodyOrigin, const vec3_t dir, goreCause_t cause, qboolean metal,
+                                float death);
 
 /* cg_goreStats counts the CPU time of a burst too. */
 static void CG_GoreExplode(const vec3_t bodyOrigin, const vec3_t dir, goreCause_t cause, qboolean metal) {
     double t0 = cg_goreStats.integer ? CG_GoreMicroseconds() : 0.0;
 
-    CG_GoreExplodeParts(bodyOrigin, dir, cause, metal);
+    CG_GoreExplodeParts(bodyOrigin, dir, cause, metal, 0.0f);
     if (cg_goreStats.integer) {
         CG_GoreStatsBurst(CG_GoreMicroseconds() - t0);
     }
 }
 
-static void CG_GoreExplodeParts(const vec3_t bodyOrigin, const vec3_t dir, goreCause_t cause, qboolean metal) {
+/* death > 0: a body that is not gibbed bleeds out (cg_goreDeath): that much
+   of a gib's blood, no chunks */
+static void CG_GoreExplodeParts(const vec3_t bodyOrigin, const vec3_t dir, goreCause_t cause, qboolean metal,
+                                float death) {
     vec3_t origin, gibDir, vel, end;
     float k, cone, speed, light, level;
     qhandle_t parts[10];
@@ -2126,6 +2130,10 @@ static void CG_GoreExplodeParts(const vec3_t bodyOrigin, const vec3_t dir, goreC
         case GORE_CAUSE_SPLASH: k = 0.75f; cone = 0.9f; speed = 340.0f; break;
         case GORE_CAUSE_RAIL: k = 0.55f; cone = 0.3f; speed = 520.0f; break;
         default: k = 0.7f; cone = 0.8f; speed = 360.0f; break;
+    }
+    if (death > 0.0f) {
+        k *= death;
+        speed *= 0.7f;
     }
 
     VectorCopy(bodyOrigin, origin);
@@ -2182,6 +2190,10 @@ static void CG_GoreExplodeParts(const vec3_t bodyOrigin, const vec3_t dir, goreC
         CG_GoreFluidBurst(origin, gibDir, k, level, cone, speed, light, metal, trace.fraction < 1.0f && !trace.startsolid ? trace.endpos : NULL);
     }
 
+    if (death > 0.0f) {
+        return;
+    }
+
     /* chunks */
     numParts = 0;
     if (metal) {
@@ -2234,6 +2246,164 @@ qboolean CG_GoreGibPlayer(centity_t* cent, const vec3_t dir) {
     clientNum = cent->currentState.clientNum;
     CG_GoreExplode(cent->lerpOrigin, dir, CG_GoreCause(clientNum), CG_GoreIsRobot(clientNum));
     return qtrue;
+}
+
+/*
+cg_goreDeath <amount>: a player killed without being gibbed (EV_DEATH1-3)
+bleeds out too: the spray, mist, staining drops, streams and pool of a gib,
+`amount` of its blood (0.6 looks right; 1 is as much as a gib), thrown along
+the blow (the body's knockback) a little slower, and no chunks. Most Quake
+Live kills do not gib, so with this off (0, the default) a demo shows little
+more than the hit splashes.
+*/
+void CG_GoreDeathBleed(centity_t* cent) {
+    vec3_t dir;
+    float amount = cg_goreDeath.value;
+    int clientNum = cent->currentState.clientNum;
+
+    if (amount <= 0.0f || !CG_GoreActive() || clientNum < 0 || clientNum >= MAX_CLIENTS) {
+        return;
+    }
+    if (amount > 1.5f) {
+        amount = 1.5f;
+    }
+    if (CG_GoreIsRobot(clientNum)) {
+        return;
+    }
+    // the knockback of the killing blow, lifted a little; straight up when still
+    VectorCopy(cent->currentState.pos.trDelta, dir);
+    if (VectorNormalize(dir) < 60.0f) {
+        VectorSet(dir, 0, 0, 1);
+    } else {
+        dir[2] += 0.5f;
+    }
+    CG_GoreExplodeParts(cent->lerpOrigin, dir, CG_GoreCause(clientNum), qfalse, amount);
+}
+
+/*
+cg_goreForceGib (demo playback only): 1 gibs every kill made by the demo
+player, 2 every death. Most Quake Live kills do not gib (the server gibs
+only a body under -40 health), so the death event (EV_DEATH1-3) gets the gib
+burst at the body, thrown along the blow, and the body is hidden until the
+player respawns: the client entity while it is dead, and the body queue copy
+left where it lay. A death that the demo gibs itself never sends EV_DEATHx,
+and an EV_GIB_PLAYER for a body already blown apart here is skipped, so
+nothing bursts twice.
+*/
+#define FORCEGIB_TRAIL 4 /* where the last few forced corpses lay */
+
+typedef struct {
+    qboolean dead;                   /* the client entity is a hidden corpse */
+    int numSpots;
+    vec3_t spots[FORCEGIB_TRAIL];    /* newest last; the live one follows the corpse */
+} forceGib_t;
+
+static forceGib_t forceGib[MAX_CLIENTS];
+
+void CG_GoreForceGibReset(void) {
+    memset(forceGib, 0, sizeof(forceGib));
+}
+
+static qboolean CG_GoreForceGibOn(void) {
+    return cg.demoPlayback && cg_goreForceGib.integer > 0;
+}
+
+/* The killer of `clientNum` from the obituary in this snapshot, or -1. */
+static int CG_GoreKiller(int clientNum) {
+    int i;
+
+    for (i = 0; cg.snap && i < cg.snap->numEntities; i++) {
+        const entityState_t* es = &cg.snap->entities[i];
+
+        if (es->eType == ET_EVENTS + EV_OBITUARY && es->otherEntityNum == clientNum) {
+            return es->otherEntityNum2;
+        }
+    }
+    return -1;
+}
+
+/*
+At a death event: gib the body when cg_goreForceGib wants it (and burst is
+set: a death a seek ran past only hides the body). Returns whether it did.
+*/
+qboolean CG_GoreForceGib(centity_t* cent, qboolean burst) {
+    int clientNum = cent->currentState.number;
+    forceGib_t* fg;
+    vec3_t dir;
+    int killer;
+
+    if (!CG_GoreForceGibOn() || clientNum < 0 || clientNum >= MAX_CLIENTS || !cg.snap) {
+        return qfalse;
+    }
+    fg = &forceGib[clientNum];
+    killer = CG_GoreKiller(clientNum);
+    if (cg_goreForceGib.integer == 1 && (killer != cg.snap->ps.clientNum || killer == clientNum)) {
+        fg->dead = qfalse;
+        return qfalse;
+    }
+
+    if (fg->numSpots == FORCEGIB_TRAIL) {
+        memmove(fg->spots[0], fg->spots[1], sizeof(fg->spots[0]) * (FORCEGIB_TRAIL - 1));
+        fg->numSpots--;
+    }
+    VectorCopy(cent->lerpOrigin, fg->spots[fg->numSpots]);
+    fg->numSpots++;
+    fg->dead = qtrue;
+    if (!burst) {
+        return qtrue;
+    }
+
+    /* the knockback of the killing blow; else away from the killer; else up */
+    VectorCopy(cent->currentState.pos.trDelta, dir);
+    if (VectorNormalize(dir) < 60.0f) {
+        if (killer >= 0 && killer < MAX_CLIENTS && killer != clientNum && cg_entities[killer].currentValid) {
+            VectorSubtract(cent->lerpOrigin, cg_entities[killer].lerpOrigin, dir);
+            dir[2] = 0.0f;
+            VectorNormalize(dir);
+        } else {
+            VectorClear(dir);
+        }
+    }
+    dir[2] += 0.6f;
+    CG_GibBurst(cent, dir);
+    return qtrue;
+}
+
+/* Whether this player body was blown apart by cg_goreForceGib (draw nothing). */
+qboolean CG_GoreForceGibbed(const centity_t* cent) {
+    const entityState_t* es = &cent->currentState;
+    forceGib_t* fg;
+    int i;
+
+    if (!CG_GoreForceGibOn() || es->clientNum < 0 || es->clientNum >= MAX_CLIENTS) {
+        return qfalse;
+    }
+    fg = &forceGib[es->clientNum];
+    if (!fg->numSpots) {
+        return qfalse;
+    }
+    if (es->number == es->clientNum) {
+        /* the client entity: hidden until it is seen alive again */
+        if (!(es->eFlags & EF_DEAD)) {
+            fg->dead = qfalse;
+            return qfalse;
+        }
+        if (!fg->dead) {
+            return qfalse;
+        }
+        VectorCopy(cent->lerpOrigin, fg->spots[fg->numSpots - 1]);
+        return qtrue;
+    }
+    /* a body queue copy: where one of the forced corpses came to rest */
+    if (!(es->eFlags & EF_DEAD)) {
+        return qfalse;
+    }
+    for (i = 0; i < fg->numSpots; i++) {
+        if (Distance(cent->lerpOrigin, fg->spots[i]) < 64.0f) {
+            return qtrue;
+        }
+    }
+    return qfalse;
 }
 
 /*

@@ -762,6 +762,7 @@ typedef struct {
     int soundBufferDelay[MAX_SOUNDBUFFER];
     qboolean soundBufferLocked;
     qboolean seeking;
+    qboolean seekStep;   // inside CG_DemoSeekStep: no event is played
     int joinMenuCloseTime;
 
     int voiceChatTime;
@@ -1756,6 +1757,8 @@ extern vmCvar_t cg_goreMaxStains;
 extern vmCvar_t cg_goreStainLayer;
 extern vmCvar_t cg_goreDropLife;
 extern vmCvar_t cg_goreAmount;
+extern vmCvar_t cg_goreDeath;
+extern vmCvar_t cg_goreForceGib;
 extern vmCvar_t cg_goreLodNear;
 extern vmCvar_t cg_goreLodFar;
 extern vmCvar_t cg_goreStats;
@@ -2279,6 +2282,11 @@ qboolean CG_Q3GibsEnabled(void);
 void CG_RegisterGore(void);
 qboolean CG_GoreActive(void);
 qboolean CG_GoreGibPlayer(centity_t* cent, const vec3_t dir);
+void CG_GoreDeathBleed(centity_t* cent);
+qboolean CG_GoreForceGib(centity_t* cent, qboolean burst);
+qboolean CG_GoreForceGibbed(const centity_t* cent);
+void CG_GoreForceGibReset(void);
+void CG_GibBurst(centity_t* cent, const vec3_t dir);
 void CG_GoreTest_f(void);
 void CG_GoreSpray_f(void);
 void CG_GoreDrop(const vec3_t origin, const vec3_t velocity, float radius, float light, int startTime);
@@ -2385,6 +2393,9 @@ localEntity_t* CG_MakeExplosion(vec3_t origin, vec3_t dir, qhandle_t hModel, qha
 
 void CG_ProcessSnapshots(void);
 void CG_DemoRewind(int snapshotNum, int serverCommandSequence);
+void CG_DemoSeekStep(int serverTime);
+void CG_DemoState_f(void);
+qboolean CG_PlayerUsesEnemyColors(int clientNum);
 
 void CG_LoadingString(const char* s);
 void CG_LoadingItem(int itemNum);

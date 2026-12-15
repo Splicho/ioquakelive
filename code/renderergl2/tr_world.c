@@ -255,6 +255,7 @@ static void R_AddWorldSurface(msurface_t* surf, int dlightBits, int pshadowBits)
         ((srfEdgeChip_t*)surf->chipData)->dlightBits = ((srfBspSurface_t*)surf->data)->dlightBits;
         ((srfEdgeChip_t*)surf->chipData)->pshadowBits = ((srfBspSurface_t*)surf->data)->pshadowBits;
         R_AddDrawSurf(surf->chipData, surf->shader, surf->fogIndex, dlightBits, pshadowBits, surf->cubemapIndex);
+        R_EdgeChipDrawn(surf);
         return;
     }
 
@@ -659,6 +660,7 @@ void R_AddWorldSurfaces(void) {
 
         tr.refdef.dlightMask = 0;
 
+        R_EdgeChipBeginView();
         for (i = 0; i < tr.world->numWorldSurfaces; i++) {
             if (tr.world->surfacesViewCount[i] != tr.viewCount)
                 continue;
@@ -666,6 +668,8 @@ void R_AddWorldSurfaces(void) {
             R_AddWorldSurface(tr.world->surfaces + i, tr.world->surfacesDlightBits[i], tr.world->surfacesPshadowBits[i]);
             tr.refdef.dlightMask |= tr.world->surfacesDlightBits[i];
         }
+        // the chamfers of chipped edges whose other face is culled or plain (r_edgeChip)
+        R_EdgeChipEndView();
 
         tr.refdef.dlightMask = ~tr.refdef.dlightMask;
     }

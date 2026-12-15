@@ -192,6 +192,7 @@ cvar_t* r_showsky;
 cvar_t* r_shownormals;
 cvar_t* r_finish;
 cvar_t* r_maxQueuedFrames;
+cvar_t* r_videoReadbackBuffers;
 cvar_t* r_clear;
 cvar_t* r_swapInterval;
 cvar_t* r_textureMode;
@@ -844,18 +845,198 @@ void R_ExportCubemaps_f(void) {
     R_ExportCubemaps();
 }
 
-const void* RB_TakeVideoFrameCmd(const void* data) {
-    const videoFrameCommand_t* cmd;
+/*
+Video readback. A frame for an encoder (RE_CaptureVideoFrame) is read with
+glReadPixels, either straight into the client's buffer (synchronous: the CPU
+waits for the GPU to finish the frame) or, with r_videoReadbackBuffers 2 or
+more, into a ring of pixel pack buffers that is mapped and handed to the
+client r_videoReadbackBuffers - 1 frames later, when the GPU is long done.
+Frames keep their order; RE_FlushVideoFrames hands over the ones in flight.
+
+Layouts: VIDEOFRAME_BGR are the AVI rows TakeVideoFrame always wrote (desktop
+GL packs BGR itself). VIDEOFRAME_I420 is made on the GPU from the colour
+corrected frame (RB_VideoYuvConvert, half the bytes to read back and no
+colour conversion left for the encoder), or on the CPU from BGR rows when the
+frame is not in screenScratchFbo; both use the integer arithmetic of ffmpeg's
+swscale, so the encoder gets the bytes the old BGR path made it compute.
+*/
+#define MAX_VIDEO_READBACK 4
+
+typedef struct {
+    GLuint pbo;
+    int pboSize;
+    int width, height;
+    int format;          /* the layout the client asked for */
+    qboolean yuv;        /* holds I420 made on the GPU; else BGR rows */
+    qboolean gamma;      /* the BGR rows still need R_GammaCorrect */
+    byte* captureBuffer; /* the client's buffers for this frame */
+    byte* encodeBuffer;
+} videoReadback_t;
+
+static videoReadback_t videoRing[MAX_VIDEO_READBACK];
+static int videoRingHead, videoRingCount;
+static qboolean videoDelivering;
+
+static int R_VideoBgrStride(int width) {
+    return PAD(width * 3, AVI_LINE_PADDING);
+}
+
+static int R_VideoI420Size(int width, int height) {
+    return width * height + 2 * (width / 2) * (height / 2);
+}
+
+/* bottom-up BGR rows to top-down I420, as RB_VideoYuvConvert does on the GPU */
+static void R_VideoBgrToI420(const byte* bgr, int stride, int width, int height, byte* out) {
+    byte* yPlane = out;
+    byte* uPlane = out + width * height;
+    byte* vPlane = uPlane + (width / 2) * (height / 2);
+    int x, y;
+
+    for (y = 0; y < height; y++) {
+        const byte* in = bgr + (height - 1 - y) * stride;
+        byte* o = yPlane + y * width;
+
+        for (x = 0; x < width; x++, in += 3) {
+            o[x] = (byte)(((VIDEO_KY_R * in[2] + VIDEO_KY_G * in[1] + VIDEO_KY_B * in[0]) >> 15) + 16);
+        }
+    }
+    for (y = 0; y < height / 2; y++) {
+        const byte* r0 = bgr + (height - 1 - 2 * y) * stride;
+        const byte* r1 = bgr + (height - 2 - 2 * y) * stride;
+        byte* u = uPlane + y * (width / 2);
+        byte* v = vPlane + y * (width / 2);
+
+        for (x = 0; x < width / 2; x++, r0 += 6, r1 += 6) {
+            int b = (r0[0] + r0[3] + r1[0] + r1[3]) >> 2;
+            int g = (r0[1] + r0[4] + r1[1] + r1[4]) >> 2;
+            int r = (r0[2] + r0[5] + r1[2] + r1[5]) >> 2;
+
+            u[x] = (byte)((VIDEO_KU_R * r + VIDEO_KU_G * g + VIDEO_KU_B * b + (128 << 15)) >> 15);
+            v[x] = (byte)((VIDEO_KV_R * r + VIDEO_KV_G * g + VIDEO_KV_B * b + (128 << 15)) >> 15);
+        }
+    }
+}
+
+/* hand one frame read back into data (client memory or a mapped pixel buffer) to the client */
+static void RB_VideoDeliver(const videoReadback_t* f, byte* data) {
+    int stride = R_VideoBgrStride(f->width);
+    int bgrSize = stride * f->height;
+    int pad = stride - f->width * 3;
+
+    if (f->yuv) {
+        ri.CL_WriteAVIVideoFrame(data, R_VideoI420Size(f->width, f->height));
+        return;
+    }
+    if (f->gamma || (pad && f->format == VIDEOFRAME_BGR)) {
+        byte* buf = f->format == VIDEOFRAME_BGR ? f->encodeBuffer : f->captureBuffer;
+        int y;
+
+        if (data != buf) {
+            Com_Memcpy(buf, data, bgrSize);
+            data = buf;
+        }
+        if (f->gamma) {
+            R_GammaCorrect(data, bgrSize);
+        }
+        /* the gamma table must not touch the row padding */
+        for (y = 0; pad && f->format == VIDEOFRAME_BGR && y < f->height; y++) {
+            Com_Memset(data + y * stride + f->width * 3, 0, pad);
+        }
+    }
+    if (f->format == VIDEOFRAME_BGR) {
+        ri.CL_WriteAVIVideoFrame(data, bgrSize);
+        return;
+    }
+    R_VideoBgrToI420(data, stride, f->width, f->height, f->encodeBuffer);
+    ri.CL_WriteAVIVideoFrame(f->encodeBuffer, R_VideoI420Size(f->width, f->height));
+}
+
+static int RB_VideoFrameBytes(const videoReadback_t* f) {
+    return f->yuv ? R_VideoI420Size(f->width, f->height) : R_VideoBgrStride(f->width) * f->height;
+}
+
+/* map the oldest frame of the ring (waits for the GPU if it is not done yet) and hand it over */
+static void RB_VideoDeliverOldest(void) {
+    videoReadback_t* f = &videoRing[videoRingHead];
+    byte* data;
+
+    qglBindBuffer(GL_PIXEL_PACK_BUFFER, f->pbo);
+    data = qglMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, RB_VideoFrameBytes(f), GL_MAP_READ_BIT);
+    if (data) {
+        videoDelivering = qtrue;
+        RB_VideoDeliver(f, data);
+        videoDelivering = qfalse;
+        qglUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+    } else {
+        ri.Printf(PRINT_WARNING, "video capture: could not map a readback buffer, frame lost\n");
+    }
+    qglBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    videoRingHead = (videoRingHead + 1) % MAX_VIDEO_READBACK;
+    videoRingCount--;
+}
+
+static void RB_VideoDeliverAll(void) {
+    if (videoDelivering) {
+        return;
+    }
+    while (videoRingCount > 0) {
+        RB_VideoDeliverOldest();
+    }
+}
+
+/* the ring slot for the next frame, with a pixel buffer of at least size bytes; NULL without pixel buffers */
+static videoReadback_t* RB_VideoRingSlot(int size) {
+    videoReadback_t* f;
+
+    if (!qglMapBufferRange || !qglUnmapBuffer || qglesMajorVersion >= 1) {
+        return NULL;
+    }
+    if (videoRingCount == MAX_VIDEO_READBACK) {
+        RB_VideoDeliverOldest();
+    }
+    f = &videoRing[(videoRingHead + videoRingCount) % MAX_VIDEO_READBACK];
+    if (!f->pbo) {
+        qglGenBuffers(1, &f->pbo);
+        f->pboSize = 0;
+    }
+    if (f->pboSize < size) {
+        qglBindBuffer(GL_PIXEL_PACK_BUFFER, f->pbo);
+        qglBufferData(GL_PIXEL_PACK_BUFFER, size, NULL, GL_STREAM_READ);
+        qglBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        f->pboSize = size;
+    }
+    return f;
+}
+
+/* hands over the frames in flight and frees the pixel buffers */
+void R_VideoReadbackShutdown(void) {
+    int i;
+
+    RB_VideoDeliverAll();
+    for (i = 0; i < MAX_VIDEO_READBACK; i++) {
+        if (videoRing[i].pbo) {
+            qglDeleteBuffers(1, &videoRing[i].pbo);
+        }
+        Com_Memset(&videoRing[i], 0, sizeof(videoRing[i]));
+    }
+    videoRingHead = videoRingCount = 0;
+}
+
+void RE_FlushVideoFrames(void) {
+    if (!tr.registered || videoDelivering) {
+        return;
+    }
+    R_IssuePendingRenderCommands();
+    R_VideoReadbackShutdown();
+}
+
+/* motion JPEG and OpenGL ES: read RGB(A), then swizzle or compress on the CPU */
+static void RB_TakeVideoFrameSwizzle(const videoFrameCommand_t* cmd) {
     byte* cBuf;
     size_t memcount, bytesPerPixel, linelen, avilinelen;
     int padwidth, avipadwidth, padlen, avipadlen;
     int yin, xin, xout;
     GLint packAlign, format;
-
-    if (tess.numIndexes)
-        RB_EndSurface();
-
-    cmd = (const videoFrameCommand_t*)data;
 
     if (qglesMajorVersion >= 1) {
         format = GL_RGBA;
@@ -944,7 +1125,104 @@ const void* RB_TakeVideoFrameCmd(const void* data) {
             srcptr += padlen;
         }
 
+        if (cmd->format == VIDEOFRAME_I420) {
+            /* the RGBA rows are used up: the capture buffer takes the converted frame */
+            R_VideoBgrToI420(cmd->encodeBuffer, avipadwidth, cmd->width, cmd->height, cmd->captureBuffer);
+            ri.CL_WriteAVIVideoFrame(cmd->captureBuffer, R_VideoI420Size(cmd->width, cmd->height));
+            return;
+        }
         ri.CL_WriteAVIVideoFrame(cmd->encodeBuffer, avipadwidth * cmd->height);
+    }
+}
+
+const void* RB_TakeVideoFrameCmd(const void* data) {
+    const videoFrameCommand_t* cmd = (const videoFrameCommand_t*)data;
+    videoReadback_t frame, *slot = NULL;
+    FBO_t* oldFbo;
+    qboolean bound, scratch;
+    GLint packAlign;
+    byte* dst;
+
+    if (tess.numIndexes)
+        RB_EndSurface();
+
+    if (cmd->motionJpeg || qglesMajorVersion >= 1) {
+        RB_VideoDeliverAll();
+        RB_TakeVideoFrameSwizzle(cmd);
+        return (const void*)(cmd + 1);
+    }
+
+    Com_Memset(&frame, 0, sizeof(frame));
+    frame.width = cmd->width;
+    frame.height = cmd->height;
+    frame.format = cmd->format;
+    frame.captureBuffer = cmd->captureBuffer;
+    frame.encodeBuffer = cmd->encodeBuffer;
+
+    if (backEnd.videoAccumReady) {
+        /* the motion blurred frame RB_AccumulateVideoFrameCmd left */
+        oldFbo = glState.currentFBO;
+        FBO_Bind(tr.screenScratchFbo);
+        bound = qtrue;
+        backEnd.videoAccumReady = qfalse;
+    } else {
+        oldFbo = RB_BindCaptureFbo(&bound);
+    }
+    scratch = bound;
+
+    /* I420 on the GPU when the frame is in screenScratchFbo (leaves the packed frame bound) */
+    frame.yuv = (cmd->format == VIDEOFRAME_I420 && scratch && RB_VideoYuvConvert(cmd->width, cmd->height)) ? qtrue : qfalse;
+    if (frame.yuv) {
+        bound = qtrue;
+    } else {
+        frame.gamma = R_CaptureGammaCorrect();
+    }
+
+    if (cmd->async) {
+        slot = RB_VideoRingSlot(RB_VideoFrameBytes(&frame));
+    }
+    if (!slot) {
+        /* synchronous: frames still in the ring go first */
+        RB_VideoDeliverAll();
+    }
+
+    if (slot) {
+        qglBindBuffer(GL_PIXEL_PACK_BUFFER, slot->pbo);
+        dst = NULL; /* offset 0 into the pixel buffer */
+    } else if (frame.yuv || cmd->format == VIDEOFRAME_BGR) {
+        dst = cmd->encodeBuffer;
+    } else {
+        dst = cmd->captureBuffer; /* BGR rows the CPU converts into encodeBuffer */
+    }
+
+    qglGetIntegerv(GL_PACK_ALIGNMENT, &packAlign);
+    qglPixelStorei(GL_PACK_ALIGNMENT, AVI_LINE_PADDING);
+    if (frame.yuv) {
+        /* four I420 bytes per texel: rows are width bytes long */
+        qglReadPixels(0, 0, cmd->width / 4, cmd->height * 3 / 2, GL_RGBA, GL_UNSIGNED_BYTE, dst);
+    } else {
+        /* desktop GL packs BGR rows itself, padded the way AVI wants them */
+        qglReadPixels(0, 0, cmd->width, cmd->height, GL_BGR, GL_UNSIGNED_BYTE, dst);
+    }
+    qglPixelStorei(GL_PACK_ALIGNMENT, packAlign);
+
+    if (bound)
+        FBO_Bind(oldFbo);
+
+    if (!slot) {
+        RB_VideoDeliver(&frame, dst);
+        return (const void*)(cmd + 1);
+    }
+
+    qglBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    frame.pbo = slot->pbo;
+    frame.pboSize = slot->pboSize;
+    *slot = frame;
+    videoRingCount++;
+
+    /* hand over what is older than the ring depth asked for */
+    while (videoRingCount >= (int)Com_Clamp(2, MAX_VIDEO_READBACK, r_videoReadbackBuffers->integer)) {
+        RB_VideoDeliverOldest();
     }
 
     return (const void*)(cmd + 1);
@@ -1281,6 +1559,9 @@ void R_Register(void) {
     r_dlightBacks = ri.Cvar_Get("r_dlightBacks", "1", CVAR_ARCHIVE);
     r_finish = ri.Cvar_Get("r_finish", "0", CVAR_ARCHIVE);
     r_maxQueuedFrames = ri.Cvar_Get("r_maxQueuedFrames", "0", CVAR_ARCHIVE);
+    /* video capture: frames read back through a ring of this many pixel buffers (0, 1: wait for each frame) */
+    r_videoReadbackBuffers = ri.Cvar_Get("r_videoReadbackBuffers", "3", 0);
+    ri.Cvar_CheckRange(r_videoReadbackBuffers, 0, 4, qtrue);
     r_textureMode = ri.Cvar_Get("r_textureMode", "GL_LINEAR_MIPMAP_LINEAR", CVAR_ARCHIVE | CVAR_USERSAVE);
 #ifdef __EMSCRIPTEN__
     r_swapInterval = ri.Cvar_Get("r_swapInterval", "1",
@@ -1520,6 +1801,8 @@ void RE_Shutdown(qboolean destroyWindow) {
     ri.Cmd_RemoveCommand("screenshotJPEG");
     ri.Cmd_RemoveCommand("screenshotPNG");
     ri.Cmd_RemoveCommand("gfxinfo");
+    ri.Cmd_RemoveCommand("edgechip_sweep");
+    ri.Cmd_RemoveCommand("edgechip_view");
     ri.Cmd_RemoveCommand("minimize");
     ri.Cmd_RemoveCommand("gfxmeminfo");
     ri.Cmd_RemoveCommand("exportCubemaps");
@@ -1528,6 +1811,7 @@ void RE_Shutdown(qboolean destroyWindow) {
 
     if (tr.registered) {
         R_IssuePendingRenderCommands();
+        R_VideoReadbackShutdown();
         R_FluidShutdown();
         R_SmokeShutdown();
         R_MarkShutdown();
@@ -1655,6 +1939,8 @@ refexport_t* GetRefAPI(int apiVersion, refimport_t* rimp) {
 
     re.TakeVideoFrame = RE_TakeVideoFrame;
     re.AccumulateVideoFrame = RE_AccumulateVideoFrame;
+    re.CaptureVideoFrame = RE_CaptureVideoFrame;
+    re.FlushVideoFrames = RE_FlushVideoFrames;
 
     re.BeginBloomScene = RE_BeginBloomScene;
     re.ApplyBloom = RE_ApplyBloom;

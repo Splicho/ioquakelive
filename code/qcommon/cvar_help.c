@@ -1104,6 +1104,7 @@ static const cvarHelp_t cvarHelp[] = {
     {"color2", "your second colour: it tints the rings of your rail trail"},
     {"com_crashed", "set by the game: 1 when the last run did not quit properly"},
     {"com_ignoreCrash", "1 skips the safe mode question after a run that did not quit properly"},
+    {"com_headless", "1 runs without a window for unattended renders: draws offscreen at the set size, answers dialogs on its own; Linux only, set at startup"},
     {"com_basegame", "folder the game takes its files from; read when the game starts"},
     {"com_blood", "blood effects"},
     {"com_cameraMode", "hides your player and your weapon, to film with the camera"},

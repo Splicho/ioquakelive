@@ -880,21 +880,79 @@ static void VKimp_LoadBundledLibrary(void) {
 }
 #endif
 
+/*
+Headless mode (com_headless 1): SDL's "offscreen" video driver opens an EGL
+display on the GPU itself (EGL_EXT_platform_device) and backs each window with
+a pbuffer of the window's size.  No X11 or Wayland connection is made, so
+nothing appears on the desktop, focus is never taken and swaps do not wait for
+a compositor or vsync (eglSwapBuffers is a no-op on a pbuffer).  The pbuffer is
+the default framebuffer, so the renderer, screenshots and video capture read it
+exactly as they read a window.  It is a full desktop OpenGL context (4.6 on
+NVIDIA), so compute shaders work as in a window.
+
+Only Linux has been tested (NVIDIA and Mesa ship EGL device support).  Where
+the driver or EGL is missing, or on other systems, the client says so and opens
+a normal window.
+*/
+static qboolean glimp_headless;
+
+static qboolean GLimp_InitVideo(qboolean headless) {
+    const char* driverName;
+    qboolean ok;
+
+    if (headless) {
+        SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "offscreen", SDL_HINT_OVERRIDE);
+    }
+    ok = SDL_Init(SDL_INIT_VIDEO) ? qtrue : qfalse;
+    if (headless) {
+        SDL_ResetHint(SDL_HINT_VIDEO_DRIVER);
+    }
+
+    if (!ok) {
+        ri.Printf(PRINT_ALL, "SDL_Init( SDL_INIT_VIDEO ) FAILED (%s)\n", SDL_GetError());
+        return qfalse;
+    }
+
+    glimp_headless = headless;
+    driverName = SDL_GetCurrentVideoDriver();
+    ri.Printf(PRINT_ALL, "SDL using driver \"%s\"%s\n", driverName, headless ? " (headless)" : "");
+    ri.Cvar_Set("r_sdlDriver", driverName);
+    return qtrue;
+}
+
+static qboolean GLimp_HeadlessRequested(void) {
+    if (!ri.Cvar_VariableIntegerValue("com_headless")) {
+        return qfalse;
+    }
+#if defined(__linux__)
+#ifdef USE_VULKAN_API
+    if (glimp_vulkan) {
+        ri.Printf(PRINT_ALL, S_COLOR_YELLOW "com_headless: not supported by the Vulkan renderer, opening a window\n");
+        return qfalse;
+    }
+#endif
+    return qtrue;
+#else
+    ri.Printf(PRINT_ALL, S_COLOR_YELLOW "com_headless: only supported on Linux, opening a window\n");
+    return qfalse;
+#endif
+}
+
 static qboolean GLimp_StartDriverAndSetMode(int mode, int fullscreen, qboolean noborder, qboolean gl3Core) {
     rserr_t err;
 
     if (!SDL_WasInit(SDL_INIT_VIDEO)) {
-        const char* driverName;
+        qboolean headless = GLimp_HeadlessRequested();
 
-        if (!SDL_Init(SDL_INIT_VIDEO)) {
-            ri.Printf(PRINT_ALL, "SDL_Init( SDL_INIT_VIDEO ) FAILED (%s)\n", SDL_GetError());
+        if (headless && !GLimp_InitVideo(qtrue)) {
+            ri.Printf(PRINT_ALL, S_COLOR_YELLOW "com_headless: SDL offscreen video driver unavailable, opening a window\n");
+            headless = qfalse;
+        }
+        if (!headless && !GLimp_InitVideo(qfalse)) {
             return qfalse;
         }
-
-        driverName = SDL_GetCurrentVideoDriver();
-        ri.Printf(PRINT_ALL, "SDL using driver \"%s\"\n", driverName);
-        ri.Cvar_Set("r_sdlDriver", driverName);
     }
+
 
     if (fullscreen && ri.Cvar_VariableIntegerValue("in_nograb")) {
         ri.Printf(PRINT_ALL, "Fullscreen not allowed with in_nograb 1\n");
@@ -908,7 +966,18 @@ static qboolean GLimp_StartDriverAndSetMode(int mode, int fullscreen, qboolean n
         VKimp_LoadBundledLibrary();
 #endif
 
-    err = GLimp_SetMode(mode, fullscreen, noborder, gl3Core);
+    /* There is no display to go fullscreen on: the offscreen surface is the size asked for. */
+    err = GLimp_SetMode(mode, glimp_headless ? 0 : fullscreen, noborder, gl3Core);
+
+    if (err != RSERR_OK && glimp_headless) {
+        ri.Printf(PRINT_ALL, S_COLOR_YELLOW "com_headless: no offscreen OpenGL context (EGL), opening a window\n");
+        SDL_QuitSubSystem(SDL_INIT_VIDEO);
+        glimp_headless = qfalse;
+        if (!GLimp_InitVideo(qfalse)) {
+            return qfalse;
+        }
+        err = GLimp_SetMode(mode, fullscreen, noborder, gl3Core);
+    }
 
     switch (err) {
         case RSERR_INVALID_FULLSCREEN:
@@ -1408,6 +1477,11 @@ void GLimp_WakeRenderer(void* data) {
 }
 
 void GLimp_UpdateFullscreen(void) {
+    if (glimp_headless) {
+        r_fullscreen->modified = qfalse;
+        return;
+    }
+
     if (r_fullscreen->modified) {
         int fullscreen;
         qboolean needToToggle;

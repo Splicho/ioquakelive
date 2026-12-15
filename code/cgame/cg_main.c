@@ -111,6 +111,9 @@ Q_EXPORT intptr_t vmMain(int command, intptr_t arg0, intptr_t arg1, intptr_t arg
         case CG_STREAMER_STATE:
             CG_StreamerState();
             return 0;
+        case CG_DEMO_SEEK_STEP:
+            CG_DemoSeekStep(arg0);
+            return 0;
         default:
             CG_Error("vmMain: unknown command %i", command);
             break;
@@ -259,6 +262,8 @@ vmCvar_t cg_goreMaxStains;
 vmCvar_t cg_goreStainLayer;
 vmCvar_t cg_goreDropLife;
 vmCvar_t cg_goreAmount;
+vmCvar_t cg_goreDeath;
+vmCvar_t cg_goreForceGib;
 vmCvar_t cg_goreLodNear;
 vmCvar_t cg_goreLodFar;
 vmCvar_t cg_goreStats;
@@ -676,6 +681,8 @@ static cvarTable_t cvarTable[] = {
     {&cg_goreStainLayer, "cg_goreStainLayer", "1", CVAR_ARCHIVE},
     {&cg_goreDropLife, "cg_goreDropLife", "1", CVAR_ARCHIVE},
     {&cg_goreAmount, "cg_goreAmount", "1", CVAR_ARCHIVE},
+    {&cg_goreDeath, "cg_goreDeath", "0", CVAR_ARCHIVE},
+    {&cg_goreForceGib, "cg_goreForceGib", "0", CVAR_ARCHIVE},
     {&cg_goreLodNear, "cg_goreLodNear", "600", CVAR_ARCHIVE},
     {&cg_goreLodFar, "cg_goreLodFar", "1600", CVAR_ARCHIVE},
     {&cg_goreStats, "cg_goreStats", "0", CVAR_TEMP},
@@ -2391,8 +2398,9 @@ void CG_BuildSpectatorString(void) {
     int i, place;
     clientInfo_t* ci;
     const char* prefix;
-    char* in;
+    const char* in;
     char* out;
+    char name[MAX_QPATH];
 
     for (i = 0; i < MAX_CLIENTS; i++) {
         if (cgs.clientinfo[i].infoValid && cgs.clientinfo[i].team == TEAM_SPECTATOR) {
@@ -2419,8 +2427,11 @@ void CG_BuildSpectatorString(void) {
             }
         }
 
-        out = ci->name;
-        for (in = ci->name; *in; in++) {
+        // the list shows the names without colours; the client's own name
+        // keeps them (stripping it in place made it depend on when the
+        // player infos were last rebuilt)
+        out = name;
+        for (in = ci->name; *in && out < name + sizeof(name) - 1; in++) {
             if (*in == Q_COLOR_ESCAPE && in[1] && in[1] >= '0' && in[1] <= '7') {
                 in++;
             } else if ((unsigned char)*in >= ' ') {
@@ -2429,7 +2440,7 @@ void CG_BuildSpectatorString(void) {
         }
         *out = '\0';
 
-        Q_strncpyz(cg.notifyMessages[i], va("%s%s", prefix, ci->name), sizeof(cg.notifyMessages[i]));
+        Q_strncpyz(cg.notifyMessages[i], va("%s%s", prefix, name), sizeof(cg.notifyMessages[i]));
     }
 
     if (count != cg.notifyCount) {

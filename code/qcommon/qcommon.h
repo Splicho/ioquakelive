@@ -601,6 +601,7 @@ qboolean Com_IsValidHexColor(const char* s, qboolean hasAlpha);
 void Com_ParseHexColor(float* c, const char* text, qboolean hasAlpha);
 int Com_RealTime(qtime_t* qtime);
 qboolean Com_SafeMode(void);
+qboolean Com_Headless(void);
 void Com_RunAndTimeServerPacket(netadr_t* evFrom, msg_t* buf);
 
 void Com_StartupVariable(const char* match);
@@ -620,6 +621,7 @@ extern cvar_t* com_blood;
 extern cvar_t* com_journal;
 extern cvar_t* com_cameraMode;
 extern cvar_t* com_ansiColor;
+extern cvar_t* com_headless;
 extern cvar_t* com_unfocused;
 extern cvar_t* com_maxfpsUnfocused;
 extern cvar_t* com_minimized;
@@ -759,6 +761,10 @@ void S_ClearSoundBuffer(void);
 void SCR_DebugGraph(float value);
 
 #define AVI_LINE_PADDING 4
+
+/* video frame layouts (refexport_t CaptureVideoFrame) */
+#define VIDEOFRAME_BGR 0  /* bottom-up BGR rows padded to AVI_LINE_PADDING, as TakeVideoFrame writes them */
+#define VIDEOFRAME_I420 1 /* top-down planar Y, U, V 4:2:0 (2x2 average), bt709 limited range, no padding */
 
 void SV_Init(void);
 void SV_RegisterGameCvars(void);

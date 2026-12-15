@@ -1163,6 +1163,10 @@ void CG_DrawActiveFrame(int serverTime, stereoFrame_t stereoView, qboolean demoP
     // its target in short steps: as quiet as any other seek
     cg.seeking = demoPlayback && (serverTime < cg.time || serverTime - cg.time > 1000 ||
                                   (cg_smoke.integer > 0 && trap_Cvar_VariableValue("cl_demoPrewarming") > 0.0f));
+    if (demoPlayback && serverTime < cg.time) {
+        /* a seek back: the forced gibs it undid have not happened yet */
+        CG_GoreForceGibReset();
+    }
     cg.time = serverTime;
     cg.demoPlayback = demoPlayback;
 
