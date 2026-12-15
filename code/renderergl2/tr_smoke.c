@@ -155,6 +155,7 @@ cvar_t* r_smokeStats;
 cvar_t* r_smokeTestTrails;
 cvar_t* r_smokeTestType;
 cvar_t* r_smokeInteraction;
+cvar_t* r_smokeTurbulence;
 cvar_t* r_smokeSelfShadow;
 cvar_t* r_smokeTemporal;
 cvar_t* r_smokePrewarm;
@@ -410,6 +411,7 @@ enum {
     SU_KEEPMAX,
     SU_OCCUPANCY,
     SU_OCCUPANCYPARAMS,
+    SU_TURBULENCE,
     SU_COUNT
 };
 
@@ -425,7 +427,7 @@ static const char* smokeUniformNames[SU_COUNT] = {
     "u_VolumeMin", "u_VolumeInvSize", "u_MarchParams", "u_MarchMin", "u_MarchMax", "u_TextureMap", "u_EffectRect", "u_NumHeads", "u_Heads",
     "u_BoxMin", "u_BoxMax", "u_ObstacleOrigin", "u_Curl", "u_Pressure", "u_Interact", "u_NumMovers", "u_Movers",
     "u_NumImpulses", "u_Impulses", "u_LightVolume", "u_History", "u_Info", "u_PrevViewProj", "u_Blend",
-    "u_ActiveMin", "u_ActiveMax", "u_Coarse", "u_PressureMode", "u_KeepMin", "u_KeepMax", "u_Occupancy", "u_OccupancyParams"};
+    "u_ActiveMin", "u_ActiveMax", "u_Coarse", "u_PressureMode", "u_KeepMin", "u_KeepMax", "u_Occupancy", "u_OccupancyParams", "u_Turbulence"};
 
 typedef struct {
     GLuint program;
@@ -543,6 +545,7 @@ static struct {
 
     // synthetic test trails
     vec3_t testAnchor;
+    vec3_t testSide;       // the camera's left when the test trails were set
     int testCount;
     int testLastTime;
 
@@ -573,6 +576,7 @@ static struct {
     GLuint obstacleTex;    // toroidal, in world voxels; 1x1x1 free until the volume is built
     GLuint emptyTex;       // a free 1x1x1 volume for samplers with nothing to read
     GLuint curlTex;
+    int curlShift[3];      // how far the grid moved since the curl was worked out
     GLuint pressureTex[2];
     GLuint lightTex;
     int pressureCurrent;
@@ -660,11 +664,15 @@ void R_SmokeInit(void) {
     ri.Cvar_CheckRange(r_smokeTestTrails, 0, 32, qtrue);
 
     r_smokeTestType = ri.Cvar_Get("r_smokeTestType", "1", CVAR_TEMP);
-    ri.Cvar_SetDescription(r_smokeTestType, "What r_smokeTestTrails fly: 1 rockets, 2 grenades.");
-    ri.Cvar_CheckRange(r_smokeTestType, 1, 2, qtrue);
+    ri.Cvar_SetDescription(r_smokeTestType, "What r_smokeTestTrails fly: 1 rockets, 2 grenades, 3 rockets that push the volumetric smoke as missiles do, with a player running back and forth through their trails.");
+    ri.Cvar_CheckRange(r_smokeTestType, 1, 3, qtrue);
 
     r_smokeInteraction = ri.Cvar_Get("r_smokeInteraction", "1", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_smokeInteraction, "How hard players, missiles, explosions and rail shots push volumetric smoke (cg_smoke 2), 0 to 2. 0: they pass through it.\nIn cg_smoke 1, above 0 missiles push the lit puffs aside.");
+
+    r_smokeTurbulence = ri.Cvar_Get("r_smokeTurbulence", "0", CVAR_ARCHIVE);
+    ri.Cvar_SetDescription(r_smokeTurbulence, "Turbulence of volumetric smoke (cg_smoke 2), 0 to 2. 0: as before (default).\nAbove 0: a trail stays tight near the missile and breaks up into eddies as it ages, players leave a swirling wake and missiles a stronger one (both scaled by r_smokeInteraction), and the ray march adds detail finer than the voxels where the smoke swirls. 1 is the intended look, 2 is stormy.");
+    ri.Cvar_CheckRange(r_smokeTurbulence, 0, 2, qfalse);
 
     r_smokeSelfShadow = ri.Cvar_Get("r_smokeSelfShadow", "1", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_smokeSelfShadow, "How much volumetric smoke (cg_smoke 2) shades itself from its light, 0 to 4. 0: lit through.");
@@ -1210,7 +1218,7 @@ static qboolean Smoke_InitVolume(void) {
     ri.Hunk_FreeTempMemory(noise);
     for (i = 0; i < 3; i++)
         smoke.coarseSize[i] = sq->size[i] / 2;
-    smoke.curlTex = Smoke_NewTexture(GL_TEXTURE_3D, GL_NEAREST, GL_CLAMP_TO_EDGE);
+    smoke.curlTex = Smoke_NewTexture(GL_TEXTURE_3D, GL_LINEAR, GL_CLAMP_TO_EDGE);   // filtered for the ray march
     Smoke_Upload3D(smoke.curlTex, GL_RGBA16F, sq->size[0], sq->size[1], sq->size[2], GL_RGBA, GL_HALF_FLOAT, NULL);
     // light changes slowly across the cloud: it can be coarser than the grid
     smoke.lightTex = Smoke_NewTexture(GL_TEXTURE_3D, GL_LINEAR, GL_CLAMP_TO_EDGE);
@@ -2007,7 +2015,9 @@ static void Smoke_AcceptEvent(const smokeEvent_t* ev, int mode) {
 /*
 Synthetic trails for testing and timing: straight 900 u/s rocket flights
 (or 700 u/s grenade lobs, r_smokeTestType 2) through a point in front of
-where the camera was, one new missile every 1.6 s per trail.
+where the camera was, one new missile every 1.6 s per trail.  Type 3 flies
+the rockets as missiles that push the volumetric smoke too, and runs a
+player at 420 u/s back and forth across the camera through their trails.
 */
 static void Smoke_TestTrails(const trRefdef_t* refdef, int mode) {
     int n = r_smokeTestTrails->integer;
@@ -2016,6 +2026,9 @@ static void Smoke_TestTrails(const trRefdef_t* refdef, int mode) {
     if (n != smoke.testCount) {
         smoke.testCount = n;
         VectorMA(refdef->vieworg, 700.0f, refdef->viewaxis[0], smoke.testAnchor);
+        VectorCopy(refdef->viewaxis[1], smoke.testSide);
+        smoke.testSide[2] = 0.0f;
+        VectorNormalize(smoke.testSide);
         smoke.testLastTime = refdef->time;
     }
     if (n <= 0)
@@ -2061,6 +2074,32 @@ static void Smoke_TestTrails(const trRefdef_t* refdef, int mode) {
             VectorCopy(pos, ev.origin);
             ev.time = t;
             ev.emitter = 0x10000 + k * 4096 + (cycle & 4095);
+            Smoke_AcceptEvent(&ev, mode);
+
+            if (r_smokeTestType->integer == 3) {
+                ev.type = SMOKE_TYPE_MISSILE;
+                ev.radius = 12.0f;
+                ev.emitter += 0x40000;
+                Smoke_AcceptEvent(&ev, mode);
+            }
+        }
+
+        if (r_smokeTestType->integer == 3) {
+            // the runner: 1000 units each way, 420 u/s, through the middle
+            // of the trails
+            float u = (t % 4762) / 4762.0f;
+            float along = (u < 0.5f ? u * 4.0f - 1.0f : 3.0f - u * 4.0f) * 500.0f;
+            smokeEvent_t ev;
+
+            Com_Memset(&ev, 0, sizeof(ev));
+            VectorMA(smoke.testAnchor, along, smoke.testSide, ev.origin);
+            ev.origin[2] -= 20.0f;
+            VectorScale(smoke.testSide, u < 0.5f ? 420.0f : -420.0f, ev.velocity);
+            VectorSet(ev.mins, -15.0f, -15.0f, -24.0f);
+            VectorSet(ev.maxs, 15.0f, 15.0f, 32.0f);
+            ev.time = t;
+            ev.type = SMOKE_TYPE_PLAYER;
+            ev.emitter = 0x7FFF0;
             Smoke_AcceptEvent(&ev, mode);
         }
     }
@@ -3127,6 +3166,7 @@ static void Smoke_RunSteps(void) {
     static const int zero[3] = {0, 0, 0};
     qboolean project = smoke.frameBoxMax[0] > smoke.frameBoxMin[0] && sq->jacobi + sq->fineJacobi > 0;
     float interact = Com_Clamp(0.0f, 2.0f, r_smokeInteraction->value);
+    float turbulence = Com_Clamp(0.0f, 2.0f, r_smokeTurbulence->value);
     int coarseMin[3], coarseMax[3];
     int changedMin[3] = {0, 0, 0}, changedMax[3] = {0, 0, 0};
     int i, k, j;
@@ -3155,6 +3195,7 @@ static void Smoke_RunSteps(void) {
         // the curl of the last step too, through the velocity slot
         sBindImageTexture(0, smoke.curlTex, 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA16F);
         Smoke_Dispatch(p, zero, smoke.gridSize, 8);
+        VectorClear(smoke.curlShift);
         Smoke_Barrier();
         Smoke_Mark(ST_STEP);
         VectorCopy(smoke.gridSize, changedMax);
@@ -3175,7 +3216,11 @@ static void Smoke_RunSteps(void) {
         Smoke_SetIVec3(p, SU_ACTIVEMAX, smoke.frameBoxMax);
         Smoke_SetIVec3(p, SU_KEEPMIN, smoke.frameKeepMin);
         Smoke_SetIVec3(p, SU_KEEPMAX, smoke.frameKeepMax);
+        if (shift)
+            VectorAdd(smoke.curlShift, smoke.frameShift, smoke.curlShift);
         if (moveOnly) {
+            // the age of the smoke (velocity w) is carried over unchanged
+            Smoke_SetVec4(p, SU_TURBULENCE, 0.0f, turbulence > 0.0f ? 1.0f : 0.0f, 0.0f, 0.0f);
             Smoke_SetVec4(p, SU_STEP, 0.0f, smoke.frameStepTime, 1.0f, 1.0f);
             Smoke_SetVec4(p, SU_FORCES, 0.0f, 0.0f, 0.0f, 1.0f);
             Smoke_SetVec4(p, SU_INTERACT, 0.0f, 0.0f, 1.0f, 0.0f);
@@ -3188,6 +3233,9 @@ static void Smoke_RunSteps(void) {
             Smoke_SetVec4(p, SU_FORCES, 160.0f, 6.0f, 90.0f, exp(-1.2f * dt));
             // z: what is left per step of smoke on its way out, ~2% after the fade
             Smoke_SetVec4(p, SU_INTERACT, project ? 0.35f : 0.0f, interact, exp(-4.0f * SMOKE_STEP_MSEC / (float)SMOKE_BOX_FADE), 0.0f);
+            // x: turbulence, y: what is left per step of the youth of new
+            // smoke (velocity w), which fades over about half a second
+            Smoke_SetVec4(p, SU_TURBULENCE, turbulence, turbulence > 0.0f ? exp(-dt / 0.5f) : 0.0f, 0.0f, 0.0f);
             Smoke_SetInt(p, SU_NUMSOURCES, st->numSources);
             Smoke_SetVec4Array(p, SU_SOURCES, st->sources, st->numSources * 3);
             Smoke_SetInt(p, SU_NUMMOVERS, interact > 0.0f ? st->numMovers : 0);
@@ -3233,6 +3281,7 @@ static void Smoke_RunSteps(void) {
         sBindImageTexture(2, smoke.curlTex, 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA16F);
         Smoke_Dispatch(p, smoke.frameBoxMin, smoke.frameBoxMax, 8);
         Smoke_Barrier();
+        VectorClear(smoke.curlShift);
 
         // Pressure: most of the solve on a grid of half the resolution (an
         // eighth of the voxels), warm started from the last step, then a
@@ -3446,6 +3495,11 @@ static void Smoke_DrawVolume(FBO_t* fbo, ivec4_t box) {
                   (float)(backEnd.refdef.time % 997), 0.6f);
     Smoke_SetVec4(p, SU_SMOKECOLOR, 0.72f, 0.71f, 0.69f, 0.75f);
     Smoke_SetVec4(p, SU_OCCUPANCYPARAMS, sq->voxel * SMOKE_OCC_CELL, 1.0f / (sq->voxel * SMOKE_OCC_CELL), 0.0f, 0.0f);
+    // detail finer than the voxels where the smoke swirls: the curl of the
+    // last step, which is still where the grid was then
+    Smoke_SetVec4(p, SU_TURBULENCE, Com_Clamp(0.0f, 2.0f, r_smokeTurbulence->value), 0.0f, 0.0f, 0.0f);
+    Smoke_SetIVec3(p, SU_SHIFT, smoke.curlShift);
+    Smoke_SetIVec3(p, SU_GRIDSIZE, smoke.gridSize);
     Smoke_SetInt(p, SU_NUMHEADS, smoke.midScene ? 0 : smoke.frameNumHeads);
     Smoke_SetVec4Array(p, SU_HEADS, smoke.frameHeads, smoke.frameNumHeads);
 
@@ -3453,6 +3507,7 @@ static void Smoke_DrawVolume(FBO_t* fbo, ivec4_t box) {
     Smoke_BindTexture(STMU_LIGHTVOL, GL_TEXTURE_3D, smoke.lightTex);
     Smoke_BindTexture(STMU_NOISE, GL_TEXTURE_3D, smoke.noiseTex);
     Smoke_BindTexture(STMU_OCCUPANCY, GL_TEXTURE_3D, smoke.occupancyTex);
+    Smoke_BindTexture(STMU_CURL, GL_TEXTURE_3D, smoke.curlTex);
     Smoke_BindTexture(STMU_DEPTH, GL_TEXTURE_2D, tr.renderDepthImage->texnum);
 
     FBO_Bind(&smoke.volFbo[0]);

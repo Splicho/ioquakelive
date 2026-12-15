@@ -16,6 +16,13 @@
 // about each cell of it that it enters: where the cell holds nothing a step
 // would take, it goes straight to the first step past the cell.  The steps
 // it keeps are the same ones, so the picture does not change.
+//
+// With r_smokeTurbulence the detail noise follows the swirl of the flow: where
+// the curl of the last simulation step is strong, its finer octaves are
+// warped by a slowly churning field, one more octave about a voxel across
+// is mixed in and the erosion gets sharper (in the spirit of wavelet
+// turbulence), so eddies down to a voxel and below show without a bigger
+// grid.  Calm smoke keeps the old detail.
 
 uniform sampler2D u_ScreenDepthMap;
 uniform sampler3D u_Scalar;          // r: density, g: temperature
@@ -23,6 +30,10 @@ uniform sampler3D u_LightVolume;     // rgb: light reaching the voxel towards th
 uniform sampler3D u_Noise;           // tiling detail noise
 uniform sampler3D u_Occupancy;       // r: the most density a read inside each cell can find
 uniform vec4 u_OccupancyParams;      // x: cell size, y: 1 / cell size
+uniform sampler3D u_Curl;            // xyz: curl of the last step, in the grid as it was then
+uniform ivec3 u_Shift;               // how far the grid moved since then, in voxels
+uniform ivec3 u_GridSize;
+uniform vec4 u_Turbulence;           // x: r_smokeTurbulence (0 off)
 
 uniform vec3 u_ViewOrigin;
 uniform vec3 u_ViewForward;
@@ -152,11 +163,27 @@ void main()
 		// with the warm air erode the thin edges of the cloud into wisps
 		// and leave its dense core whole
 		vec3 np = pos + vec3(0.0, 0.0, -u_ViewInfo.z * 24.0);
+		vec3 dp = np;
+		float swirl = 0.0;
+		if (u_Turbulence.x > 0.0)
+		{
+			vec3 cc = (pos - u_VolumeMin) * u_VolumeInvSize + vec3(u_Shift) / vec3(u_GridSize);
+			swirl = u_Turbulence.x * smoothstep(0.5, 6.0, length(texture(u_Curl, cc).xyz));
+			if (swirl > 0.02)
+			{
+				vec3 warp = texture(u_Noise, np * (1.0 / 70.0) + vec3(0.0, u_ViewInfo.z * 0.07, 0.0)).rgb - 0.5;
+				dp = np + warp * (swirl * 30.0);
+			}
+		}
 		float detail = texture(u_Noise, np * (1.0 / 150.0)).r * 0.55
-		             + texture(u_Noise, np * (1.0 / 53.0)).g * 0.3
-		             + texture(u_Noise, np * (1.0 / 19.0)).b * 0.15;
-		float erode = smoothstep(0.3, 0.75, detail + min(s.r, 1.0) * 0.35);
-		float density = s.r * mix(1.0, erode * 1.6, u_SmokeColor.a);
+		             + texture(u_Noise, dp * (1.0 / 53.0)).g * 0.3
+		             + texture(u_Noise, dp * (1.0 / 19.0)).b * 0.15;
+		float sw = min(swirl, 1.0);
+		if (swirl > 0.02)
+			detail = mix(detail, texture(u_Noise, dp * (1.0 / 11.0)).r, sw * 0.25);
+		float erode = smoothstep(0.3 + 0.1 * sw, 0.75 - 0.08 * sw, detail + min(s.r, 1.0) * 0.35);
+		// (the sharper erosion of swirling smoke takes away more of it: give it back)
+		float density = s.r * mix(1.0, erode * (1.6 + 0.7 * sw), u_SmokeColor.a);
 
 		float sigma = density * u_MarchParams.y;
 		float stepT = exp(-sigma * stepLen);

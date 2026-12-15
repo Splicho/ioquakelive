@@ -8,7 +8,10 @@
 //                 curl noise and vorticity confinement, trail injection, and
 //                 what moves through the smoke (players and missiles push it,
 //                 missiles punch a tunnel and shed a swirling wake,
-//                 explosions heat it, rail slugs cut it).
+//                 explosions heat it, rail slugs cut it).  With
+//                 r_smokeTurbulence the velocity's w carries how young the
+//                 smoke is, so the turbulence can grow as a trail ages, and
+//                 players leave a swirling wake too.
 //   PASS_DIVERGENCE  divergence and curl of the new velocity.  Explosions
 //                 add a divergence source here, so the pressure solve makes
 //                 them blow the smoke outwards.
@@ -108,6 +111,7 @@ uniform ivec3 u_KeepMax;
 uniform vec4  u_Step;               // x: dt, y: time, z: density keep per step, w: heat keep per step
 uniform vec4  u_Forces;             // x: buoyancy, y: weight, z: turbulence, w: velocity keep per step
 uniform vec4  u_Interact;           // x: vorticity confinement, y: interaction strength, z: keep per step of fading smoke
+uniform vec4  u_Turbulence;         // x: r_smokeTurbulence (0 off), y: youth (velocity w) kept per step
 
 #define MAX_SMOKE_SOURCES 32
 uniform int  u_NumSources;
@@ -164,8 +168,14 @@ void main()
 	vec3 vel = texture(u_Velocity, prev * invSize).xyz;
 	vec3 from = prev - vel * (dt / u_VoxelSize);
 
-	vel = texture(u_Velocity, from * invSize).xyz;
+	vec4 vy = texture(u_Velocity, from * invSize);
+	vel = vy.xyz;
 	vec2 s = texture(u_Scalar, from * invSize).rg;
+
+	// how young the smoke here is: 1 where a trail just left it, fading
+	// over about half a second; it rides with the flow like the density
+	float turb = u_Turbulence.x;
+	float youth = clamp(vy.w * u_Turbulence.y, 0.0, 1.0);
 
 	s.r *= u_Step.z;
 	s.g *= u_Step.w;
@@ -181,13 +191,27 @@ void main()
 
 	if (s.r > 0.002)
 	{
+		float thick = min(s.r * 4.0, 1.0);
 		vec3 np = world * (1.0 / 1536.0) + vec3(0.0, 0.0, u_Step.y * 0.02);
-		vel += curlNoise(np) * (u_Forces.z * dt * min(s.r * 4.0, 1.0));
+		float stir = 1.0;
+		float confine = u_Interact.x;
+		if (turb > 0.0)
+		{
+			// a trail is tight near the missile and breaks up into eddies as
+			// it ages: the stirring grows with age, and a finer octave of
+			// it, which churns faster, takes over at the tail
+			float age = 1.0 - youth;
+			stir = max(0.25, 1.0 + turb * (0.8 * age - 0.45 * youth));
+			confine *= 1.0 + turb * age * 1.5;
+			vec3 fp = world * (1.0 / 384.0) + vec3(u_Step.y * 0.07, 0.0, u_Step.y * 0.12);
+			vel += curlNoise(fp) * (u_Forces.z * 3.5 * turb * age * age * dt * min(s.r * 10.0, 1.0));
+		}
+		vel += curlNoise(np) * (u_Forces.z * stir * dt * thick);
 
 		// vorticity confinement: feed back the small swirls the coarse
 		// grid and the advection smear away
 		ivec3 pc = ivec3(prev);
-		if (u_Interact.x > 0.0 && !outside(pc - 1) && !outside(pc + 1))
+		if (confine > 0.0 && !outside(pc - 1) && !outside(pc + 1))
 		{
 			vec4 c = texelFetch(u_Curl, pc, 0);
 			vec3 grad = vec3(
@@ -196,7 +220,7 @@ void main()
 				length(texelFetch(u_Curl, pc + ivec3(0, 0, 1), 0).xyz) - length(texelFetch(u_Curl, pc - ivec3(0, 0, 1), 0).xyz));
 			float gl = length(grad);
 			if (gl > 0.0001)
-				vel += cross(grad / gl, c.xyz) * (u_Interact.x * u_VoxelSize * dt);
+				vel += cross(grad / gl, c.xyz) * (confine * u_VoxelSize * dt);
 		}
 	}
 
@@ -215,6 +239,8 @@ void main()
 			float w = exp(-d2 * 1.5);
 			s.r += sb.w * w;
 			s.g += sv.w * w;
+			if (turb > 0.0)
+				youth = max(youth, min(w * 2.5, 1.0));
 			// the puff expands away from the trail and keeps a little of
 			// the missile's speed
 			vec3 radial = off / max(length(off), 0.001);
@@ -235,7 +261,8 @@ void main()
 		vec3 off = world - mix(ma.xyz, mb.xyz, t);
 		float d = length(off);
 
-		if (d > r * 6.0)
+		// (turbulence makes the wakes longer: they reach further out)
+		if (d > r * (6.0 + 5.0 * turb))
 			continue;
 
 		// inside the body the air moves with it; at the skin it is
@@ -243,10 +270,36 @@ void main()
 		float inside = 1.0 - smoothstep(r * 0.8, r * 1.3, d);
 		vel = mix(vel, mv, inside * strength);
 
+		float speed = length(mv);
+
 		if (mb.w < 1.5)
 		{
 			// a player: the smoke is shoved out of the body
 			s.r *= 1.0 - inside * 0.3 * strength;
+
+			// and the air behind a running player rolls up into eddies
+			// that shed to one side then the other (a vortex street),
+			// stirring the smoke it passes through into turbulence
+			float hspeed = length(mv.xy);
+			if (turb > 0.0 && hspeed > 40.0)
+			{
+				vec3 dir = vec3(mv.xy / hspeed, 0.0);
+				float behind = -dot(off, dir);
+				vec3 side = off + dir * behind;
+				float rd = length(side);
+				float len = r * (5.0 + 2.0 * turb);
+				if (behind > -r && behind < len)
+				{
+					float wake = (1.0 - smoothstep(len * 0.5, len, behind)) * exp(-(rd * rd) / (r * r * 3.0));
+					vec3 lateral = vec3(-dir.y, dir.x, 0.0);
+					float roll = sin(behind / r * 1.6 + sign(dot(side, lateral)) * 1.5708);
+					float k = min(hspeed, 900.0) * wake * strength * turb;
+					vel += (dir * 0.15 + lateral * 0.22 * roll) * k;
+					vel.z += 0.06 * k * cos(behind / r * 1.1);
+					// what it stirred is no longer a tight young trail
+					youth *= 1.0 - min(wake * turb, 1.0) * 0.8;
+				}
+			}
 			continue;
 		}
 
@@ -255,8 +308,9 @@ void main()
 		s.g += inside * 0.15 * strength;
 
 		// its wake: air dragged along behind it, rolling up into swirls
-		// that turn one way then the other down the trail
-		float speed = length(mv);
+		// that turn one way then the other down the trail; with turbulence
+		// it reaches further back and, away from the missile (so the trail
+		// stays tight near it), rolls harder the faster the missile flies
 		if (speed > 1.0)
 		{
 			vec3 dir = mv / speed;
@@ -264,12 +318,14 @@ void main()
 			float behind = -dot(rel, dir);
 			vec3 side = rel + dir * behind;
 			float rd = length(side);
-			if (behind > -r && behind < r * 10.0)
+			float fast = turb * clamp(speed / 1000.0, 0.5, 1.6);
+			if (behind > -r && behind < r * (10.0 + 4.0 * fast))
 			{
-				float wake = exp(-max(behind, 0.0) / (r * 4.0)) * exp(-(rd * rd) / (r * r * 4.0));
+				float wake = exp(-max(behind, 0.0) / (r * (4.0 + 1.5 * fast))) * exp(-(rd * rd) / (r * r * 4.0));
 				vec3 tangent = cross(dir, side / max(rd, 0.001));
-				float roll = sin(behind / r * 1.3);
-				vel += (dir * 0.12 + tangent * 0.18 * roll) * (speed * wake * strength);
+				float far = fast * smoothstep(r * 2.0, r * 7.0, behind);
+				float roll = sin(behind / r * 1.3) + 0.6 * far * sin(behind / r * 3.1 + 1.0);
+				vel += (dir * 0.12 + tangent * (0.18 + 0.1 * far) * roll) * (speed * wake * strength);
 				// and the bow pushes it aside
 				if (behind < 0.0)
 					vel += side / max(rd, 0.001) * (speed * 0.1 * wake * strength);
@@ -327,7 +383,7 @@ void main()
 	s = clamp(s, vec2(0.0), vec2(2.0, 1.0));
 	vel = clamp(vel, vec3(-2000.0), vec3(2000.0));
 
-	imageStore(u_OutVelocity, id, vec4(vel, 0.0));
+	imageStore(u_OutVelocity, id, vec4(vel, s.r > 0.0 ? youth : 0.0));
 	imageStore(u_OutScalar, id, vec4(s, 0.0, 0.0));
 }
 
