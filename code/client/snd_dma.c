@@ -892,7 +892,7 @@ void S_GetSoundtime(void) {
 
     if (CL_VideoRecording()) {
         float fps = MIN(cl_videoFrameRate->value, 1000.0f);
-        float frameDuration = MAX(dma.speed / fps, 1.0f) + clc.aviSoundFrameRemainder;
+        float frameDuration = MAX(dma.speed / fps, 1.0f) * CL_VideoStepFraction() + clc.aviSoundFrameRemainder;
 
         int msec = (int)frameDuration;
         s_soundtime += msec;

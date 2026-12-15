@@ -71,6 +71,14 @@ typedef struct aviFileData_s {
     int chunkStackTop;
 
     byte *cBuffer, *eBuffer;
+
+    int subFrame;      /* motion blur: sub-frame of the video frame drawn last */
+    int numSubFrames;  /* cl_aviMotionBlur, latched at each video frame */
+    float shutter;     /* cl_aviShutter / 360, latched with it */
+    int window;        /* cl_aviShutterWindow, latched with it */
+    float weightSum;   /* sum of the window's weights over the sub-frames */
+    float stepFrac;    /* part of the frame interval this client frame advances */
+    qboolean blurWarned;
 } aviFileData_t;
 
 static aviFileData_t afd;
@@ -635,6 +643,82 @@ void CL_TakeVideoFrame(void) {
 
     re.TakeVideoFrame(afd.width, afd.height,
                       afd.cBuffer, afd.eBuffer, afd.motionJpeg);
+}
+
+/*
+Motion blur for video capture. Quality is cl_aviMotionBlur, the sub-frames
+drawn per video frame; intensity is cl_aviShutter, the part of the frame
+interval they sample (degrees of a film shutter), and cl_aviShutterWindow,
+how the sub-frames are weighted: 0 box (all equal, hard ghost copies at low
+sub-frame counts), 1 smooth (raised cosine, the ends of a streak fade),
+2 trail (rising ramp, a streak fades out behind the moving thing).
+*/
+static float CL_VideoSubFrameWeight(int subFrame) {
+    float x = (subFrame + 0.5f) / afd.numSubFrames;
+
+    switch (afd.window) {
+        case 1: {
+            float s = sinf(M_PI * x);
+            return s * s;
+        }
+        case 2: return x;
+        default: return 1.0f;
+    }
+}
+
+/*
+Called once per client frame while recording, before the clock moves: hands
+the frame drawn last to the renderer and returns the part of the video frame
+interval the clock advances before the next one is drawn. The sub-frames
+sample the first shutter / 360 of the interval at even steps and the last
+step closes it, so each video frame still stands for one interval and sound
+(S_GetSoundtime) advances by the same parts. Without motion blur every frame
+is a video frame and the step is 1.
+*/
+float CL_TakeVideoSubFrame(void) {
+    int n, i;
+
+    if (afd.subFrame == 0) {
+        afd.numSubFrames = (int)Com_Clamp(0, 64, cl_aviMotionBlur->integer);
+        afd.shutter = Com_Clamp(0.0f, 360.0f, cl_aviShutter->value) / 360.0f;
+        afd.window = (int)Com_Clamp(0, 2, cl_aviShutterWindow->integer);
+        if (afd.shutter <= 0.0f) {
+            afd.numSubFrames = 0;
+        }
+        afd.weightSum = 0.0f;
+        for (i = 0; i < afd.numSubFrames; i++) {
+            afd.weightSum += CL_VideoSubFrameWeight(i);
+        }
+    }
+    n = afd.numSubFrames;
+
+    if (n < 2 || !re.AccumulateVideoFrame ||
+        !re.AccumulateVideoFrame(afd.subFrame, n, CL_VideoSubFrameWeight(afd.subFrame) / afd.weightSum)) {
+        if (n >= 2 && !afd.blurWarned) {
+            Com_Printf(S_COLOR_YELLOW "cl_aviMotionBlur needs the OpenGL2 renderer with r_enableColorCorrect 1; "
+                                      "recording without motion blur\n");
+            afd.blurWarned = qtrue;
+        }
+        afd.subFrame = 0;
+        afd.stepFrac = 1.0f;
+        CL_TakeVideoFrame();
+        return afd.stepFrac;
+    }
+
+    if (afd.subFrame == n - 1) {
+        CL_TakeVideoFrame();
+        afd.stepFrac = 1.0f - afd.shutter * (n - 1) / n;
+        afd.subFrame = 0;
+    } else {
+        afd.stepFrac = afd.shutter / n;
+        afd.subFrame++;
+    }
+    return afd.stepFrac;
+}
+
+/* The part of a video frame the sound advances this client frame. */
+float CL_VideoStepFraction(void) {
+    return afd.stepFrac > 0.0f ? afd.stepFrac : 1.0f;
 }
 
 static qboolean CL_CloseAVIFile(void);

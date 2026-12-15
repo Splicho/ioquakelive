@@ -883,7 +883,15 @@ const void* RB_TakeVideoFrameCmd(const void* data) {
         FBO_t* oldFbo;
         qboolean bound;
 
-        oldFbo = RB_BindCaptureFbo(&bound);
+        if (backEnd.videoAccumReady) {
+            /* the motion blurred frame RB_AccumulateVideoFrameCmd left */
+            oldFbo = glState.currentFBO;
+            FBO_Bind(tr.screenScratchFbo);
+            bound = qtrue;
+            backEnd.videoAccumReady = qfalse;
+        } else {
+            oldFbo = RB_BindCaptureFbo(&bound);
+        }
         qglReadPixels(0, 0, cmd->width, cmd->height, format,
                       GL_UNSIGNED_BYTE, cBuf);
         if (bound)
@@ -1642,6 +1650,7 @@ refexport_t* GetRefAPI(int apiVersion, refimport_t* rimp) {
     re.inPVS = R_inPVS;
 
     re.TakeVideoFrame = RE_TakeVideoFrame;
+    re.AccumulateVideoFrame = RE_AccumulateVideoFrame;
 
     re.BeginBloomScene = RE_BeginBloomScene;
     re.ApplyBloom = RE_ApplyBloom;

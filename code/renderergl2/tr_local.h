@@ -1391,6 +1391,8 @@ typedef struct {
 
     GLsync frameFences[MAX_FRAME_FENCES];
     int fenceIndex;
+
+    qboolean videoAccumReady; /* screenScratchFbo holds the motion blurred video frame to capture */
 } backEndState_t;
 
 typedef struct {
@@ -1449,6 +1451,8 @@ typedef struct {
     FBO_t* depthFbo;
     FBO_t* pshadowFbos[MAX_DRAWN_PSHADOWS];
     FBO_t* screenScratchFbo;
+    image_t* videoAccumImage; /* motion blur sum of video sub-frames, created on first use */
+    FBO_t* videoAccumFbo;
     FBO_t* waterDepthFbo;
     FBO_t* textureScratchFbo[2];
     FBO_t* quarterFbo[2];
@@ -1927,6 +1931,8 @@ skin_t* R_GetSkinByHandle(qhandle_t hSkin);
 int R_ComputeLOD(trRefEntity_t* ent);
 
 const void* RB_TakeVideoFrameCmd(const void* data);
+const void* RB_AccumulateVideoFrameCmd(const void* data);
+qboolean RE_AccumulateVideoFrame(int subFrame, int numSubFrames, float weight);
 
 shader_t* R_FindShader(const char* name, int lightmapIndex, qboolean mipRawImage);
 shader_t* R_FindShaderEx(const char* name, int lightmapIndex, qboolean mipRawImage, int realLightmapIndex);
@@ -2207,6 +2213,13 @@ typedef struct {
 
 typedef struct {
     int commandId;
+    int subFrame;
+    int numSubFrames;
+    float weight;
+} videoAccumCommand_t;
+
+typedef struct {
+    int commandId;
 
     GLboolean rgba[4];
 } colorMaskCommand_t;
@@ -2246,7 +2259,8 @@ typedef enum {
     RC_POSTPROCESS,
     RC_EXPORT_CUBEMAPS,
     RC_BLOOM_SCENE,
-    RC_BLOOM
+    RC_BLOOM,
+    RC_VIDEOACCUM
 } renderCommand_t;
 
 typedef struct {

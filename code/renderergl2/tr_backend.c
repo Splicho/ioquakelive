@@ -1531,6 +1531,9 @@ void RB_ExecuteRenderCommands(const void* data) {
             case RC_VIDEOFRAME:
                 data = RB_TakeVideoFrameCmd(data);
                 break;
+            case RC_VIDEOACCUM:
+                data = RB_AccumulateVideoFrameCmd(data);
+                break;
             case RC_COLORMASK:
                 data = RB_ColorMask(data);
                 break;

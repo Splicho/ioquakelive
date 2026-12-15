@@ -2057,6 +2057,11 @@ static void FixRenderCommandList(int newShader) {
                     curCmd = (const void*)(vf_cmd + 1);
                     break;
                 }
+                case RC_VIDEOACCUM: {
+                    const videoAccumCommand_t* va_cmd = (const videoAccumCommand_t*)curCmd;
+                    curCmd = (const void*)(va_cmd + 1);
+                    break;
+                }
                 case RC_COLORMASK: {
                     const colorMaskCommand_t* cm_cmd = (const colorMaskCommand_t*)curCmd;
                     curCmd = (const void*)(cm_cmd + 1);
