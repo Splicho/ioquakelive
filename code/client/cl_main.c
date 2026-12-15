@@ -1106,9 +1106,11 @@ static int CL_DemoPos(void) {
 /*
 The last server command of each kind that leaves state in the cgame and not
 in the config strings (scores, team overlay, stats): a backup keeps them, so
-a rewind hands them to the cgame again after CG_DEMO_REWIND cleared it.
+a rewind hands them to the cgame again after CG_DEMO_REWIND cleared it.  The
+players' config string changes go with them, in their order: a scores command
+sets the players' teams too, and a later config string sets them again.
 */
-#define DEMO_STATE_CMDS		24
+#define DEMO_STATE_CMDS		48
 
 typedef struct {
 	int		count;
@@ -1131,7 +1133,9 @@ typedef struct {
 } demoBackup_t;
 
 // the length of the key of a state command (its name, and the client it is
-// about for the stats ones), 0 for any other command
+// about for the stats ones and a player's config string; a player's config
+// string emptied, the player gone, is a key of its own), 0 for any other
+// command
 static int CL_DemoStateKey(const char *cmd) {
 	static const char *kinds[] = {
 		"scores", "smscores", "adscores", "tinfo", "acc", "race_info", "race_init",
@@ -1139,6 +1143,15 @@ static int CL_DemoStateKey(const char *cmd) {
 	};
 	int len = 0, i;
 
+	if (!Q_strncmp(cmd, "cs ", 3)) {
+		i = atoi(cmd + 3);
+		if (i < CS_PLAYERS || i >= CS_PLAYERS + MAX_CLIENTS || strlen(cmd) >= MAX_STRING_CHARS) {
+			return 0;
+		}
+		for (len = 3; cmd[len] && cmd[len] != ' '; len++) {
+		}
+		return !cmd[len] || !strcmp(cmd + len, " \"\"") ? (int)strlen(cmd) : len;
+	}
 	while (cmd[len] && cmd[len] != ' ') {
 		len++;
 	}
@@ -1167,8 +1180,7 @@ void CL_DemoNoteCommand(const char *cmd) {
 		return;
 	}
 	for (i = 0; i < demoStateCmds.count; i++) {
-		if (!Q_strncmp(demoStateCmds.text[i], cmd, key)
-			&& (demoStateCmds.text[i][key] == ' ' || !demoStateCmds.text[i][key])) {
+		if (CL_DemoStateKey(demoStateCmds.text[i]) == key && !Q_strncmp(demoStateCmds.text[i], cmd, key)) {
 			slot = i;
 			break;
 		}

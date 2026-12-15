@@ -94,6 +94,10 @@ void CG_DemoRewind(int snapshotNum, int serverCommandSequence) {
     CG_ParseServerinfo();
     CG_SetConfigValues();
     for (i = 0; i < MAX_CLIENTS; i++) {
+        // what the scores commands set comes again with them (the client
+        // hands them back after a rewind), not from where the demo was
+        cgs.clientinfo[i].score = 0;
+        cgs.clientinfo[i].powerups = 0;
         CG_NewClientInfo(i);
     }
     CG_BuildSpectatorString();
