@@ -2091,19 +2091,23 @@ static void CG_GoreFluidBurst(const vec3_t origin, const vec3_t gibDir, float k,
     }
 }
 
-static void CG_GoreExplodeParts(const vec3_t bodyOrigin, const vec3_t dir, goreCause_t cause, qboolean metal);
+static void CG_GoreExplodeParts(const vec3_t bodyOrigin, const vec3_t dir, goreCause_t cause, qboolean metal,
+                                float death);
 
 /* cg_goreStats counts the CPU time of a burst too. */
 static void CG_GoreExplode(const vec3_t bodyOrigin, const vec3_t dir, goreCause_t cause, qboolean metal) {
     double t0 = cg_goreStats.integer ? CG_GoreMicroseconds() : 0.0;
 
-    CG_GoreExplodeParts(bodyOrigin, dir, cause, metal);
+    CG_GoreExplodeParts(bodyOrigin, dir, cause, metal, 0.0f);
     if (cg_goreStats.integer) {
         CG_GoreStatsBurst(CG_GoreMicroseconds() - t0);
     }
 }
 
-static void CG_GoreExplodeParts(const vec3_t bodyOrigin, const vec3_t dir, goreCause_t cause, qboolean metal) {
+/* death > 0: a body that is not gibbed bleeds out (cg_goreDeath): that much
+   of a gib's blood, no chunks */
+static void CG_GoreExplodeParts(const vec3_t bodyOrigin, const vec3_t dir, goreCause_t cause, qboolean metal,
+                                float death) {
     vec3_t origin, gibDir, vel, end;
     float k, cone, speed, light, level;
     qhandle_t parts[10];
@@ -2119,6 +2123,10 @@ static void CG_GoreExplodeParts(const vec3_t bodyOrigin, const vec3_t dir, goreC
         case GORE_CAUSE_SPLASH: k = 0.75f; cone = 0.9f; speed = 340.0f; break;
         case GORE_CAUSE_RAIL: k = 0.55f; cone = 0.3f; speed = 520.0f; break;
         default: k = 0.7f; cone = 0.8f; speed = 360.0f; break;
+    }
+    if (death > 0.0f) {
+        k *= death;
+        speed *= 0.7f;
     }
 
     VectorCopy(bodyOrigin, origin);
@@ -2175,6 +2183,10 @@ static void CG_GoreExplodeParts(const vec3_t bodyOrigin, const vec3_t dir, goreC
         CG_GoreFluidBurst(origin, gibDir, k, level, cone, speed, light, metal, trace.fraction < 1.0f && !trace.startsolid ? trace.endpos : NULL);
     }
 
+    if (death > 0.0f) {
+        return;
+    }
+
     /* chunks */
     numParts = 0;
     if (metal) {
@@ -2227,6 +2239,38 @@ qboolean CG_GoreGibPlayer(centity_t* cent, const vec3_t dir) {
     clientNum = cent->currentState.clientNum;
     CG_GoreExplode(cent->lerpOrigin, dir, CG_GoreCause(clientNum), CG_GoreIsRobot(clientNum));
     return qtrue;
+}
+
+/*
+cg_goreDeath <amount>: a player killed without being gibbed (EV_DEATH1-3)
+bleeds out too: the spray, mist, staining drops, streams and pool of a gib,
+`amount` of its blood (0.6 looks right; 1 is as much as a gib), thrown along
+the blow (the body's knockback) a little slower, and no chunks. Most Quake
+Live kills do not gib, so with this off (0, the default) a demo shows little
+more than the hit splashes.
+*/
+void CG_GoreDeathBleed(centity_t* cent) {
+    vec3_t dir;
+    float amount = cg_goreDeath.value;
+    int clientNum = cent->currentState.clientNum;
+
+    if (amount <= 0.0f || !CG_GoreActive() || clientNum < 0 || clientNum >= MAX_CLIENTS) {
+        return;
+    }
+    if (amount > 1.5f) {
+        amount = 1.5f;
+    }
+    if (CG_GoreIsRobot(clientNum)) {
+        return;
+    }
+    // the knockback of the killing blow, lifted a little; straight up when still
+    VectorCopy(cent->currentState.pos.trDelta, dir);
+    if (VectorNormalize(dir) < 60.0f) {
+        VectorSet(dir, 0, 0, 1);
+    } else {
+        dir[2] += 0.5f;
+    }
+    CG_GoreExplodeParts(cent->lerpOrigin, dir, CG_GoreCause(clientNum), qfalse, amount);
 }
 
 /*
