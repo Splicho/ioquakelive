@@ -1056,6 +1056,21 @@ dialogResult_t Sys_Dialog(dialogType_t type, const char* message, const char* ti
     dialogCommandType_t preferredCommandType = NONE;
     int i;
 
+    if (Com_Headless()) {
+        /* Nobody is there to answer: take the cautious choice and say so in the log. */
+        Com_Printf("%s: %s\n", title, message);
+        switch (type) {
+            case DT_YES_NO:
+                Com_Printf("(headless: answered No)\n");
+                return DR_NO;
+            case DT_OK_CANCEL:
+                Com_Printf("(headless: answered Cancel)\n");
+                return DR_CANCEL;
+            default:
+                return DR_OK;
+        }
+    }
+
     commands[ZENITY] = &Sys_ZenityCommand;
     commands[KDIALOG] = &Sys_KdialogCommand;
     commands[XMESSAGE] = &Sys_XmessageCommand;

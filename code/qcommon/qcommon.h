@@ -601,6 +601,7 @@ qboolean Com_IsValidHexColor(const char* s, qboolean hasAlpha);
 void Com_ParseHexColor(float* c, const char* text, qboolean hasAlpha);
 int Com_RealTime(qtime_t* qtime);
 qboolean Com_SafeMode(void);
+qboolean Com_Headless(void);
 void Com_RunAndTimeServerPacket(netadr_t* evFrom, msg_t* buf);
 
 void Com_StartupVariable(const char* match);
@@ -620,6 +621,7 @@ extern cvar_t* com_blood;
 extern cvar_t* com_journal;
 extern cvar_t* com_cameraMode;
 extern cvar_t* com_ansiColor;
+extern cvar_t* com_headless;
 extern cvar_t* com_unfocused;
 extern cvar_t* com_maxfpsUnfocused;
 extern cvar_t* com_minimized;
