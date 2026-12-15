@@ -17,26 +17,26 @@
 /*
     Where updates come from. Point CL_UPDATE_REPO at another fork to use its
     releases; the release workflow publishes vX.Y.Z tags with
-    ioquakelive-<platform>.zip assets, which is what the checks below expect.
+    openql-<platform>.zip assets, which is what the checks below expect.
 */
-#define CL_UPDATE_REPO "Splicho/ioquakelive"
+#define CL_UPDATE_REPO "Splicho/openql"
 #define CL_UPDATE_API "https://api.github.com/repos/" CL_UPDATE_REPO "/releases/latest"
 #define CL_UPDATE_RELEASE_TAG "https://github.com/" CL_UPDATE_REPO "/releases/tag/"
 #define CL_UPDATE_DOWNLOAD "https://github.com/" CL_UPDATE_REPO "/releases/download/"
 #define CL_UPDATE_TIMEOUT_MS 5000
 #define CL_UPDATE_DOWNLOAD_TIMEOUT_MS 30000
-#define CL_UPDATE_ZIP "ioquakelive-update.zip"
-#define CL_UPDATE_STAGE "ioquakelive-update"
+#define CL_UPDATE_ZIP "openql-update.zip"
+#define CL_UPDATE_STAGE "openql-update"
 #define CL_UPDATE_MAX_FILES 64
 
 #if defined(_WIN32) && defined(_M_ARM64)
-#define CL_UPDATE_ASSET "ioquakelive-windows-arm64.zip"
+#define CL_UPDATE_ASSET "openql-windows-arm64.zip"
 #elif defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
-#define CL_UPDATE_ASSET "ioquakelive-windows-x64.zip"
+#define CL_UPDATE_ASSET "openql-windows-x64.zip"
 #elif defined(__linux__) && defined(__aarch64__)
-#define CL_UPDATE_ASSET "ioquakelive-linux-arm64.zip"
+#define CL_UPDATE_ASSET "openql-linux-arm64.zip"
 #elif defined(__linux__) && defined(__x86_64__)
-#define CL_UPDATE_ASSET "ioquakelive-linux-x86_64.zip"
+#define CL_UPDATE_ASSET "openql-linux-x86_64.zip"
 #endif
 
 enum { CLU_IDLE, CLU_RUNNING, CLU_DONE, CLU_FAILED, CLU_HANDLED };
@@ -227,7 +227,7 @@ static qboolean CL_UpdateHttpGet(const char* address, clUpdateSink_t* sink, int 
     if (!WinHttpCrackUrl(url, 0, 0, &uc) || uc.nScheme != INTERNET_SCHEME_HTTPS) {
         return qfalse;
     }
-    session = WinHttpOpen(L"ioquakelive", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
+    session = WinHttpOpen(L"openql", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
                           WINHTTP_NO_PROXY_BYPASS, 0);
     if (session) {
         WinHttpSetTimeouts(session, timeout, timeout, timeout, timeout);
@@ -317,7 +317,7 @@ static qboolean CL_UpdateHttpGet(const char* address, clUpdateSink_t* sink, int 
         easySetopt(curl, CLU_CURLOPT_CONNECTTIMEOUT, (long)(CL_UPDATE_TIMEOUT_MS / 1000));
         easySetopt(curl, CLU_CURLOPT_FOLLOWLOCATION, 1L);
         easySetopt(curl, CLU_CURLOPT_NOSIGNAL, 1L);
-        easySetopt(curl, CLU_CURLOPT_USERAGENT, "ioquakelive");
+        easySetopt(curl, CLU_CURLOPT_USERAGENT, "openql");
         if (easyPerform(curl) == 0 && easyGetinfo(curl, CLU_CURLINFO_RESPONSE_CODE, &code) == 0 && code == 200) {
             ok = qtrue;
         }
@@ -873,7 +873,7 @@ static void CL_UpdateDownloadFrame(void) {
         if (CL_UpdateExtract()) {
             CL_UpdateSet(&clDownloadState, CLD_READY);
             Cvar_Set("cl_updateStatus", "ready");
-            Com_Printf("The ioquakelive update is ready; it is installed when the game restarts.\n");
+            Com_Printf("The OpenQL update is ready; it is installed when the game restarts.\n");
         } else {
             CL_UpdateSet(&clDownloadState, CLD_FAILED);
             Cvar_Set("cl_updateStatus", "failed");
@@ -884,7 +884,7 @@ static void CL_UpdateDownloadFrame(void) {
         }
     } else if (state == CLD_FAILED && Q_stricmp(Cvar_VariableString("cl_updateStatus"), "failed")) {
         Cvar_Set("cl_updateStatus", "failed");
-        Com_Printf("The ioquakelive update could not be downloaded.\n");
+        Com_Printf("The OpenQL update could not be downloaded.\n");
     }
 }
 
@@ -918,12 +918,12 @@ void CL_UpdateFrame(void) {
     if (CL_UpdateCompare(version, PRODUCT_VERSION) <= 0) {
         Cvar_Set("cl_updateVersion", PRODUCT_VERSION);
         Cvar_Set("cl_updateStatus", "latest");
-        Com_Printf("ioquakelive is up to date (%s)\n", PRODUCT_VERSION);
+        Com_Printf("OpenQL is up to date (%s)\n", PRODUCT_VERSION);
         return;
     }
     Q_strncpyz(clUpdateURL, url, sizeof(clUpdateURL));
     Cvar_Set("cl_updateVersion", version);
     Cvar_Set("cl_updateStatus", "available");
     Cvar_Set("cl_updateAuto", clUpdateAsset[0] && clUpdateDir[0] ? "1" : "0");
-    Com_Printf("A new version of ioquakelive is available: %s\n%s\n", version, url);
+    Com_Printf("A new version of OpenQL is available: %s\n%s\n", version, url);
 }

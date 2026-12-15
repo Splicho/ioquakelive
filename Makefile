@@ -95,7 +95,7 @@ endif
 export CROSS_COMPILING
 
 ifndef CLIENTBIN
-CLIENTBIN=ioquakelive
+CLIENTBIN=openql
 endif
 
 ifndef BASEGAME

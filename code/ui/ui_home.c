@@ -547,7 +547,7 @@ void UI_Home_Banner(void) {
     if (!Q_stricmp(status, "latest")) {
         SM_Fill(-1, y, smVW + 2, h, fill, NULL);
         SM_Centered(smVW * 0.5f, SM_Baseline(FONT_SANS, 18, y + 3.75f, 24.0f), 18, smText,
-                    va("You are running the latest version of ioquakelive (%s).", version), qfalse);
+                    va("You are running the latest version of OpenQL (%s).", version), qfalse);
         return;
     }
     if (!Q_stricmp(status, "downloading") || !Q_stricmp(status, "installing")) {
@@ -558,8 +558,8 @@ void UI_Home_Banner(void) {
         SM_Fill(-1, y, smVW + 2, h, grey, NULL);
         SM_Fill(-1, y, (smVW + 2) * percent / 100.0f, h, fill, NULL);
         SM_Centered(smVW * 0.5f, SM_Baseline(FONT_SANS, 18, y + 3.75f, 24.0f), 18, smText,
-                    Q_stricmp(status, "installing") ? va("Downloading ioquakelive %s... %i%%", version, percent)
-                                                    : va("Installing ioquakelive %s...", version),
+                    Q_stricmp(status, "installing") ? va("Downloading OpenQL %s... %i%%", version, percent)
+                                                    : va("Installing OpenQL %s...", version),
                     qfalse);
         return;
     }
@@ -567,7 +567,7 @@ void UI_Home_Banner(void) {
     if (!Q_stricmp(status, "ready")) {
         index = 2;
         SM_Centered(smVW * 0.5f, SM_Baseline(FONT_SANS, 18, y + 3.75f, 24.0f), 18, smText,
-                    va("ioquakelive %s is installed. Click here to restart the game.", version), qfalse);
+                    va("OpenQL %s is installed. Click here to restart the game.", version), qfalse);
     } else if (!Q_stricmp(status, "failed")) {
         index = 3;
         SM_Centered(smVW * 0.5f, SM_Baseline(FONT_SANS, 18, y + 3.75f, 24.0f), 18, smText,
@@ -575,7 +575,7 @@ void UI_Home_Banner(void) {
     } else {
         index = 1;
         SM_Centered(smVW * 0.5f, SM_Baseline(FONT_SANS, 18, y + 3.75f, 24.0f), 18, smText,
-                    va("ioquakelive %s is available. Click here to %s.", version,
+                    va("OpenQL %s is available. Click here to %s.", version,
                        trap_Cvar_VariableValue("cl_updateAuto") ? "update" : "download it"),
                     qfalse);
     }

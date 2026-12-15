@@ -1,8 +1,8 @@
 /*
 ===========================================================================
-GitHub release updater for ioquakelive.
+GitHub release updater for openql.
 
-Windows-only: checks the latest Splicho/ioquakelive release, asks the user,
+Windows-only: checks the latest Splicho/openql release, asks the user,
 downloads the Windows x64 release zip, then hands off to a small cmd/PowerShell
 helper that expands it after this process exits.
 
@@ -26,11 +26,11 @@ The rest of this file is GPLv2, matching the engine.
 #endif
 
 #define UPDATE_REPO_HOST L"api.github.com"
-#define UPDATE_REPO_PATH L"/repos/Splicho/ioquakelive/releases/latest"
-#define UPDATE_ASSET "ioquakelive-windows-x64.zip"
+#define UPDATE_REPO_PATH L"/repos/Splicho/openql/releases/latest"
+#define UPDATE_ASSET "openql-windows-x64.zip"
 
 static int UpdateMessage(const char* text, UINT flags) {
-    return MessageBoxA(NULL, text, "ioquakelive updater", flags | MB_TOPMOST);
+    return MessageBoxA(NULL, text, "OpenQL updater", flags | MB_TOPMOST);
 }
 
 static const char* JsonString(const char* object, const char* key) {
@@ -83,7 +83,7 @@ static BOOL HttpGet(const wchar_t* host, const wchar_t* path, char** data, DWORD
     *data = NULL;
     *dataLen = 0;
 
-    session = WinHttpOpen(L"ioquakelive-updater/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+    session = WinHttpOpen(L"openql-updater/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                           WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) {
         goto done;
@@ -102,7 +102,7 @@ static BOOL HttpGet(const wchar_t* host, const wchar_t* path, char** data, DWORD
     }
 
     if (!WinHttpAddRequestHeaders(request,
-                                  L"User-Agent: ioquakelive-updater/1.0\r\n"
+                                  L"User-Agent: openql-updater/1.0\r\n"
                                   L"Accept: application/vnd.github+json\r\n",
                                   (DWORD)-1L, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE)) {
         goto done;
@@ -282,7 +282,7 @@ static BOOL UpdateProgressCreate(void) {
     windowClass.lpfnWndProc = UpdateProgressProc;
     windowClass.hInstance = GetModuleHandleA(NULL);
     windowClass.hCursor = LoadCursorA(NULL, IDC_ARROW);
-    windowClass.lpszClassName = "ioquakeliveUpdateProgress";
+    windowClass.lpszClassName = "openqlUpdateProgress";
     RegisterClassA(&windowClass);
 
     windowRect.left = 0;
@@ -297,8 +297,8 @@ static BOOL UpdateProgressCreate(void) {
 
     updateProgressWindow = CreateWindowExA(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-        "ioquakeliveUpdateProgress",
-        "ioquakelive update",
+        "openqlUpdateProgress",
+        "OpenQL update",
         WS_POPUP | WS_CAPTION | WS_SYSMENU,
         x, y,
         windowRect.right - windowRect.left,
@@ -352,7 +352,7 @@ static BOOL HttpDownload(const wchar_t* url, const char* filename) {    URL_COMP
     host[components.dwHostNameLength] = '\0';
     path[components.dwUrlPathLength] = '\0';
 
-    session = WinHttpOpen(L"ioquakelive-updater/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+    session = WinHttpOpen(L"openql-updater/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                           WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) {
         goto done;
@@ -370,7 +370,7 @@ static BOOL HttpDownload(const wchar_t* url, const char* filename) {    URL_COMP
         goto done;
     }
 
-    if (!WinHttpAddRequestHeaders(request, L"User-Agent: ioquakelive-updater/1.0\r\n",
+    if (!WinHttpAddRequestHeaders(request, L"User-Agent: openql-updater/1.0\r\n",
                                   (DWORD)-1L, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE)) {
         goto done;
     }
@@ -539,7 +539,7 @@ static void RunUpdaterAndExit(const char* zipPath, const char* installDir, const
     if (!GetTempPathA(MAX_PATH, scriptPath)) {
         return;
     }
-    Q_strcat(scriptPath, sizeof(scriptPath), "ioquakelive-update.cmd");
+    Q_strcat(scriptPath, sizeof(scriptPath), "openql-update.cmd");
 
     script = fopen(scriptPath, "w");
     if (!script) {
@@ -613,7 +613,7 @@ void Sys_CheckForGithubUpdate(void) {
     }
 
     snprintf(prompt, sizeof(prompt),
-             "A newer ioquakelive is available.\n\n"
+             "A newer OpenQL is available.\n\n"
              "Installed: %s\nLatest: %s\n\n"
              "Download and install it now?",
              PRODUCT_VERSION, tag);
@@ -631,7 +631,7 @@ void Sys_CheckForGithubUpdate(void) {
         UpdateMessage("Could not determine the temporary directory.", MB_OK | MB_ICONERROR);
         return;
     }
-    snprintf(zipPath, sizeof(zipPath), "%sioquakelive-%s.zip", tempPath, tag);
+    snprintf(zipPath, sizeof(zipPath), "%sopenql-%s.zip", tempPath, tag);
     DeleteFileA(zipPath);
 
     if (MultiByteToWideChar(CP_ACP, 0, assetUrl, -1, assetUrlWide, ARRAY_LEN(assetUrlWide)) <= 0) {

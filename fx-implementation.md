@@ -1,7 +1,7 @@
 # WolfcamQL `.fx` Scripting Port - Implementation Notes
 
 Last updated: 2026-11-21
-Repository: `C:\Users\stupi\Documents\Repos\ioquakelive`
+Repository: `C:\Users\stupi\Documents\Repos\openql`
 Reference tree: `C:\Users\stupi\Documents\Repos\wolfcamql-master`
 
 This document describes what was ported, where it lives, what is verified, what is broken, and what a follow-up agent should do next. It intentionally documents approximations and failures. Do not assume "it compiles" means "it works."
@@ -102,7 +102,7 @@ is still required; no game or server was launched during this repair.
   rail-disc functions from each renderer against minimal test data. All three
   pass high-bit sorting, stable equal-key ordering, ring geometry and vertex alpha.
 - Fresh engine executables, renderer DLLs, cgame/game/UI DLLs and `iobin.pk3` are
-  staged in `build/ioquakelive-windows-x64/`, with SHA-256 verification against
+  staged in `build/openql-windows-x64/`, with SHA-256 verification against
   `build/Release/x64/`. Optional FX asset packs and the user's script are untouched.
 
 ### Runtime follow-up and limits
@@ -166,12 +166,12 @@ The repository remains uncommitted. No proprietary assets were added or bundled.
 There are two build trees:
 
 - Build output: `build\Release\x64\`
-- Staged game: `build\ioquakelive-windows-x64\`
+- Staged game: `build\openql-windows-x64\`
 
 The staged cgame can be **stale** even after a successful build. At one point:
 
 - `build\Release\x64\baseq3\cgamex86_64.dll` = `1,479,168` bytes (new)
-- `build\ioquakelive-windows-x64\baseq3\cgamex86_64.dll` = `1,477,632` bytes (old)
+- `build\openql-windows-x64\baseq3\cgamex86_64.dll` = `1,477,632` bytes (old)
 
 That is why "nothing changed" after adding physics and q3mme renderer types: the game was loading the old cgame.
 
@@ -180,7 +180,7 @@ That is why "nothing changed" after adding physics and q3mme renderer types: the
 ```powershell
 Get-Item `
   build\Release\x64\baseq3\cgamex86_64.dll, `
-  build\ioquakelive-windows-x64\baseq3\cgamex86_64.dll |
+  build\openql-windows-x64\baseq3\cgamex86_64.dll |
   Select-Object FullName,Length,LastWriteTime
 ```
 
@@ -193,7 +193,7 @@ Renderer DLLs must be staged too:
 - `opengl1x86_64.dll`
 - `opengl2x86_64.dll`
 - `vulkanx86_64.dll`
-- `ioquakelive.x86_64.exe` / `ioquakelive-vulkan.x86_64.exe` when engine code changes
+- `openql.x86_64.exe` / `openql-vulkan.x86_64.exe` when engine code changes
 
 ---
 
@@ -202,7 +202,7 @@ Renderer DLLs must be staged too:
 Windows x64 Release with VS 2022:
 
 ```powershell
-msbuild misc\msvc\ioquakelive.sln `
+msbuild misc\msvc\openql.sln `
   /p:Configuration=Release `
   /p:Platform=x64 `
   /p:PlatformToolset=v143 `
@@ -327,8 +327,8 @@ Loading summary in `fxdebug.log` is the fastest way to confirm what the parser a
 
 ### Runtime content
 
-- `build/ioquakelive-windows-x64/baseq3/scripts/*.fx` (user scripts, including `madir.fx`)
-- `build/ioquakelive-windows-x64/baseq3/pak01.pk3` (gore + FX assets + shipped scripts)
+- `build/openql-windows-x64/baseq3/scripts/*.fx` (user scripts, including `madir.fx`)
+- `build/openql-windows-x64/baseq3/pak01.pk3` (gore + FX assets + shipped scripts)
 - `build/Release/x64/baseq3/` equivalents
 
 Only `pak00.pk3`, `pak01.pk3`, and `iobin.pk3` are shipped. `pak-gore.pk3`,
@@ -664,7 +664,7 @@ Get-ChildItem C:\Users\stupi -Recurse -File -Filter fxdebug.log
 
 Expected location:
 
-`build\ioquakelive-windows-x64\baseq3\fxdebug.log`
+`build\openql-windows-x64\baseq3\fxdebug.log`
 
 or `%APPDATA%\quakelive\baseq3\fxdebug.log`.
 
