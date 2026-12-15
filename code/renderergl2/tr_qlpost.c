@@ -391,6 +391,46 @@ const void* RB_AccumulateVideoFrameCmd(const void* data) {
     return (const void*)(cmd + 1);
 }
 
+/*
+Video capture in I420: the colour corrected frame in screenScratchFbo becomes
+the bytes of a top-down planar 4:2:0 frame (Y, then U, then V), four per texel
+of tr.videoYuvFbo, so one glReadPixels of width / 4 x height * 3 / 2 RGBA
+texels returns the frame as the encoder takes it. Leaves tr.videoYuvFbo bound.
+qfalse (nothing drawn) when the size does not fit or the GPU cannot: the
+caller converts on the CPU instead. Made on first use, kept until vid_restart.
+*/
+qboolean RB_VideoYuvConvert(int width, int height) {
+    if ((width & 3) || (height & 1) || !tr.screenScratchImage || tr.screenScratchImage->width != width ||
+        tr.screenScratchImage->height != height) {
+        return qfalse;
+    }
+
+    if (!tr.videoYuvTried) {
+        tr.videoYuvTried = qtrue;
+        if (GLSL_InitVideoYuvShader()) {
+            tr.videoYuvImage = R_CreateImage("*videoYuv", NULL, width / 4, height * 3 / 2, IMGTYPE_COLORALPHA,
+                                             IMGFLAG_NO_COMPRESSION | IMGFLAG_CLAMPTOEDGE, GL_RGBA8);
+            tr.videoYuvFbo = FBO_Create("_videoYuv", width / 4, height * 3 / 2);
+            FBO_AttachImage(tr.videoYuvFbo, tr.videoYuvImage, GL_COLOR_ATTACHMENT0, 0);
+            if (!R_CheckFBO(tr.videoYuvFbo)) {
+                tr.videoYuvFbo = NULL;
+            }
+        }
+        if (!tr.videoYuvFbo) {
+            ri.Printf(PRINT_WARNING, "video capture: no GPU colour conversion, converting on the CPU\n");
+        }
+    }
+    if (!tr.videoYuvFbo || tr.videoYuvFbo->width != width / 4 || tr.videoYuvFbo->height != height * 3 / 2) {
+        return qfalse;
+    }
+
+    FBO_BlitFromTexture(tr.screenScratchImage, NULL, NULL, tr.videoYuvFbo, NULL, &tr.videoYuvShader, NULL, 0);
+    backEnd.projection2D = qfalse;
+    FBO_Bind(tr.videoYuvFbo);
+
+    return qtrue;
+}
+
 qboolean R_CaptureGammaCorrect(void) {
     return !r_colorCorrectActive->integer && tr.overbrightBits > 0 && glConfig.deviceSupportsGamma;
 }

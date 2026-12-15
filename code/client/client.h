@@ -326,6 +326,7 @@ extern cvar_t* cl_timedemo;
 extern cvar_t* cl_videoFrameRate;
 extern cvar_t* cl_videoCrf;
 extern cvar_t* cl_aviPipeFormat;
+extern cvar_t* cl_aviPipeYUV;
 extern cvar_t* cl_aviMotionJpeg;
 extern cvar_t* cl_aviMotionBlur;
 extern cvar_t* cl_aviShutter;

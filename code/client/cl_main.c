@@ -63,6 +63,7 @@ cvar_t* cl_matchAlerts;
 cvar_t* cl_videoFrameRate;
 cvar_t* cl_videoCrf;
 cvar_t* cl_aviPipeFormat;
+cvar_t* cl_aviPipeYUV;
 cvar_t* cl_aviMotionJpeg;
 cvar_t* cl_aviMotionBlur;
 cvar_t* cl_aviShutter;
@@ -3858,6 +3859,9 @@ void CL_Init(void) {
     Cvar_SetDescription(cl_aviPipeFormat, "ffmpeg codec options of `video` captures (ffmpeg next to the game or in PATH), e.g. \"-c:v h264_nvenc -preset p5 -tune hq -rc vbr -cq 14 -b:v 0 -an\". The engine keeps the piped input, the BT.709 limited-range yuv420p conversion and colour tags, and the .mp4 output. Codec options only (-c:v, -preset, -tune, -rc, -cq, -crf, -b:v, -frames:v, -movflags, -an...), no paths: anything else stops `video`. Empty: libx264 at cl_videoCrf with AAC audio. Windows uses its built-in encoder first. Split on spaces, \"double quotes\" keep one argument; no shell is involved. Protected: a server or a game module's cvar calls cannot change it.");
     Cvar_Get("cl_videoRecording", "0", CVAR_ROM);
     cl_aviMotionJpeg = Cvar_Get("cl_aviMotionJpeg", "1", CVAR_ARCHIVE);
+    cl_aviPipeYUV = Cvar_Get("cl_aviPipeYUV", "1", 0);
+    Cvar_CheckRange(cl_aviPipeYUV, 0, 1, qtrue);
+    Cvar_SetDescription(cl_aviPipeYUV, "1: `video` hands ffmpeg frames already in BT.709 limited-range yuv420p, converted on the GPU by the OpenGL2 renderer (the same values ffmpeg's own conversion gives, at half the bytes): ffmpeg only encodes. 0: BGR frames that ffmpeg converts on the CPU.");
     cl_aviMotionBlur = Cvar_Get("cl_aviMotionBlur", "0", CVAR_ARCHIVE);
     Cvar_CheckRange(cl_aviMotionBlur, 0, 64, qtrue);
     Cvar_SetDescription(cl_aviMotionBlur, "Motion blur QUALITY of `video` captures: sub-frames drawn and blended per video frame (0 off; 4 draft, 8 good, 16-32 smooth streaks). Each sub-frame costs one more full frame of rendering. OpenGL2 renderer only. Intensity: cl_aviShutter and cl_aviShutterWindow.");
