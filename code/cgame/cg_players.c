@@ -2448,6 +2448,9 @@ void CG_Player(centity_t* cent) {
     if (!ci->infoValid) {
         return;
     }
+    if (CG_GoreForceGibbed(cent)) {
+        return;
+    }
 
     if (cent->currentState.powerups & (1 << PW_FLIGHT)) {
         CG_FX_RunPlayerScript(EffectScripts.playerFlight, cent, cent->lerpOrigin, 0);

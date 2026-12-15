@@ -804,6 +804,33 @@ static void CG_PointOfInterest(centity_t* cent) {
     if (cg_debugEvents.integer) { \
         CG_Printf(x "\n");        \
     }
+/*
+The gib burst of a player body (EV_GIB_PLAYER, and the forced gibs of
+cg_goreForceGib): the `gibbed` .fx script when one is loaded, else the gore
+burst or the stock gibs, with the gib sound.
+*/
+void CG_GibBurst(centity_t* cent, const vec3_t dir) {
+    entityState_t* es = &cent->currentState;
+    vec3_t stockDir;
+
+    if (*EffectScripts.gibbed) {
+        CG_FX_GibPlayer(cent);
+        return;
+    }
+    if (!(es->eFlags & EF_KAMIKAZE)) {
+        if (CG_Q3GibsEnabled() || (CG_GoreActive() && cgs.media.gibSound)) {
+            trap_S_StartSound(NULL, es->number, CHAN_BODY, cgs.media.gibSound);
+        } else {
+            trap_S_StartSound(NULL, es->number, CHAN_BODY, cgs.media.electroGibSound[(rand() & 4) ? 3 : 0]);
+        }
+    }
+    if (CG_GoreGibPlayer(cent, dir)) {
+        return;
+    }
+    VectorCopy(dir, stockDir);
+    CG_GibPlayer(cent->lerpOrigin, stockDir);
+}
+
 void CG_EntityEvent(centity_t* cent, vec3_t position) {
     entityState_t* es;
     int event;
@@ -1633,6 +1660,9 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
         case EV_DEATH3:
             DEBUGNAME("EV_DEATHx");
             trap_S_StartSound(NULL, es->number, CHAN_VOICE, CG_CustomSound(es->number, va("*death%i.wav", event - EV_DEATH1 + 1)));
+            if (!CG_GoreForceGib(cent, qtrue)) {
+                CG_GoreDeathBleed(cent);
+            }
             break;
 
         case EV_DROWN:
@@ -1681,18 +1711,9 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
 
         case EV_GIB_PLAYER:
             DEBUGNAME("EV_GIB_PLAYER");
-            if (*EffectScripts.gibbed) {
-                CG_FX_GibPlayer(cent);
+            if (CG_GoreForceGibbed(cent)) {
+                /* cg_goreForceGib already blew this body apart */
                 break;
-            }
-            if (!(es->eFlags & EF_KAMIKAZE)) {
-                if (CG_Q3GibsEnabled() || (CG_GoreActive() && cgs.media.gibSound)) {
-                    trap_S_StartSound(NULL, es->number, CHAN_BODY,
-                                      cgs.media.gibSound);
-                } else {
-                    trap_S_StartSound(NULL, es->number, CHAN_BODY,
-                                      cgs.media.electroGibSound[(rand() & 4) ? 3 : 0]);
-                }
             }
             ByteToDir(es->eventParm, dir);
             if (!es->eventParm || dir[2] < -0.99f) {
@@ -1700,10 +1721,7 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
             } else {
                 dir[2] += 0.6f;
             }
-            if (CG_GoreGibPlayer(cent, dir)) {
-                break;
-            }
-            CG_GibPlayer(cent->lerpOrigin, dir);
+            CG_GibBurst(cent, dir);
             break;
 
         case EV_DEBUG_LINE:
@@ -1940,6 +1958,13 @@ void CG_CheckEvents(centity_t* cent) {
         }
     }
     if (CG_EventIsStale()) {
+        /* a seek ran past this death: no burst, but keep the body hidden */
+        int ev = cent->currentState.event & ~EV_EVENT_BITS;
+
+        if (ev >= EV_DEATH1 && ev <= EV_DEATH3) {
+            BG_EvaluateTrajectory(&cent->currentState.pos, cg.snap->serverTime, cent->lerpOrigin);
+            CG_GoreForceGib(cent, qfalse);
+        }
         return;
     }
 
