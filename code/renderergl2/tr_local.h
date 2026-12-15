@@ -936,6 +936,12 @@ typedef struct srfEdgeChip_s {
     int pshadowBits;
     int firstIndex, numIndexes;  // GL_UNSIGNED_INT indexes
     int numVerts;
+    // the chamfers alone (the end of the range above), drawn for a chipped
+    // neighbour when this surface is not drawn chipped itself
+    struct srfEdgeChip_s* chamfers;
+    struct msurface_s** partners;  // surfaces sharing a chipped edge with this one
+    int numPartners;
+    int drawnView;  // tr.viewCount when drawn chipped
 } srfEdgeChip_t;
 
 typedef struct {
@@ -2415,6 +2421,12 @@ void RB_SurfaceEdgeChip(srfEdgeChip_t* surf);
 void RB_EdgeChipDraw(void);
 void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheader_t* header);
 qboolean R_EdgeChipNear(const msurface_t* surf);
+void R_EdgeChipDrawn(msurface_t* surf);
+void R_EdgeChipBeginView(void);
+void R_EdgeChipEndView(void);
+extern cvar_t* r_edgeChipDebug;
+qboolean R_EdgeChipSweepView(const refdef_t* fd, refdef_t* out, qboolean* worldOnly);
+void RB_EdgeChipCapture(void);
 
 /* soft sprites (tr_softsprites.c) */
 #define SOFT_TMU 12 /* the opaque depth soft sprites read, bound again before each soft draw */
