@@ -67,7 +67,7 @@ static int RB_CompareFloats(const void* a, const void* b) {
 
 void R_ShockwaveInit(void) {
     r_shockwave = ri.Cvar_Get("r_shockwave", "0", CVAR_ARCHIVE);
-    ri.Cvar_SetDescription(r_shockwave, "Bend the view in an expanding ring around explosions and rail impacts.\n0 off, 1 always, 2 only while a demo is playing.\nIf it was 0 when the renderer started, enabling it needs one vid_restart.");
+    ri.Cvar_SetDescription(r_shockwave, "Bend the view in an expanding ring around explosions and rail impacts.\n0 off, 1 always, 2 only while a demo is playing.\nSwitches on at any time with r_hdr 1; without it, a vid_restart if no other scene pass was on when the renderer started.");
 
     r_shockwaveStrength = ri.Cvar_Get("r_shockwaveStrength", "1", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_shockwaveStrength, "How far shock waves bend the view, 0 to 3. 1 is a clear but not cartoonish ripple.");
