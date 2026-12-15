@@ -224,6 +224,11 @@ typedef enum {
 
     CG_PREFETCH_CLIENT,
 
-    CG_STREAMER_STATE
+    CG_STREAMER_STATE,
+
+    // void CG_DemoSeekStep(int serverTime): a fast demo seek read the demo
+    // up to serverTime without drawing; take the snapshots and server
+    // commands up to it, events and effects left out
+    CG_DEMO_SEEK_STEP
 } cgameExport_t;
 

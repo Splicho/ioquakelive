@@ -79,6 +79,7 @@ cvar_t* cl_packetdelay;
 cvar_t* sv_packetdelay;
 cvar_t* com_cameraMode;
 cvar_t* com_ansiColor;
+cvar_t* com_headless;
 cvar_t* com_unfocused;
 cvar_t* com_maxfpsUnfocused;
 cvar_t* com_minimized;
@@ -386,6 +387,15 @@ void Com_ParseCommandLine(char* commandLine) {
         }
         commandLine++;
     }
+}
+
+/*
+com_headless 1 runs the client without a window: the renderer draws into an
+offscreen surface (Linux only, see GLimp) and dialogs are answered on their own,
+so unattended renders and tests never show anything on the desktop.
+*/
+qboolean Com_Headless(void) {
+    return (com_headless && com_headless->integer) ? qtrue : qfalse;
 }
 
 qboolean Com_SafeMode(void) {
@@ -1920,7 +1930,9 @@ static void Com_CheckCrash(void) {
     com_ignoreCrash = Cvar_Get("com_ignoreCrash", "0", 0);
     com_crashed = Cvar_Get("com_crashed", "0", CVAR_ROM);
 
-    if (!com_demoWindowParent && Sys_WritePIDFile(BASEGAME_DIR) && !com_ignoreCrash->integer) {
+    /* A headless run never asks about safe mode: safe mode would drop the
+       settings an unattended render was started with. */
+    if (!com_demoWindowParent && Sys_WritePIDFile(BASEGAME_DIR) && !com_ignoreCrash->integer && !Com_Headless()) {
         Cvar_Set("com_crashed", "1");
     }
     if (!com_crashed->integer) {
@@ -2043,6 +2055,7 @@ void Com_Init(char* commandLine) {
     Cbuf_Init();
 
     Com_StartupVariable(NULL);
+    com_headless = Cvar_Get("com_headless", "0", CVAR_INIT);
 
     Com_InitZoneMemory();
     Cmd_Init();

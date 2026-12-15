@@ -454,6 +454,35 @@ void RE_TakeVideoFrame(int width, int height, byte* captureBuffer, byte* encodeB
     cmd->captureBuffer = captureBuffer;
     cmd->encodeBuffer = encodeBuffer;
     cmd->motionJpeg = motionJpeg;
+    cmd->format = VIDEOFRAME_BGR;
+    cmd->async = qfalse;
+}
+
+/*
+A video frame for an encoder: the layout it asks for and, with
+r_videoReadbackBuffers 2 or more, read back through a ring of pixel buffers so
+the copy overlaps the next frames instead of waiting for the GPU.
+*/
+void RE_CaptureVideoFrame(int width, int height, byte* captureBuffer, byte* encodeBuffer, int format) {
+    videoFrameCommand_t* cmd;
+
+    if (!tr.registered) {
+        return;
+    }
+
+    cmd = R_GetCommandBuffer(sizeof(*cmd));
+    if (!cmd) {
+        return;
+    }
+
+    cmd->commandId = RC_VIDEOFRAME;
+    cmd->width = width;
+    cmd->height = height;
+    cmd->captureBuffer = captureBuffer;
+    cmd->encodeBuffer = encodeBuffer;
+    cmd->motionJpeg = qfalse;
+    cmd->format = format == VIDEOFRAME_I420 ? VIDEOFRAME_I420 : VIDEOFRAME_BGR;
+    cmd->async = r_videoReadbackBuffers->integer >= 2 ? qtrue : qfalse;
 }
 
 void RE_Get_Advertisements(int* num, float* verts, char shaders[][MAX_QPATH]) {

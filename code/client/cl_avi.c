@@ -62,6 +62,7 @@ typedef struct aviFileData_s {
     int numVideoFrames;
     int maxRecordSize;
     qboolean motionJpeg;
+    int frameFormat; /* VIDEOFRAME_BGR, or VIDEOFRAME_I420 into ffmpeg (cl_aviPipeYUV) */
 
     qboolean audio;
     audioFormat_t a;
@@ -194,6 +195,8 @@ void CL_WriteAVIHeader(void) {
 
                     if (afd.motionJpeg)
                         WRITE_STRING("MJPG");
+                    else if (afd.frameFormat == VIDEOFRAME_I420)
+                        WRITE_STRING("I420");
                     else
                         WRITE_4BYTES(0);
 
@@ -220,13 +223,17 @@ void CL_WriteAVIHeader(void) {
                     WRITE_4BYTES(afd.width);
                     WRITE_4BYTES(afd.height);
                     WRITE_2BYTES(1);
-                    WRITE_2BYTES(24);
+                    WRITE_2BYTES(afd.frameFormat == VIDEOFRAME_I420 ? 12 : 24);
 
                     if (afd.motionJpeg)
                     {
                         WRITE_STRING("MJPG");
                         WRITE_4BYTES(afd.width *
                                      afd.height);
+                    } else if (afd.frameFormat == VIDEOFRAME_I420) {
+                        /* planar 4:2:0, already BT.709 limited range: ffmpeg only encodes it */
+                        WRITE_STRING("I420");
+                        WRITE_4BYTES(afd.width * afd.height * 3 / 2);
                     } else {
                         WRITE_4BYTES(0);
                         WRITE_4BYTES(afd.width *
@@ -311,7 +318,7 @@ static void CL_VideoAudioFormat(void) {
     }
 }
 
-static qboolean CL_OpenAVIForWriting(const char* fileName, void* pipe) {
+static qboolean CL_OpenAVIForWriting(const char* fileName, void* pipe, int frameFormat) {
     if (afd.fileOpen)
         return qfalse;
 
@@ -323,6 +330,7 @@ static qboolean CL_OpenAVIForWriting(const char* fileName, void* pipe) {
     }
 
     afd.pipe = pipe;
+    afd.frameFormat = pipe ? frameFormat : VIDEOFRAME_BGR;
     if (!pipe) {
         if ((afd.f = FS_FOpenFileWrite(fileName)) <= 0)
             return qfalse;
@@ -386,7 +394,7 @@ static qboolean CL_CheckFileSize(int bytesToAdd) {
     if (newFileSize > INT_MAX) {
         CL_CloseAVI();
 
-        CL_OpenAVIForWriting(va("%s_", afd.fileName), NULL);
+        CL_OpenAVIForWriting(va("%s_", afd.fileName), NULL, VIDEOFRAME_BGR);
 
         return qtrue;
     }
@@ -641,6 +649,11 @@ void CL_TakeVideoFrame(void) {
     if (!afd.fileOpen)
         return;
 
+    /* into an encoder: asynchronous readback, frames may come a few frames later (CL_CloseAVIFile flushes them) */
+    if ((afd.pipe || afd.encoder) && re.CaptureVideoFrame) {
+        re.CaptureVideoFrame(afd.width, afd.height, afd.cBuffer, afd.eBuffer, afd.frameFormat);
+        return;
+    }
     re.TakeVideoFrame(afd.width, afd.height,
                       afd.cBuffer, afd.eBuffer, afd.motionJpeg);
 }
@@ -741,6 +754,11 @@ static qboolean CL_CloseAVIFile(void) {
 
     if (!afd.fileOpen)
         return qfalse;
+
+    /* the frames still being read back go out before the encoder is closed */
+    if ((afd.pipe || afd.encoder) && re.FlushVideoFrames) {
+        re.FlushVideoFrames();
+    }
 
     afd.fileOpen = qfalse;
     com_uncappedFrames = qfalse;
@@ -1000,7 +1018,15 @@ static qboolean CL_VideoPipeFormatOk(const char** args, char* buf, int bufSize, 
     return CL_VideoPipeArgsAllowed(args, *count);
 }
 
-static void* CL_VideoOpenFfmpeg(const char* file) {
+/* the frame layout `video` pipes into ffmpeg */
+static int CL_VideoPipeLayout(void) {
+    if (cl_aviPipeYUV->integer && re.CaptureVideoFrame && !(cls.glconfig.vidWidth & 1) && !(cls.glconfig.vidHeight & 1)) {
+        return VIDEOFRAME_I420;
+    }
+    return VIDEOFRAME_BGR;
+}
+
+static void* CL_VideoOpenFfmpeg(const char* file, int frameFormat) {
     char out[MAX_OSPATH];
     char log[MAX_OSPATH];
     char exe[MAX_OSPATH];
@@ -1009,7 +1035,11 @@ static void* CL_VideoOpenFfmpeg(const char* file) {
                           "-loglevel",   "warning",
                           "-f",          "avi",
                           "-i",          "-",
-                          "-vf",         "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+                          "-vf",         frameFormat == VIDEOFRAME_I420 ?
+                                             /* already converted: only tag the frames as the scale filter
+                                                does (range and matrix), so nothing converts them again */
+                                             "setparams=range=tv:colorspace=bt709" :
+                                             "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
                           "-c:v",        "libx264",
                           "-preset",     "medium",
                           "-crf",        crf,
@@ -1089,6 +1119,7 @@ void CL_VideoInit(void) {
 void CL_Video_f(void) {
     char file[MAX_QPATH];
     void* pipe;
+    int layout;
 
     if (!clc.demoplaying) {
         Com_Printf("video only works while playing a demo\n");
@@ -1114,12 +1145,13 @@ void CL_Video_f(void) {
                    afd.frameRate);
         return;
     }
-    pipe = CL_VideoOpenFfmpeg(file);
+    layout = CL_VideoPipeLayout();
+    pipe = CL_VideoOpenFfmpeg(file, layout);
     if (!pipe) {
         Com_Printf(S_COLOR_YELLOW "ffmpeg not found: recording a large .avi instead. Put ffmpeg next to the game for .mp4\n");
         CL_VideoFileName(file, sizeof(file), Cmd_Argc() > 1 ? Cmd_Argv(1) : "", "avi");
     }
-    if (!CL_OpenAVIForWriting(file, pipe)) {
+    if (!CL_OpenAVIForWriting(file, pipe, layout)) {
         if (pipe) {
             Sys_PipeClose(pipe);
         }
@@ -1131,6 +1163,7 @@ void CL_Video_f(void) {
 
 qboolean CL_VideoRecordTo(const char* file) {
     void* pipe;
+    int layout;
 
     if (!clc.demoplaying || afd.fileOpen) {
         return qfalse;
@@ -1139,11 +1172,12 @@ qboolean CL_VideoRecordTo(const char* file) {
     if (CL_VideoOpenEncoder(file)) {
         return qtrue;
     }
-    pipe = CL_VideoOpenFfmpeg(file);
+    layout = CL_VideoPipeLayout();
+    pipe = CL_VideoOpenFfmpeg(file, layout);
     if (!pipe) {
         return qfalse;
     }
-    if (!CL_OpenAVIForWriting(file, pipe)) {
+    if (!CL_OpenAVIForWriting(file, pipe, layout)) {
         Sys_PipeClose(pipe);
         return qfalse;
     }
