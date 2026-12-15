@@ -260,6 +260,7 @@ vmCvar_t cg_goreStainLayer;
 vmCvar_t cg_goreDropLife;
 vmCvar_t cg_goreAmount;
 vmCvar_t cg_goreDeath;
+vmCvar_t cg_goreForceGib;
 vmCvar_t cg_goreLodNear;
 vmCvar_t cg_goreLodFar;
 vmCvar_t cg_goreStats;
@@ -677,6 +678,7 @@ static cvarTable_t cvarTable[] = {
     {&cg_goreDropLife, "cg_goreDropLife", "1", CVAR_ARCHIVE},
     {&cg_goreAmount, "cg_goreAmount", "1", CVAR_ARCHIVE},
     {&cg_goreDeath, "cg_goreDeath", "0", CVAR_ARCHIVE},
+    {&cg_goreForceGib, "cg_goreForceGib", "0", CVAR_ARCHIVE},
     {&cg_goreLodNear, "cg_goreLodNear", "600", CVAR_ARCHIVE},
     {&cg_goreLodFar, "cg_goreLodFar", "1600", CVAR_ARCHIVE},
     {&cg_goreStats, "cg_goreStats", "0", CVAR_TEMP},

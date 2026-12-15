@@ -2274,6 +2274,132 @@ void CG_GoreDeathBleed(centity_t* cent) {
 }
 
 /*
+cg_goreForceGib (demo playback only): 1 gibs every kill made by the demo
+player, 2 every death. Most Quake Live kills do not gib (the server gibs
+only a body under -40 health), so the death event (EV_DEATH1-3) gets the gib
+burst at the body, thrown along the blow, and the body is hidden until the
+player respawns: the client entity while it is dead, and the body queue copy
+left where it lay. A death that the demo gibs itself never sends EV_DEATHx,
+and an EV_GIB_PLAYER for a body already blown apart here is skipped, so
+nothing bursts twice.
+*/
+#define FORCEGIB_TRAIL 4 /* where the last few forced corpses lay */
+
+typedef struct {
+    qboolean dead;                   /* the client entity is a hidden corpse */
+    int numSpots;
+    vec3_t spots[FORCEGIB_TRAIL];    /* newest last; the live one follows the corpse */
+} forceGib_t;
+
+static forceGib_t forceGib[MAX_CLIENTS];
+
+void CG_GoreForceGibReset(void) {
+    memset(forceGib, 0, sizeof(forceGib));
+}
+
+static qboolean CG_GoreForceGibOn(void) {
+    return cg.demoPlayback && cg_goreForceGib.integer > 0;
+}
+
+/* The killer of `clientNum` from the obituary in this snapshot, or -1. */
+static int CG_GoreKiller(int clientNum) {
+    int i;
+
+    for (i = 0; cg.snap && i < cg.snap->numEntities; i++) {
+        const entityState_t* es = &cg.snap->entities[i];
+
+        if (es->eType == ET_EVENTS + EV_OBITUARY && es->otherEntityNum == clientNum) {
+            return es->otherEntityNum2;
+        }
+    }
+    return -1;
+}
+
+/*
+At a death event: gib the body when cg_goreForceGib wants it (and burst is
+set: a death a seek ran past only hides the body). Returns whether it did.
+*/
+qboolean CG_GoreForceGib(centity_t* cent, qboolean burst) {
+    int clientNum = cent->currentState.number;
+    forceGib_t* fg;
+    vec3_t dir;
+    int killer;
+
+    if (!CG_GoreForceGibOn() || clientNum < 0 || clientNum >= MAX_CLIENTS || !cg.snap) {
+        return qfalse;
+    }
+    fg = &forceGib[clientNum];
+    killer = CG_GoreKiller(clientNum);
+    if (cg_goreForceGib.integer == 1 && (killer != cg.snap->ps.clientNum || killer == clientNum)) {
+        fg->dead = qfalse;
+        return qfalse;
+    }
+
+    if (fg->numSpots == FORCEGIB_TRAIL) {
+        memmove(fg->spots[0], fg->spots[1], sizeof(fg->spots[0]) * (FORCEGIB_TRAIL - 1));
+        fg->numSpots--;
+    }
+    VectorCopy(cent->lerpOrigin, fg->spots[fg->numSpots]);
+    fg->numSpots++;
+    fg->dead = qtrue;
+    if (!burst) {
+        return qtrue;
+    }
+
+    /* the knockback of the killing blow; else away from the killer; else up */
+    VectorCopy(cent->currentState.pos.trDelta, dir);
+    if (VectorNormalize(dir) < 60.0f) {
+        if (killer >= 0 && killer < MAX_CLIENTS && killer != clientNum && cg_entities[killer].currentValid) {
+            VectorSubtract(cent->lerpOrigin, cg_entities[killer].lerpOrigin, dir);
+            dir[2] = 0.0f;
+            VectorNormalize(dir);
+        } else {
+            VectorClear(dir);
+        }
+    }
+    dir[2] += 0.6f;
+    CG_GibBurst(cent, dir);
+    return qtrue;
+}
+
+/* Whether this player body was blown apart by cg_goreForceGib (draw nothing). */
+qboolean CG_GoreForceGibbed(const centity_t* cent) {
+    const entityState_t* es = &cent->currentState;
+    forceGib_t* fg;
+    int i;
+
+    if (!CG_GoreForceGibOn() || es->clientNum < 0 || es->clientNum >= MAX_CLIENTS) {
+        return qfalse;
+    }
+    fg = &forceGib[es->clientNum];
+    if (!fg->numSpots) {
+        return qfalse;
+    }
+    if (es->number == es->clientNum) {
+        /* the client entity: hidden until it is seen alive again */
+        if (!(es->eFlags & EF_DEAD)) {
+            fg->dead = qfalse;
+            return qfalse;
+        }
+        if (!fg->dead) {
+            return qfalse;
+        }
+        VectorCopy(cent->lerpOrigin, fg->spots[fg->numSpots - 1]);
+        return qtrue;
+    }
+    /* a body queue copy: where one of the forced corpses came to rest */
+    if (!(es->eFlags & EF_DEAD)) {
+        return qfalse;
+    }
+    for (i = 0; i < fg->numSpots; i++) {
+        if (Distance(cent->lerpOrigin, fg->spots[i]) < 64.0f) {
+            return qtrue;
+        }
+    }
+    return qfalse;
+}
+
+/*
 goretest [cause] [count] [metal] [distance]
 
 Cheat/demo tool: gib `count` bodies `distance` (200) units in front of the view, pushed
