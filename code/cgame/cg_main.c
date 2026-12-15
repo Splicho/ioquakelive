@@ -2394,8 +2394,9 @@ void CG_BuildSpectatorString(void) {
     int i, place;
     clientInfo_t* ci;
     const char* prefix;
-    char* in;
+    const char* in;
     char* out;
+    char name[MAX_QPATH];
 
     for (i = 0; i < MAX_CLIENTS; i++) {
         if (cgs.clientinfo[i].infoValid && cgs.clientinfo[i].team == TEAM_SPECTATOR) {
@@ -2422,8 +2423,11 @@ void CG_BuildSpectatorString(void) {
             }
         }
 
-        out = ci->name;
-        for (in = ci->name; *in; in++) {
+        // the list shows the names without colours; the client's own name
+        // keeps them (stripping it in place made it depend on when the
+        // player infos were last rebuilt)
+        out = name;
+        for (in = ci->name; *in && out < name + sizeof(name) - 1; in++) {
             if (*in == Q_COLOR_ESCAPE && in[1] && in[1] >= '0' && in[1] <= '7') {
                 in++;
             } else if ((unsigned char)*in >= ' ') {
@@ -2432,7 +2436,7 @@ void CG_BuildSpectatorString(void) {
         }
         *out = '\0';
 
-        Q_strncpyz(cg.notifyMessages[i], va("%s%s", prefix, ci->name), sizeof(cg.notifyMessages[i]));
+        Q_strncpyz(cg.notifyMessages[i], va("%s%s", prefix, name), sizeof(cg.notifyMessages[i]));
     }
 
     if (count != cg.notifyCount) {

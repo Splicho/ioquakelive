@@ -1103,6 +1103,22 @@ static int CL_DemoPos(void) {
 #define DEMO_BACKUPS			(DEMO_SPREAD_BACKUPS + DEMO_RECENT_BACKUPS)
 #define DEMO_RECENT_SPACING		10000
 
+/*
+The last server command of each kind that leaves state in the cgame and not
+in the config strings (scores, team overlay, stats): a backup keeps them, so
+a rewind hands them to the cgame again after CG_DEMO_REWIND cleared it.
+*/
+#define DEMO_STATE_CMDS		24
+
+typedef struct {
+	int		count;
+	int		order[DEMO_STATE_CMDS];
+	char	text[DEMO_STATE_CMDS][MAX_STRING_CHARS];
+} demoStateCmds_t;
+
+static demoStateCmds_t	demoStateCmds;
+static int				demoStateOrder;
+
 typedef struct {
 	qboolean			valid;
 	int					pos;
@@ -1111,7 +1127,91 @@ typedef struct {
 	int					lastSnap;
 	clientActive_t		cl;
 	clientConnection_t	clc;
+	demoStateCmds_t		stateCmds;
 } demoBackup_t;
+
+// the length of the key of a state command (its name, and the client it is
+// about for the stats ones), 0 for any other command
+static int CL_DemoStateKey(const char *cmd) {
+	static const char *kinds[] = {
+		"scores", "smscores", "adscores", "tinfo", "acc", "race_info", "race_init",
+		"pstats", "castats", "ctfstats", "tdmstats"
+	};
+	int len = 0, i;
+
+	while (cmd[len] && cmd[len] != ' ') {
+		len++;
+	}
+	for (i = 0; i < (int)ARRAY_LEN(kinds); i++) {
+		int k = (int)strlen(kinds[i]);
+
+		if (!Q_strncmp(cmd, kinds[i], k) && (len == k || (i == 0 && cmd[k] == '_'))) {
+			if (i >= 7 && cmd[len] == ' ') {
+				// the stats commands are about one client
+				len++;
+				while (cmd[len] && cmd[len] != ' ') {
+					len++;
+				}
+			}
+			return len;
+		}
+	}
+	return 0;
+}
+
+// a server command of a demo the cgame takes (CL_GetServerCommand)
+void CL_DemoNoteCommand(const char *cmd) {
+	int key = CL_DemoStateKey(cmd), i, slot = -1;
+
+	if (!key) {
+		return;
+	}
+	for (i = 0; i < demoStateCmds.count; i++) {
+		if (!Q_strncmp(demoStateCmds.text[i], cmd, key)
+			&& (demoStateCmds.text[i][key] == ' ' || !demoStateCmds.text[i][key])) {
+			slot = i;
+			break;
+		}
+	}
+	if (slot < 0) {
+		if (demoStateCmds.count < DEMO_STATE_CMDS) {
+			slot = demoStateCmds.count++;
+		} else {
+			// full: the oldest goes
+			slot = 0;
+			for (i = 1; i < demoStateCmds.count; i++) {
+				if (demoStateCmds.order[i] < demoStateCmds.order[slot]) {
+					slot = i;
+				}
+			}
+		}
+	}
+	demoStateCmds.order[slot] = ++demoStateOrder;
+	Q_strncpyz(demoStateCmds.text[slot], cmd, sizeof(demoStateCmds.text[slot]));
+}
+
+// After a rewind: the state commands go back into the slots of the commands
+// the cgame already took, in their order, for the cgame to take again.
+static void CL_DemoReplayStateCommands(void) {
+	int order[DEMO_STATE_CMDS], i, j, n, seq = clc.lastExecutedServerCommand;
+	int room = MAX_RELIABLE_COMMANDS - 1 - (clc.serverCommandSequence - seq);
+
+	n = MIN(demoStateCmds.count, MIN(room, seq));
+	if (n <= 0) {
+		return;
+	}
+	for (i = 0; i < demoStateCmds.count; i++) {
+		for (j = i; j > 0 && demoStateCmds.order[order[j - 1]] > demoStateCmds.order[i]; j--) {
+			order[j] = order[j - 1];
+		}
+		order[j] = i;
+	}
+	for (i = 0; i < n; i++) {
+		Q_strncpyz(clc.serverCommands[(seq - n + 1 + i) & (MAX_RELIABLE_COMMANDS - 1)],
+			demoStateCmds.text[order[demoStateCmds.count - n + i]], sizeof(clc.serverCommands[0]));
+	}
+	clc.lastExecutedServerCommand = seq - n;
+}
 
 static demoBackup_t*	demoBackups;
 static int				demoRecentNext;
@@ -1127,6 +1227,7 @@ static void CL_DemoForgetBackups(void) {
 	}
 	demoRecentNext = 0;
 	demoRecentSlot = 0;
+	demoStateCmds.count = 0;
 }
 
 static void CL_DemoFreeBackups(void) {
@@ -1143,6 +1244,7 @@ static void CL_DemoTakeBackup(demoBackup_t* b, int pos) {
 	b->lastSnap = demoLastSnap;
 	memcpy(&b->cl, &cl, sizeof(cl));
 	memcpy(&b->clc, &clc, sizeof(clc));
+	b->stateCmds = demoStateCmds;
 }
 
 static void CL_DemoBackup(void) {
@@ -1245,6 +1347,8 @@ static qboolean CL_DemoRewind(int pos) {
 	demoStretch = b->stretch;
 	demoLastSnap = b->lastSnap;
 	demoRecentNext = b->pos + DEMO_RECENT_SPACING;
+	demoStateCmds = b->stateCmds;
+	CL_DemoReplayStateCommands();
 
 	cl.serverTimeDelta = cl.snap.serverTime - cls.realtime;
 	cl.serverTime = cl.oldServerTime = cl.oldFrameServerTime = cl.snap.serverTime;

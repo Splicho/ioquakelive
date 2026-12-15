@@ -937,6 +937,14 @@ void CG_NewClientInfo(int clientNum) {
         }
     }
 
+    // what the scores commands set is not in the config string: a rebuild
+    // (a team change, the viewer's own info) keeps it, so it does not depend
+    // on when the infos were last rebuilt
+    if (ci->infoValid) {
+        newInfo.score = ci->score;
+        newInfo.powerups = ci->powerups;
+    }
+
     newInfo.infoValid = qtrue;
     *ci = newInfo;
 

@@ -245,6 +245,9 @@ qboolean CL_GetServerCommand(int serverCommandNumber) {
 
     s = clc.serverCommands[serverCommandNumber & (MAX_RELIABLE_COMMANDS - 1)];
     clc.lastExecutedServerCommand = serverCommandNumber;
+    if (clc.demoplaying) {
+        CL_DemoNoteCommand(s);
+    }
 
     Com_DPrintf("serverCommand: %i : %s\n", serverCommandNumber, s);
 
