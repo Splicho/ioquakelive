@@ -129,6 +129,10 @@ Cvars for simple rendering features:
                                      1 - On. (default)
 *  `r_softSpritesScale`             - Depth over which a sprite fades, as a
                                    fraction of its size, 0.05 to 2. (0.5)
+*  `r_softSpritesStats`             - Print the GPU time of the depth copy
+                                   and of the blended surfaces every N
+                                   frames (also with r_softSprites 0, to
+                                   compare).
 
 Cvars for HDR and tonemapping:
 

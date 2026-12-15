@@ -1536,6 +1536,7 @@ void RE_Shutdown(qboolean destroyWindow) {
         R_SsrShutdown();
         R_LavaShutdown();
         R_AoShutdown();
+        R_SoftSpritesShutdown();
         if (glRefConfig.framebufferObject)
             FBO_Shutdown();
         R_DeleteTextures();

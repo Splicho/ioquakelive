@@ -43,6 +43,20 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 cvar_t* r_softSprites;
 cvar_t* r_softSpritesScale;
+cvar_t* r_softSpritesStats;
+
+// r_softSpritesStats: GPU time of the depth copy and of the blended surfaces
+#define SOFT_QUERIES 4
+#define SOFT_SAMPLES 256
+static struct {
+    GLuint queries[SOFT_QUERIES][2];  // copy, blended surfaces
+    qboolean pending[SOFT_QUERIES];
+    qboolean copied[SOFT_QUERIES];
+    int index;
+    qboolean timing;  // this view's blended surfaces are being timed
+    float copy[SOFT_SAMPLES], blended[SOFT_SAMPLES];
+    int numCopy, numBlended;
+} softStats;
 
 void R_SoftSpritesInit(void) {
     r_softSprites = ri.Cvar_Get("r_softSprites", "1", CVAR_ARCHIVE);
@@ -52,6 +66,66 @@ void R_SoftSpritesInit(void) {
     r_softSpritesScale = ri.Cvar_Get("r_softSpritesScale", "0.5", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_softSpritesScale, "Soft particles: the depth over which a sprite fades into the scene, as a fraction of its size, 0.05 to 2.");
     ri.Cvar_CheckRange(r_softSpritesScale, 0.05f, 2.0f, qfalse);
+
+    r_softSpritesStats = ri.Cvar_Get("r_softSpritesStats", "0", CVAR_TEMP);
+    ri.Cvar_SetDescription(r_softSpritesStats, "Soft particles: print the GPU time of the depth copy and of all the blended surfaces of the main view (soft or not, also with r_softSprites 0) every N frames.");
+}
+
+void R_SoftSpritesShutdown(void) {
+    if (softStats.queries[0][0])
+        qglDeleteQueries(SOFT_QUERIES * 2, &softStats.queries[0][0]);
+    Com_Memset(&softStats, 0, sizeof(softStats));
+}
+
+static int Soft_CompareFloats(const void* a, const void* b) {
+    float fa = *(const float*)a, fb = *(const float*)b;
+    return (fa > fb) - (fa < fb);
+}
+
+static float Soft_Median(float* v, int n) {
+    if (!n)
+        return 0.0f;
+    qsort(v, n, sizeof(v[0]), Soft_CompareFloats);
+    return v[n / 2];
+}
+
+// collects the finished queries, prints, and tells whether a new one can start
+static qboolean Soft_StatsBegin(void) {
+    int i;
+
+    if (!r_softSpritesStats->integer || !glRefConfig.framebufferObject)
+        return qfalse;
+    if (!softStats.queries[0][0])
+        qglGenQueries(SOFT_QUERIES * 2, &softStats.queries[0][0]);
+
+    for (i = 0; i < SOFT_QUERIES; i++) {
+        GLint available = 0;
+        GLuint elapsed;
+
+        if (!softStats.pending[i])
+            continue;
+        qglGetQueryObjectiv(softStats.queries[i][1], GL_QUERY_RESULT_AVAILABLE, &available);
+        if (!available)
+            continue;
+        softStats.pending[i] = qfalse;
+        if (softStats.copied[i] && softStats.numCopy < SOFT_SAMPLES) {
+            qglGetQueryObjectuiv(softStats.queries[i][0], GL_QUERY_RESULT, &elapsed);
+            softStats.copy[softStats.numCopy++] = elapsed / 1.0e6f;
+        }
+        qglGetQueryObjectuiv(softStats.queries[i][1], GL_QUERY_RESULT, &elapsed);
+        if (softStats.numBlended < SOFT_SAMPLES)
+            softStats.blended[softStats.numBlended++] = elapsed / 1.0e6f;
+    }
+
+    if (softStats.numBlended >= MIN(r_softSpritesStats->integer, SOFT_SAMPLES)) {
+        int frames = softStats.numBlended, copies = softStats.numCopy;
+        float copy = Soft_Median(softStats.copy, softStats.numCopy);
+
+        ri.Printf(PRINT_ALL, "softsprites: copy %.3f ms (%d of %d frames), blended surfaces %.3f ms, median gpu (r_softSprites %d)\n",
+                  copy, copies, frames, Soft_Median(softStats.blended, softStats.numBlended), r_softSprites->integer);
+        softStats.numCopy = softStats.numBlended = 0;
+    }
+    return !softStats.pending[softStats.index];
 }
 
 /*
@@ -94,12 +168,12 @@ void R_SoftSpritesPolys(void) {
 static qboolean RB_SoftSpritesView(void) {
     static qboolean warned = qfalse;
 
-    if (!r_softSprites->integer || !tr.world || (backEnd.refdef.rdflags & RDF_NOWORLDMODEL) ||
+    if (!(r_softSprites->integer || r_softSpritesStats->integer) || !tr.world || (backEnd.refdef.rdflags & RDF_NOWORLDMODEL) ||
         backEnd.viewParms.isPortal || backEnd.viewParms.targetFbo ||
         (backEnd.viewParms.flags & (VPF_SHADOWMAP | VPF_DEPTHSHADOW | VPF_ORTHOGRAPHIC))) {
         return qfalse;
     }
-    if (!tr.softDepthFbo) {
+    if (!tr.softDepthFbo && r_softSprites->integer) {
         if (!warned) {
             ri.Printf(PRINT_WARNING, "r_softSprites needs a vid_restart to take effect\n");
             warned = qtrue;
@@ -149,6 +223,8 @@ int RB_SoftSpritesOpaqueSurfs(const drawSurf_t* drawSurfs, int numDrawSurfs) {
         else
             hi = mid;
     }
+    if (r_softSpritesStats->integer)
+        return lo;
     return RB_SoftSpritesAny(drawSurfs + lo, numDrawSurfs - lo) ? lo : -1;
 }
 
@@ -161,24 +237,45 @@ void RB_SoftSpritesMidScene(const drawSurf_t* blended, int numBlended) {
     FBO_t* fbo = glState.currentFBO;
     ivec4_t box;
 
+    qboolean copy;
+
     backEnd.softSprites = qfalse;
-    if (!RB_SoftSpritesView() || !RB_SoftSpritesAny(blended, numBlended))
+    softStats.timing = qfalse;
+    if (!RB_SoftSpritesView())
         return;
+    copy = r_softSprites->integer && tr.softDepthFbo && RB_SoftSpritesAny(blended, numBlended);
+    softStats.timing = Soft_StatsBegin();
+    if (softStats.timing)
+        qglBeginQuery(GL_TIME_ELAPSED, softStats.queries[softStats.index][0]);
 
-    box[0] = backEnd.viewParms.viewportX;
-    box[1] = backEnd.viewParms.viewportY;
-    box[2] = backEnd.viewParms.viewportWidth;
-    box[3] = backEnd.viewParms.viewportHeight;
-    FBO_FastBlit(fbo, box, tr.softDepthFbo, box, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+    if (copy) {
+        box[0] = backEnd.viewParms.viewportX;
+        box[1] = backEnd.viewParms.viewportY;
+        box[2] = backEnd.viewParms.viewportWidth;
+        box[3] = backEnd.viewParms.viewportHeight;
+        FBO_FastBlit(fbo, box, tr.softDepthFbo, box, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
 
-    FBO_Bind(fbo);
-    qglViewport(box[0], box[1], box[2], box[3]);
-    qglScissor(box[0], box[1], box[2], box[3]);
-    backEnd.softSprites = qtrue;
+        FBO_Bind(fbo);
+        qglViewport(box[0], box[1], box[2], box[3]);
+        qglScissor(box[0], box[1], box[2], box[3]);
+        backEnd.softSprites = qtrue;
+    }
+
+    if (softStats.timing) {
+        qglEndQuery(GL_TIME_ELAPSED);
+        softStats.copied[softStats.index] = copy;
+        qglBeginQuery(GL_TIME_ELAPSED, softStats.queries[softStats.index][1]);
+    }
 }
 
 void RB_SoftSpritesEndView(void) {
     backEnd.softSprites = qfalse;
+    if (softStats.timing) {
+        qglEndQuery(GL_TIME_ELAPSED);
+        softStats.pending[softStats.index] = qtrue;
+        softStats.index = (softStats.index + 1) % SOFT_QUERIES;
+        softStats.timing = qfalse;
+    }
 }
 
 /*

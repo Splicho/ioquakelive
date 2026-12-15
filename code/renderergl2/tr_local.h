@@ -2392,7 +2392,9 @@ qboolean R_EdgeChipNear(const msurface_t* surf);
 #define SOFT_TMU 12 /* the opaque depth soft sprites read, bound again before each soft draw */
 extern cvar_t* r_softSprites;
 extern cvar_t* r_softSpritesScale;
+extern cvar_t* r_softSpritesStats;
 void R_SoftSpritesInit(void);
+void R_SoftSpritesShutdown(void);
 void R_SoftSpritesPolys(void);
 int RB_SoftSpritesOpaqueSurfs(const drawSurf_t* drawSurfs, int numDrawSurfs);
 void RB_SoftSpritesMidScene(const drawSurf_t* blended, int numBlended);
