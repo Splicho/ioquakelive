@@ -2193,6 +2193,7 @@ static unsigned* ecv_indexes;
 static int ecv_numIndexes, ecv_maxIndexes;
 
 static vao_t* ec_vao;  // of the loaded world; freed with the other VAOs
+static int ec_surfacesChipped;  // of the loaded world, for r_effectsStatus
 
 typedef void(APIENTRYP PFN_ECMULTIDRAW)(GLenum mode, const GLsizei* count, GLenum type, const void* const* indices, GLsizei drawcount);
 static PFN_ECMULTIDRAW ec_qglMultiDrawElements;
@@ -2394,6 +2395,11 @@ void RB_EdgeChipDraw(void) {
         R_BindVao(prev);
 }
 
+/* r_effectsStatus: surfaces of the loaded map that got chipped edges */
+int R_EdgeChipSurfaces(void) {
+    return ec_surfacesChipped;
+}
+
 void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheader_t* header) {
     const dmodel_t* model;
     int startTime, i, b, e, s, numChipped = 0, addedTris = 0, origTris = 0;
@@ -2401,6 +2407,7 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
     int numModels;
 
     ec_vao = NULL;
+    ec_surfacesChipped = 0;
     if (!r_edgeChip->integer)
         return;
 
@@ -2582,6 +2589,7 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
             numChipped++;
     }
     EC_CreateVao();
+    ec_surfacesChipped = ec_vao ? numChipped : 0;
 
     ri.Printf(PRINT_ALL, "r_edgeChip %d: %d convex edges, %d open stretches (%d closed, %d against a plain face, %d not cut), %d surfaces chipped, %d -> %d triangles (+%d, chamfers %d), static buffer %.1f MB, %d ms\n",
               ec.level, ec.numEdgesFound, ec.numEdgesExposed, ec_stripsBuilt, ec_stripsPatched, ec_stripsSkipped, numChipped, origTris, origTris + addedTris, addedTris, ec_stripTris,

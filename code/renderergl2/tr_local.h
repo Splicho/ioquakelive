@@ -2400,6 +2400,18 @@ shaderProgram_t* RB_SsrMaterialProgram(void);
 void RB_SsrMaterialPass(drawSurf_t* drawSurfs, int numDrawSurfs, FBO_t* viewFbo);
 void RB_Ssr(FBO_t* fbo, ivec4_t box);
 
+/* r_effectsStatus (tr_effects.c): what each scene effect is doing and why not; the modules
+   answer why theirs cannot run, NULL when it can */
+void R_EffectsStatus_f(void);
+const char* R_AoFailure(void);
+const char* R_SsrFailure(void);
+const char* R_SmokeFailure(void);
+const char* R_SunShaftsFailure(void);
+const char* R_LavaFailure(void);
+const char* R_FluidFailure(void);
+const char* R_FilmLutInUse(void);
+int R_EdgeChipSurfaces(void);
+
 /* lava and slime surfaces (tr_lava.c) */
 void R_LavaInit(void);
 void R_LavaShutdown(void);
