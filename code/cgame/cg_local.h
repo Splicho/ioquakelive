@@ -2327,6 +2327,15 @@ void CG_GoreTrail(int* slot, int* serial, const vec3_t pos, const vec3_t normal,
 void CG_ShockwaveImpact(int weapon, const vec3_t origin, const vec3_t dir);
 void CG_AddShockwaves(void);
 void CG_ShockwaveTest_f(void);
+
+// cg_plasma.c (FX-47: cg_plasmaStyle 3..7)
+int CG_PlasmaStyle(void);
+void CG_PlasmaRegisterMedia(void);
+void CG_PlasmaBolt(centity_t* cent, const vec3_t origin);
+qboolean CG_PlasmaImpact(const vec3_t origin, const vec3_t dir, qboolean flesh, qboolean light);
+void CG_AddPlasmaFx(void);
+void CG_PlasmaTest_f(void);
+void CG_PlasmaClear(void);
 void CG_ShockwaveShakeView(vec3_t angles);
 
 // cg_lightfx.c

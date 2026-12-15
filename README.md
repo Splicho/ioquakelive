@@ -143,6 +143,7 @@ The exact commands used by CI, including packaging, are in [`.github/workflows/m
 - Bunch of QoL improvements, native quake 3 gore, cpma fullbright skins etc.
 - `.fx` scripting engine, known from wolfcam/q3mme.
 - New console commands: `help <command or cvar>` and `searchconsole`.
+- Ray-marched plasma bolts in the OpenGL 2 renderer: `cg_plasmaStyle 3` (goo with gravitational lensing), plus prototype styles 4 star core, 5 electric jelly, 6 liquid mercury and 7 void shard. Each has its own impact. Tune with `r_plasmaQuality`, `r_plasmaLens`, `cg_plasmaTrail` and `cg_plasmaLight`; the other renderers draw sprites. Costs are in [perf.md](perf.md).
 
 ## If your antivirus blocks it
 

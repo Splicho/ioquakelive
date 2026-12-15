@@ -1316,6 +1316,10 @@ const void* RB_PostProcess(const void* data) {
     RB_Shockwaves(srcFbo, srcBox);
     RB_HeatHaze(srcFbo, srcBox);
 
+    // Plasma bolts (FX-47) over the bent image, under the blur, depth of
+    // field and film look like the rest of the scene.
+    RB_PlasmaBolts(srcFbo, srcBox);
+
     if (r_drawSunRays->integer)
         RB_SunRays(srcFbo, srcBox, srcFbo, srcBox);
 

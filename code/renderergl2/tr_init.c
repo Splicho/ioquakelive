@@ -1115,6 +1115,11 @@ The film look, depth of field, water refraction, shock waves and heat haze each 
 finished scene, which takes an off screen render target and a scratch copy of it.
 */
 qboolean R_ScenePassWanted(void) {
+    // The plasma bolts of cg_plasmaStyle 3..7 (FX-47) need it too, but only
+    // when one of those styles is picked: nobody else pays for the target.
+    if (r_plasma && r_plasma->integer && ri.Cvar_VariableIntegerValue("cg_plasmaStyle") >= 3) {
+        return qtrue;
+    }
     return r_film->integer || r_dof->integer || r_waterRefraction->integer || r_shockwave->integer || r_heatHaze->integer || r_ao->integer;
 }
 
@@ -1461,6 +1466,7 @@ void R_Init(void) {
     R_FluidInit();
     R_MarkInit();
     R_ShockwaveInit();
+    R_PlasmaInit();
     R_HeatHazeInit();
     R_SunShaftsInit();
     R_SsrInit();
@@ -1474,6 +1480,8 @@ void R_Init(void) {
         FBO_Init();
 
     GLSL_InitGPUShaders();
+
+    R_PlasmaSetCaps();
 
     R_AoStartup();
 
@@ -1522,6 +1530,7 @@ void RE_Shutdown(qboolean destroyWindow) {
         R_MarkShutdown();
         R_ShutDownQueries();
         R_ShockwaveShutdown();
+        R_PlasmaShutdown();
         R_HeatHazeShutdown();
         R_SunShaftsShutdown();
         R_SsrShutdown();

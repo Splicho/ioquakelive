@@ -93,6 +93,23 @@ typedef struct {
     int kind;       // 0 ring, 1 heat shimmer
 } shockwave_t;
 
+// A plasma bolt the game wants drawn in screen space: see RT_PLASMA, tr_plasma.c.
+#define MAX_PLASMABOLTS 64
+
+typedef struct {
+    vec3_t origin;
+    vec3_t stretch;  // direction of flight times how much it stretches
+    vec3_t normal;   // surface normal at an impact
+    float radius;
+    float age;       // seconds, game time (since the impact for an impact)
+    float lens;      // 0 to 2, already faded
+    float wobble;
+    float seed;      // 0 to 1
+    float color[3];
+    int style;       // 0 goo, 1 star, 2 jelly, 3 mercury, 4 void
+    int impact;
+} plasmaBolt_t;
+
 // A box of hot air over lava (RT_SHOCKWAVE, frame 2): see tr_heathaze.c.
 #define MAX_HEATVOLUMES 16
 
@@ -768,6 +785,8 @@ typedef struct {
 
     int numShockwaves;
     shockwave_t shockwaves[MAX_SHOCKWAVES];
+    int numPlasmaBolts;
+    plasmaBolt_t plasmaBolts[MAX_PLASMABOLTS];
 
     int numHeatVolumes;
     heatVolume_t heatVolumes[MAX_HEATVOLUMES];
@@ -1504,6 +1523,7 @@ typedef struct {
     shaderProgram_t dofShader;
     shaderProgram_t refractShader;
     shaderProgram_t shockwaveShader;
+    shaderProgram_t plasmaShader;
     shaderProgram_t heatHazeShader;
     shaderProgram_t lavaSmokeShader;
     shaderProgram_t depthBlurShader[4];
@@ -2331,6 +2351,16 @@ void R_AddShockwave(const refEntity_t* ent);
 void R_TakeShockwaves(trRefdef_t* refdef);
 void R_ClearShockwaves(void);
 void RB_Shockwaves(FBO_t* fbo, ivec4_t box);
+
+extern cvar_t* r_plasma;
+void R_PlasmaInit(void);
+void R_PlasmaFrameStats(void);
+void R_PlasmaSetCaps(void);
+void R_PlasmaShutdown(void);
+void R_AddPlasmaBolt(const refEntity_t* ent);
+void R_TakePlasmaBolts(trRefdef_t* refdef);
+void R_ClearPlasmaBolts(void);
+void RB_PlasmaBolts(FBO_t* fbo, ivec4_t box);
 
 /* heat haze and smoke over lava (tr_heathaze.c) */
 extern cvar_t* r_heatHaze;

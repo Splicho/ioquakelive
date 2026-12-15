@@ -1008,6 +1008,7 @@ void CG_RegisterWeapon(int weaponNum) {
             weaponInfo->flashSound[0] = trap_S_RegisterSound("sound/weapons/plasma/hyprbf1a.ogg", qfalse);
             cgs.media.plasmaExplosionShader = trap_R_RegisterShader("plasmaExplosion");
             cgs.media.railRingsShader = trap_R_RegisterShader("railDisc");
+            CG_PlasmaRegisterMedia();
             break;
 
         case WP_RAILGUN:
@@ -2280,6 +2281,13 @@ void CG_MissileHitWall(int weapon, int clientNum, vec3_t origin, vec3_t dir, imp
             radius = 24;
             break;
         case WP_PLASMAGUN:
+            if (CG_PlasmaStyle() >= 0) {
+                // cg_plasmaStyle 3..7: the goo, star, jelly, mercury or void
+                // impact replaces the ring flash and the energy mark.
+                trap_S_StartSound(origin, ENTITYNUM_WORLD, CHAN_AUTO, cgs.media.sfx_plasmaexp);
+                CG_PlasmaImpact(origin, dir, qfalse, (qboolean)!lightFx);
+                return;
+            }
             mod = cgs.media.ringFlashModel;
             shader = cgs.media.plasmaExplosionShader;
             sfx = cgs.media.sfx_plasmaexp;
@@ -2406,7 +2414,7 @@ void CG_MissileHitPlayer(int weapon, vec3_t origin, vec3_t dir, int entityNum) {
             CG_MissileHitWall(weapon, 0, origin, dir, IMPACTSOUND_FLESH);
             break;
         case WP_PLASMAGUN:
-            CG_LightFxImpact(weapon, origin, dir, NULL);
+            CG_PlasmaImpact(origin, dir, qtrue, (qboolean)!CG_LightFxImpact(weapon, origin, dir, NULL));
             break;
         default:
             break;
