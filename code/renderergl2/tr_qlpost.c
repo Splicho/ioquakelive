@@ -321,6 +321,76 @@ FBO_t* RB_BindCaptureFbo(qboolean* bound) {
     return oldFbo;
 }
 
+/*
+Motion blur for video capture. While recording, the client draws numSubFrames
+frames per video frame and queues one of these before each of them, so the
+frame drawn last (colour corrected, as TakeVideoFrame reads it) is added to a
+half float sum with weight 1 / numSubFrames. After the last sub-frame the sum
+goes back into screenScratchFbo and the next video frame command reads it from
+there. The sum is made on first use, so nothing is allocated outside capture.
+*/
+qboolean RE_AccumulateVideoFrame(int subFrame, int numSubFrames) {
+    videoAccumCommand_t* cmd;
+
+    if (!tr.registered || numSubFrames < 2 || subFrame < 0 || subFrame >= numSubFrames) {
+        return qfalse;
+    }
+    if (!r_colorCorrectActive->integer || !tr.renderFbo || !tr.screenScratchFbo || !tr.screenScratchImage) {
+        return qfalse;
+    }
+
+    if (!tr.videoAccumImage) {
+        int w = tr.screenScratchImage->width;
+        int h = tr.screenScratchImage->height;
+
+        tr.videoAccumImage = R_CreateImage("*videoAccum", NULL, w, h, IMGTYPE_COLORALPHA,
+                                           IMGFLAG_NO_COMPRESSION | IMGFLAG_CLAMPTOEDGE, GL_RGBA16F);
+        tr.videoAccumFbo = FBO_Create("_videoAccum", w, h);
+        FBO_AttachImage(tr.videoAccumFbo, tr.videoAccumImage, GL_COLOR_ATTACHMENT0, 0);
+        if (!R_CheckFBO(tr.videoAccumFbo)) {
+            ri.Printf(PRINT_WARNING, "video motion blur: no float render target, recording without it\n");
+            tr.videoAccumFbo = NULL;
+        }
+    }
+    if (!tr.videoAccumFbo) {
+        return qfalse;
+    }
+
+    cmd = R_GetCommandBuffer(sizeof(*cmd));
+    if (!cmd) {
+        return qfalse;
+    }
+    cmd->commandId = RC_VIDEOACCUM;
+    cmd->subFrame = subFrame;
+    cmd->numSubFrames = numSubFrames;
+
+    return qtrue;
+}
+
+const void* RB_AccumulateVideoFrameCmd(const void* data) {
+    const videoAccumCommand_t* cmd = (const videoAccumCommand_t*)data;
+    vec4_t color;
+    float weight;
+
+    if (tess.numIndexes) {
+        RB_EndSurface();
+    }
+
+    if (tr.videoAccumFbo && RB_ColorCorrect(tr.screenScratchFbo)) {
+        weight = 1.0f / cmd->numSubFrames;
+        VectorSet4(color, weight, weight, weight, 1.0f);
+        FBO_Blit(tr.screenScratchFbo, NULL, NULL, tr.videoAccumFbo, NULL, NULL, color,
+                 cmd->subFrame ? GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE : 0);
+
+        if (cmd->subFrame == cmd->numSubFrames - 1) {
+            FBO_Blit(tr.videoAccumFbo, NULL, NULL, tr.screenScratchFbo, NULL, NULL, NULL, 0);
+            backEnd.videoAccumReady = qtrue;
+        }
+    }
+
+    return (const void*)(cmd + 1);
+}
+
 qboolean R_CaptureGammaCorrect(void) {
     return !r_colorCorrectActive->integer && tr.overbrightBits > 0 && glConfig.deviceSupportsGamma;
 }

@@ -326,6 +326,8 @@ extern cvar_t* cl_timedemo;
 extern cvar_t* cl_videoFrameRate;
 extern cvar_t* cl_videoCrf;
 extern cvar_t* cl_aviMotionJpeg;
+extern cvar_t* cl_aviMotionBlur;
+extern cvar_t* cl_aviShutter;
 
 extern cvar_t* cl_activeAction;
 
@@ -528,6 +530,8 @@ void CL_Netchan_Transmit(netchan_t* chan, msg_t* msg);
 qboolean CL_Netchan_Process(netchan_t* chan, msg_t* msg);
 
 void CL_TakeVideoFrame(void);
+float CL_TakeVideoSubFrame(void);
+float CL_VideoStepFraction(void);
 void CL_WriteAVIVideoFrame(const byte* imageBuffer, int size);
 void CL_WriteAVIAudioFrame(const byte* pcmBuffer, int size);
 qboolean CL_CloseAVI(void);

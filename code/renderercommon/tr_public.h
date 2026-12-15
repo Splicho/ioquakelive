@@ -85,6 +85,11 @@ typedef struct {
     qboolean (*inPVS)(const vec3_t p1, const vec3_t p2);
 
     void (*TakeVideoFrame)(int h, int w, byte* captureBuffer, byte* encodeBuffer, qboolean motionJpeg);
+    /* Motion blur for video capture: adds the frame drawn last to sub-frame
+       subFrame of numSubFrames; after the last one, the next TakeVideoFrame
+       encodes their average. qfalse when the renderer cannot (NULL in the
+       renderers without it). */
+    qboolean (*AccumulateVideoFrame)(int subFrame, int numSubFrames);
 
     void (*BeginBloomScene)(void);
     void (*ApplyBloom)(void);

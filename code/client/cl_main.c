@@ -63,6 +63,8 @@ cvar_t* cl_matchAlerts;
 cvar_t* cl_videoFrameRate;
 cvar_t* cl_videoCrf;
 cvar_t* cl_aviMotionJpeg;
+cvar_t* cl_aviMotionBlur;
+cvar_t* cl_aviShutter;
 cvar_t* cl_forceavidemo;
 static cvar_t* cl_avidemo;
 static cvar_t* cl_avidemoLatch;
@@ -3180,15 +3182,16 @@ void CL_Frame(int msec) {
             /* Tooling: each video frame is 1/fps of demo time scaled by timescale,
                so lowering timescale while recording gives slow motion. */
             float fps = MIN(cl_videoFrameRate->value, 1000.0f);
-            float frameDuration = MAX(1000.0f / fps * com_timescale->value, 0.05f) + clc.aviVideoFrameRemainder;
-
-            CL_TakeVideoFrame();
+            /* With cl_aviMotionBlur a video frame is several client frames,
+               each advancing this part of the frame interval. */
+            float step = CL_TakeVideoSubFrame();
+            float frameDuration = MAX(1000.0f / fps * com_timescale->value, 0.05f) * step + clc.aviVideoFrameRemainder;
 
             msec = (int)frameDuration;
             clc.aviVideoFrameRemainder = frameDuration - msec;
             /* Tooling: game time this video frame stands for, in ms, so the demo
                camera director can run a clock while the demo is frozen. */
-            Cvar_Set("cl_frameMsec", va("%.4f", 1000.0f / fps * com_timescale->value));
+            Cvar_Set("cl_frameMsec", va("%.4f", 1000.0f / fps * com_timescale->value * step));
         }
     } else if (clc.demoplaying) {
         Cvar_Set("cl_frameMsec", va("%d", msec));
@@ -3851,6 +3854,10 @@ void CL_Init(void) {
     cl_videoCrf = Cvar_Get("cl_videoCrf", "16", CVAR_ARCHIVE);
     Cvar_Get("cl_videoRecording", "0", CVAR_ROM);
     cl_aviMotionJpeg = Cvar_Get("cl_aviMotionJpeg", "1", CVAR_ARCHIVE);
+    cl_aviMotionBlur = Cvar_Get("cl_aviMotionBlur", "0", CVAR_ARCHIVE);
+    Cvar_CheckRange(cl_aviMotionBlur, 0, 64, qtrue);
+    cl_aviShutter = Cvar_Get("cl_aviShutter", "180", CVAR_ARCHIVE);
+    Cvar_CheckRange(cl_aviShutter, 1, 360, qfalse);
     cl_forceavidemo = Cvar_Get("cl_forceavidemo", "0", 0);
     cl_avidemo = Cvar_Get("cl_avidemo", "0", 0);
     cl_avidemoLatch = Cvar_Get("cl_avidemo_latch", "", 0);
