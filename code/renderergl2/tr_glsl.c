@@ -665,6 +665,80 @@ void GLSL_FinishGPUShader(shaderProgram_t* program) {
     GL_CheckErrors();
 }
 
+/*
+Video capture: byte i of a top-down I420 frame (Y plane, U, V) made from the
+colour corrected frame with swscale's integer bt709 limited range arithmetic
+(VIDEO_K* in tr_local.h); four bytes per output texel, see RB_VideoYuvConvert.
+The texture's row 0 is the bottom row of the image. Needs GLSL 1.30.
+*/
+static const char* videoYuvShaderText =
+    "uniform sampler2D u_TextureMap;\n"
+    "\n"
+    "ivec3 VideoTexel(ivec2 p)\n"
+    "{\n"
+    "	return ivec3(texelFetch(u_TextureMap, p, 0).rgb * 255.0 + 0.5);\n"
+    "}\n"
+    "\n"
+    "int VideoByte(ivec2 size, int i)\n"
+    "{\n"
+    "	int lumaSize = size.x * size.y;\n"
+    "	int cw = size.x / 2;\n"
+    "	int chromaSize = cw * (size.y / 2);\n"
+    "	ivec3 k = VIDEO_KU;\n"
+    "	ivec3 c;\n"
+    "	ivec2 p;\n"
+    "	int row;\n"
+    "\n"
+    "	if (i < lumaSize) {\n"
+    "		row = i / size.x;\n"
+    "		c = VideoTexel(ivec2(i - row * size.x, size.y - 1 - row));\n"
+    "		return ((c.r * VIDEO_KY.r + c.g * VIDEO_KY.g + c.b * VIDEO_KY.b) >> 15) + 16;\n"
+    "	}\n"
+    "	i -= lumaSize;\n"
+    "	if (i >= chromaSize) {\n"
+    "		i -= chromaSize;\n"
+    "		k = VIDEO_KV;\n"
+    "	}\n"
+    "	row = i / cw;\n"
+    "	p = ivec2((i - row * cw) * 2, size.y - 2 - row * 2);\n"
+    "	c = (VideoTexel(p) + VideoTexel(p + ivec2(1, 0)) + VideoTexel(p + ivec2(0, 1)) + VideoTexel(p + ivec2(1, 1))) / 4;\n"
+    "	return (c.r * k.r + c.g * k.g + c.b * k.b + (128 << 15)) >> 15;\n"
+    "}\n"
+    "\n"
+    "void main()\n"
+    "{\n"
+    "	ivec2 size = textureSize(u_TextureMap, 0);\n"
+    "	int i = int(gl_FragCoord.y) * size.x + int(gl_FragCoord.x) * 4;\n"
+    "\n"
+    "	gl_FragColor = vec4(VideoByte(size, i), VideoByte(size, i + 1), VideoByte(size, i + 2), VideoByte(size, i + 3)) / 255.0;\n"
+    "}\n";
+
+/* made on the first video frame captured in I420; qfalse when the GPU cannot run it */
+qboolean GLSL_InitVideoYuvShader(void) {
+    char extradefines[256];
+
+    if (tr.videoYuvShader.program) {
+        return qtrue;
+    }
+    if (qglesMajorVersion >= 1 || glRefConfig.glslMajorVersion < 1 ||
+        (glRefConfig.glslMajorVersion == 1 && glRefConfig.glslMinorVersion < 30)) {
+        return qfalse;
+    }
+
+    Com_sprintf(extradefines, sizeof(extradefines),
+                "#define VIDEO_KY ivec3(%d, %d, %d)\n#define VIDEO_KU ivec3(%d, %d, %d)\n#define VIDEO_KV ivec3(%d, %d, %d)\n",
+                VIDEO_KY_R, VIDEO_KY_G, VIDEO_KY_B, VIDEO_KU_R, VIDEO_KU_G, VIDEO_KU_B, VIDEO_KV_R, VIDEO_KV_G, VIDEO_KV_B);
+    if (!GLSL_InitGPUShader(&tr.videoYuvShader, "videoyuv", ATTR_POSITION | ATTR_TEXCOORD, qtrue, extradefines, qtrue,
+                            fallbackShader_qlpost_vp, videoYuvShaderText)) {
+        return qfalse;
+    }
+    GLSL_InitUniforms(&tr.videoYuvShader);
+    GLSL_SetUniformInt(&tr.videoYuvShader, UNIFORM_TEXTUREMAP, TB_COLORMAP);
+    GLSL_FinishGPUShader(&tr.videoYuvShader);
+
+    return qtrue;
+}
+
 void GLSL_SetUniformInt(shaderProgram_t* program, int uniformNum, GLint value) {
     GLint* uniforms = program->uniforms;
     GLint* compare = (GLint*)(program->uniformBuffer + program->uniformBufferOffsets[uniformNum]);
@@ -1702,6 +1776,7 @@ void GLSL_ShutdownGPUShaders(void) {
         GLSL_DeleteGPUShader(&tr.qlColorCorrectShader[i]);
 
     GLSL_DeleteGPUShader(&tr.qlBrightPassShader);
+    GLSL_DeleteGPUShader(&tr.videoYuvShader);
 
     for (i = 0; i < 2; i++) {
         GLSL_DeleteGPUShader(&tr.qlBlurShader[i]);

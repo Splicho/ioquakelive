@@ -762,6 +762,7 @@ typedef struct {
     int soundBufferDelay[MAX_SOUNDBUFFER];
     qboolean soundBufferLocked;
     qboolean seeking;
+    qboolean seekStep;   // inside CG_DemoSeekStep: no event is played
     int joinMenuCloseTime;
 
     int voiceChatTime;
@@ -2385,6 +2386,9 @@ localEntity_t* CG_MakeExplosion(vec3_t origin, vec3_t dir, qhandle_t hModel, qha
 
 void CG_ProcessSnapshots(void);
 void CG_DemoRewind(int snapshotNum, int serverCommandSequence);
+void CG_DemoSeekStep(int serverTime);
+void CG_DemoState_f(void);
+qboolean CG_PlayerUsesEnemyColors(int clientNum);
 
 void CG_LoadingString(const char* s);
 void CG_LoadingItem(int itemNum);

@@ -94,6 +94,10 @@ void CG_DemoRewind(int snapshotNum, int serverCommandSequence) {
     CG_ParseServerinfo();
     CG_SetConfigValues();
     for (i = 0; i < MAX_CLIENTS; i++) {
+        // what the scores commands set comes again with them (the client
+        // hands them back after a rewind), not from where the demo was
+        cgs.clientinfo[i].score = 0;
+        cgs.clientinfo[i].powerups = 0;
         CG_NewClientInfo(i);
     }
     CG_BuildSpectatorString();
@@ -103,6 +107,23 @@ void CG_DemoRewind(int snapshotNum, int serverCommandSequence) {
     cg.latestSnapshotNum = snapshotNum;
     cgs.processedSnapshotNum = snapshotNum - 1;
     cgs.serverCommandSequence = serverCommandSequence;
+}
+
+/*
+A fast demo seek (cl_demoFastSeek) read the demo up to serverTime without
+drawing a frame: take the snapshots and the server commands up to there, so
+teams, scores and config strings stay current, with every event left out (no
+sound, mark or effect from minutes ago) and no frame time piled up for the
+effects that run per frame.
+*/
+void CG_DemoSeekStep(int serverTime) {
+    cg.demoPlayback = qtrue;
+    cg.seeking = qtrue;
+    cg.seekStep = qtrue;
+    cg.time = serverTime;
+    CG_ProcessSnapshots();
+    cg.oldTime = cg.time;
+    cg.seekStep = qfalse;
 }
 
 void CG_SetInitialSnapshot(snapshot_t* snap) {
@@ -328,4 +349,87 @@ void CG_ProcessSnapshots(void) {
     if (cg.nextSnap != NULL && cg.nextSnap->serverTime <= cg.time) {
         CG_Error("CG_ProcessSnapshots: cg.nextSnap->serverTime <= cg.time");
     }
+}
+
+static void QDECL CG_StateWrite(fileHandle_t f, const char* fmt, ...) __attribute__((format(printf, 2, 3)));
+
+static void QDECL CG_StateWrite(fileHandle_t f, const char* fmt, ...) {
+    va_list argptr;
+    char text[2048];
+
+    va_start(argptr, fmt);
+    Q_vsnprintf(text, sizeof(text), fmt, argptr);
+    va_end(argptr);
+    trap_FS_Write(text, strlen(text), f);
+}
+
+// a struct of ints and floats as hex words, exact to the bit
+static void CG_StateWords(fileHandle_t f, const char* label, const void* data, int size) {
+    const int* w = (const int*)data;
+    int i;
+
+    CG_StateWrite(f, "%s", label);
+    for (i = 0; i < size / (int)sizeof(int); i++) {
+        CG_StateWrite(f, " %x", (unsigned)w[i]);
+    }
+    CG_StateWrite(f, "\n");
+}
+
+/*
+demostate <file>: the game state the cgame shows now, as text, to prove that a
+seek lands on the same state as playing the demo straight to the same time
+(config strings, players and their teams, models and colours, scores, the
+player state and every entity of the snapshot).
+*/
+void CG_DemoState_f(void) {
+    fileHandle_t f;
+    clientInfo_t* ci;
+    entityState_t* es;
+    int i;
+
+    if (trap_Argc() < 2 || !cg.snap) {
+        CG_Printf("usage: demostate <file> (with a snapshot)\n");
+        return;
+    }
+    trap_FS_FOpenFile(CG_Argv(1), &f, FS_WRITE);
+    if (!f) {
+        CG_Printf("demostate: cannot write %s\n", CG_Argv(1));
+        return;
+    }
+    CG_StateWrite(f, "time %d snap %d flags %d entities %d commands %d\n", cg.time, cg.snap->serverTime,
+                  cg.snap->snapFlags, cg.snap->numEntities, cgs.serverCommandSequence);
+    for (i = 0; i < MAX_CONFIGSTRINGS; i++) {
+        if (CG_ConfigString(i)[0]) {
+            CG_StateWrite(f, "cs %d %s\n", i, CG_ConfigString(i));
+        }
+    }
+    CG_StateWrite(f, "game type %d scores %d %d start %d warmup %d round %d intermission %d\n", cgs.gametype,
+                  cgs.scores1, cgs.scores2, cgs.levelStartTime, cg.warmup, cgs.roundStarted, cg.intermissionStarted);
+    for (i = 0; i < MAX_CLIENTS; i++) {
+        ci = &cgs.clientinfo[i];
+        if (!ci->infoValid) {
+            continue;
+        }
+        CG_StateWrite(f, "client %d \"%s\" team %d model %s/%s head %s/%s colors %d %d handicap %d wl %d %d ready %d "
+                      "enemy colors %d teammate %d score %d location %d health %d armor %d weapon %d powerups %d\n",
+                      i, ci->name, ci->team, ci->modelName, ci->skinName, ci->headModelName, ci->headSkinName,
+                      ci->color1Index, ci->color2Index, ci->handicap, ci->wins, ci->losses, ci->ready,
+                      CG_PlayerUsesEnemyColors(i),
+                      CG_ShouldForceTeamSkin(cgs.clientinfo[cg.predictedPlayerState.clientNum].team, ci->team),
+                      ci->score, ci->location, ci->health, ci->armor, ci->curWeapon, ci->powerups);
+    }
+    CG_StateWrite(f, "scores %d team %d %d\n", cg.numScores, cg.teamScores[0], cg.teamScores[1]);
+    for (i = 0; i < cg.numScores && i < MAX_CLIENTS; i++) {
+        CG_StateWords(f, va("score %d", i), &cg.scores[i], sizeof(cg.scores[i]));
+    }
+    CG_StateWords(f, "ps", &cg.snap->ps, sizeof(cg.snap->ps));
+    CG_StateWords(f, "predicted", &cg.predictedPlayerState, sizeof(cg.predictedPlayerState));
+    for (i = 0; i < cg.snap->numEntities; i++) {
+        es = &cg.snap->entities[i];
+        // an event entity's centity is rewritten when its event plays
+        CG_StateWords(f, va("entity %d", es->number),
+                      es->eType >= ET_EVENTS ? es : &cg_entities[es->number].currentState, sizeof(*es));
+    }
+    trap_FS_FCloseFile(f);
+    CG_Printf("demostate: wrote %s\n", CG_Argv(1));
 }

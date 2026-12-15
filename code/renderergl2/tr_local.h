@@ -936,6 +936,12 @@ typedef struct srfEdgeChip_s {
     int pshadowBits;
     int firstIndex, numIndexes;  // GL_UNSIGNED_INT indexes
     int numVerts;
+    // the chamfers alone (the end of the range above), drawn for a chipped
+    // neighbour when this surface is not drawn chipped itself
+    struct srfEdgeChip_s* chamfers;
+    struct msurface_s** partners;  // surfaces sharing a chipped edge with this one
+    int numPartners;
+    int drawnView;  // tr.viewCount when drawn chipped
 } srfEdgeChip_t;
 
 typedef struct {
@@ -1460,6 +1466,10 @@ typedef struct {
     FBO_t* screenScratchFbo;
     image_t* videoAccumImage; /* motion blur sum of video sub-frames, created on first use */
     FBO_t* videoAccumFbo;
+    image_t* videoYuvImage; /* a video frame packed as I420 bytes, 4 per texel; created on first use */
+    FBO_t* videoYuvFbo;
+    shaderProgram_t videoYuvShader;
+    qboolean videoYuvTried; /* the shader and target were made (or failed) once */
     FBO_t* waterDepthFbo;
     FBO_t* softDepthFbo;
     FBO_t* textureScratchFbo[2];
@@ -1650,6 +1660,7 @@ extern cvar_t* r_picmip;
 extern cvar_t* r_picmipExplosions;
 extern cvar_t* r_finish;
 extern cvar_t* r_maxQueuedFrames;
+extern cvar_t* r_videoReadbackBuffers;
 extern cvar_t* r_textureMode;
 extern cvar_t* r_offsetFactor;
 extern cvar_t* r_offsetUnits;
@@ -1941,6 +1952,27 @@ int R_ComputeLOD(trRefEntity_t* ent);
 const void* RB_TakeVideoFrameCmd(const void* data);
 const void* RB_AccumulateVideoFrameCmd(const void* data);
 qboolean RE_AccumulateVideoFrame(int subFrame, int numSubFrames, float weight);
+void RE_CaptureVideoFrame(int width, int height, byte* captureBuffer, byte* encodeBuffer, int format);
+void RE_FlushVideoFrames(void);
+void R_VideoReadbackShutdown(void);
+qboolean RB_VideoYuvConvert(int width, int height);
+
+/*
+bt709 limited range RGB -> Y'CbCr in 1/32768 units: the integer arithmetic of
+ffmpeg's swscale for bgr24 -> yuv420p (scale=out_color_matrix=bt709:
+out_range=tv), checked byte for byte against ffmpeg 9. Y = (KY . rgb >> 15) + 16;
+U and V use the floored 2x2 average of each channel: (K . rgb >> 15) + 128.
+*/
+#define VIDEO_KY_R 5983
+#define VIDEO_KY_G 20127
+#define VIDEO_KY_B 2032
+#define VIDEO_KU_R (-3298)
+#define VIDEO_KU_G (-11094)
+#define VIDEO_KU_B 14392
+#define VIDEO_KV_R 14392
+#define VIDEO_KV_G (-13073)
+#define VIDEO_KV_B (-1320)
+qboolean GLSL_InitVideoYuvShader(void);
 
 shader_t* R_FindShader(const char* name, int lightmapIndex, qboolean mipRawImage);
 shader_t* R_FindShaderEx(const char* name, int lightmapIndex, qboolean mipRawImage, int realLightmapIndex);
@@ -2219,6 +2251,8 @@ typedef struct {
     byte* captureBuffer;
     byte* encodeBuffer;
     qboolean motionJpeg;
+    int format;     /* VIDEOFRAME_BGR or VIDEOFRAME_I420 */
+    qboolean async; /* through the pixel buffer ring: handed over a few frames later */
 } videoFrameCommand_t;
 
 typedef struct {
@@ -2387,6 +2421,12 @@ void RB_SurfaceEdgeChip(srfEdgeChip_t* surf);
 void RB_EdgeChipDraw(void);
 void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheader_t* header);
 qboolean R_EdgeChipNear(const msurface_t* surf);
+void R_EdgeChipDrawn(msurface_t* surf);
+void R_EdgeChipBeginView(void);
+void R_EdgeChipEndView(void);
+extern cvar_t* r_edgeChipDebug;
+qboolean R_EdgeChipSweepView(const refdef_t* fd, refdef_t* out, qboolean* worldOnly);
+void RB_EdgeChipCapture(void);
 
 /* soft sprites (tr_softsprites.c) */
 #define SOFT_TMU 12 /* the opaque depth soft sprites read, bound again before each soft draw */
