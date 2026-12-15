@@ -821,6 +821,13 @@ Drawing
 =============================================================================
 */
 
+/* r_effectsStatus: why the lava surfaces cannot run, NULL when they can (or have not been tried yet) */
+const char* R_LavaFailure(void) {
+    if (lava.glFailed)
+        return lava.failReason[0] ? lava.failReason : "its programs did not build";
+    return NULL;
+}
+
 int R_LavaMode(void) {
     int mode = r_lava ? r_lava->integer : 0;
 

@@ -186,6 +186,9 @@ static uniformInfo_t uniformsInfo[] =
 
         {"u_AoMap", GLSL_INT},
         {"u_AoParams", GLSL_VEC4},
+
+        {"u_SoftDepthMap", GLSL_INT},
+        {"u_SoftParams", GLSL_VEC4},
 };
 
 typedef enum {
@@ -925,6 +928,7 @@ void GLSL_InitGPUShaders(void) {
         GLSL_SetUniformInt(&tr.genericShader[i], UNIFORM_DIFFUSEMAP, TB_DIFFUSEMAP);
         GLSL_SetUniformInt(&tr.genericShader[i], UNIFORM_LIGHTMAP, TB_LIGHTMAP);
         GLSL_SetUniformInt(&tr.genericShader[i], UNIFORM_AOMAP, AO_TMU);
+        GLSL_SetUniformInt(&tr.genericShader[i], UNIFORM_SOFTDEPTHMAP, SOFT_TMU);
 
         GLSL_FinishGPUShader(&tr.genericShader[i]);
 
@@ -1371,8 +1375,12 @@ void GLSL_InitGPUShaders(void) {
         }
     }
 
-    /* shock waves: optional in the same way */
-    if (r_shockwave->integer) {
+    /*
+    shock waves: always built where they can run (one small program), so
+    r_shockwave switches on without a restart: the capture setups turn it on
+    from a config executed after the renderer started
+    */
+    if (glRefConfig.framebufferObject) {
         attribs = ATTR_POSITION | ATTR_TEXCOORD;
         extradefines[0] = '\0';
 
@@ -1390,8 +1398,8 @@ void GLSL_InitGPUShaders(void) {
         numEtcShaders++;
     }
 
-    /* heat haze over lava: optional in the same way */
-    if (r_heatHaze->integer) {
+    /* heat haze over lava: always built in the same way */
+    if (glRefConfig.framebufferObject) {
         attribs = ATTR_POSITION | ATTR_TEXCOORD;
         extradefines[0] = '\0';
 

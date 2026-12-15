@@ -110,7 +110,7 @@ static int RB_HeatCompareFloats(const void* a, const void* b) {
 
 void R_HeatHazeInit(void) {
     r_heatHaze = ri.Cvar_Get("r_heatHaze", "0", CVAR_ARCHIVE);
-    ri.Cvar_SetDescription(r_heatHaze, "Shimmer of the hot air over lava: strong just above the surface, gone a couple of hundred units up.\n0 off, 1 always, 2 only while a demo is playing.\nIf it was 0 when the renderer started, enabling it needs one vid_restart.\nThe smoke over lava is cg_lavaSmoke.");
+    ri.Cvar_SetDescription(r_heatHaze, "Shimmer of the hot air over lava: strong just above the surface, gone a couple of hundred units up.\n0 off, 1 always, 2 only while a demo is playing.\nSwitches on at any time with r_hdr 1; without it, a vid_restart if no other scene pass was on when the renderer started.\nThe smoke over lava is cg_lavaSmoke.");
 
     r_heatHazeStrength = ri.Cvar_Get("r_heatHazeStrength", "1", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_heatHazeStrength, "How far the hot air over lava bends the view, 0 to 4.");
