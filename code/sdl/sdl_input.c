@@ -1124,14 +1124,16 @@ static void IN_ProcessEvents(void) {
                 } break;
 
             case SDL_EVENT_WINDOW_MINIMIZED:
-                Cvar_SetValue("com_minimized", 1);
+                if (!Com_Headless())
+                    Cvar_SetValue("com_minimized", 1);
                 break;
             case SDL_EVENT_WINDOW_RESTORED:
             case SDL_EVENT_WINDOW_MAXIMIZED:
                 Cvar_SetValue("com_minimized", 0);
                 break;
             case SDL_EVENT_WINDOW_FOCUS_LOST:
-                Cvar_SetValue("com_unfocused", 1);
+                if (!Com_Headless())
+                    Cvar_SetValue("com_unfocused", 1);
                 break;
             case SDL_EVENT_WINDOW_FOCUS_GAINED:
                 Cvar_SetValue("com_unfocused", 0);
@@ -1326,7 +1328,7 @@ void IN_FlashWindow(qboolean on) {
 
 static bool SDLCALL IN_FocusWatch(void* userdata, SDL_Event* e) {
     (void)userdata;
-    if (e->type == SDL_EVENT_WINDOW_FOCUS_LOST || e->type == SDL_EVENT_WINDOW_MINIMIZED) {
+    if ((e->type == SDL_EVENT_WINDOW_FOCUS_LOST || e->type == SDL_EVENT_WINDOW_MINIMIZED) && !Com_Headless()) {
         S_WindowFocusLost();
     }
     return true;
@@ -1383,6 +1385,11 @@ void IN_Init(void* windowData) {
     IN_DeactivateMouse(Cvar_VariableIntegerValue("r_fullscreen") != 0);
 
     appState = SDL_GetWindowFlags(SDL_window);
+    if (Com_Headless()) {
+        /* An offscreen window never gets focus: count it as the active window, so the
+           unfocused frame cap, muting and alerts stay out of headless renders. */
+        appState = SDL_WINDOW_INPUT_FOCUS;
+    }
     Cvar_SetValue("com_unfocused", !(appState & SDL_WINDOW_INPUT_FOCUS));
     Cvar_SetValue("com_minimized", appState & SDL_WINDOW_MINIMIZED);
 
