@@ -68,9 +68,47 @@ coverage with the new source selected. A separate Campgrounds DM_91
 demo from the Quake Live installation lost player 2 after expansion.
 The ordinary view resumed and a subsequent wipe to 2 was rejected.
 `cg_splitClient` stayed empty. OpenGL 1 also ran the Thunderstruck
-sequence. Spectator eligibility, elimination and switching teams were
-tested with synthetic snapshots. No live vanilla server or other client
-was part of these checks.
+sequence. Elimination and switching teams were tested with synthetic
+snapshots.
+
+### Connected spectator on a stock dedicated server
+
+The Linux client at `b0e1b250` connected twice to a fresh SteamCMD install
+of Quake Live Dedicated Server (app 349090, build 1168250, version 1069,
+Linux x64). The server ran on loopback with a separate writable home
+directory, no plugins and no edits to the distributed files. SHA-256
+checks matched before and after the test for all 22 checked files,
+including the executables, libraries, startup scripts, configuration and
+game packages. The loaded client cgame matched the local V01 build.
+
+Use the following launch options on a disposable instance with a fresh
+`fs_homepath`. The built-in bots provide two targets during FFA warmup.
+
+```sh
+./run_server_x64.sh +set fs_homepath "$instance" +set net_ip 127.0.0.1 \
+  +set net_port 28973 +set net_strict 1 +set sv_master 0 +set bot_enable 1 \
+  +set bot_minplayers 2 +set serverstartup "map thunderstruck ffa"
+```
+
+The default server type (2) accepted the connection. A separate LAN-only
+launch (type 1) rejected the loopback address. No public server, WAN link or
+second human client was tested.
+
+1. Connect with `connect 127.0.0.1:28973`, choose `team s` and check
+   `broadcast status`. The spectator occupied slot 2 and could see 0 and 1.
+2. After `follow 0`, use `broadcast split 1`, `broadcast pip 1` and
+   `broadcast expand aux`. Player 1 filled the screen. A request for
+   `broadcast wipe 8` kept player 1 because slot 8 was unavailable.
+3. Use `broadcast cut main`, `broadcast wipe 1` and `broadcast wipe main`,
+   allowing each transition to finish. The switch to 1 was observed under
+   full coverage at server time 29491 ms. Normal follow returned to 0.
+4. On reconnect, repeat `follow 0` and `broadcast pip 1`, then `follow 1`.
+   The duplicate inset disappeared. `broadcast split 0` worked in reverse.
+   After `broadcast cut 0`, `broadcast off` restored normal follow of 1.
+
+At each sampled check, `cg_spectating` was 1 and `cg_splitClient` was empty,
+including during active composition. The test did not compare network
+packets.
 
 ### Frame times
 
