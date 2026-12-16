@@ -3305,6 +3305,10 @@ static void EC_FinishSurface(int surfNum, int* addedTris) {
     ecv_numVerts += b->numVerts;
 
     chip->drawnView = -1;
+    for (i = 0; i < 3; i++) {
+        chip->bounds[0][i] = surf->cullinfo.bounds[0][i] - 4.0f;
+        chip->bounds[1][i] = surf->cullinfo.bounds[1][i] + 4.0f;
+    }
     if (numChamfer) {
         chip->chamfers = ri.Hunk_Alloc(sizeof(*chip->chamfers), h_low);
         chip->chamfers->surfaceType = SF_EDGECHIP;
@@ -3312,6 +3316,8 @@ static void EC_FinishSurface(int surfNum, int* addedTris) {
         chip->chamfers->numIndexes = numChamfer;
         chip->chamfers->numVerts = b->numVerts;
         chip->chamfers->drawnView = -1;
+        VectorCopy(chip->bounds[0], chip->chamfers->bounds[0]);
+        VectorCopy(chip->bounds[1], chip->chamfers->bounds[1]);
     }
 
     surf->chipData = (surfaceType_t*)chip;

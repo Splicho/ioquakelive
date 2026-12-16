@@ -1459,6 +1459,7 @@ Q3R2OBJ = \
   $(B)/renderergl2/tr_noise.o \
   $(B)/renderergl2/tr_postprocess.o \
   $(B)/renderergl2/tr_refract.o \
+  $(B)/renderergl2/tr_caustics.o \
   $(B)/renderergl2/tr_shockwave.o \
   $(B)/renderergl2/tr_beamfx.o \
   $(B)/renderergl2/tr_plasma.o \
@@ -1554,6 +1555,8 @@ Q3R2STRINGOBJ = \
   $(B)/renderergl2/glsl/tonemap_vp.o \
   $(B)/renderergl2/glsl/qlpost_vp.o \
   $(B)/renderergl2/glsl/refract_fp.o \
+  $(B)/renderergl2/glsl/caustics_vp.o \
+  $(B)/renderergl2/glsl/caustics_fp.o \
   $(B)/renderergl2/glsl/shockwave_fp.o \
   $(B)/renderergl2/glsl/beamfx_vp.o \
   $(B)/renderergl2/glsl/beamfx_fp.o \

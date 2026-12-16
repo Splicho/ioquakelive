@@ -985,6 +985,10 @@ static unsigned int RB_CalcShaderVertexAttribs(shaderCommands_t* input) {
     if (backEnd.ssrFill)
         vertexAttribs |= ATTR_NORMAL;
 
+    // the caustic pass: normals, the lightmap coordinates and the vertex light
+    if (backEnd.causticFill)
+        vertexAttribs |= ATTR_NORMAL | ATTR_LIGHTCOORD | ATTR_COLOR;
+
     if (glState.vertexAnimation) {
         vertexAttribs |= ATTR_POSITION2;
         if (vertexAttribs & ATTR_NORMAL) {
@@ -1073,7 +1077,10 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
             break;
         }
 
-        if (backEnd.ssrFill) {
+        if (backEnd.causticFill) {
+            // the water caustics (tr_caustics.c): one program for every surface
+            sp = RB_CausticsProgram();
+        } else if (backEnd.ssrFill) {
             // the material pass of the screen space reflections (tr_ssr.c) draws
             // only what may reflect; it tests against the prepass depth, so
             // whatever stands in front still hides it
@@ -1174,7 +1181,11 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
             GLSL_SetUniformFloat(sp, UNIFORM_FOGEYET, eyeT);
         }
 
-        GL_State(backEnd.ssrFill ? 0 : backEnd.waterMask ? GLS_DEPTHMASK_TRUE : pStage->stateBits);
+        if (backEnd.causticFill)
+            // light: dst * (caustic + 1 - its mean), over the depth already there (r_causticsDebug 2 shows the masks)
+            GL_State(r_causticsDebug->integer == 2 ? GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO : GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_SRC_ALPHA);
+        else
+            GL_State(backEnd.ssrFill ? 0 : backEnd.waterMask ? GLS_DEPTHMASK_TRUE : pStage->stateBits);
         if ((pStage->stateBits & GLS_ATEST_BITS) == GLS_ATEST_GT_0) {
             GLSL_SetUniformInt(sp, UNIFORM_ALPHATEST, 1);
         } else if ((pStage->stateBits & GLS_ATEST_BITS) == GLS_ATEST_LT_80) {
@@ -1279,7 +1290,18 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
             GLSL_SetUniformVec4(sp, UNIFORM_SPECULARSCALE, specularScale);
         }
 
-        if (backEnd.ssrFill) {
+        if (backEnd.causticFill) {
+            static const mat4_t identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+            const qboolean world = !backEnd.currentEntity || backEnd.currentEntity == &tr.worldEntity;
+
+            // the world is drawn untransformed, and its matrix is left unset
+            if (world)
+                GLSL_SetUniformMat4(sp, UNIFORM_MODELMATRIX, identity);
+            RB_CausticsBatch(sp, input, world);
+
+            // meet the depth of the main pass where the two programs round it apart
+            qglEnable(GL_POLYGON_OFFSET_FILL);
+        } else if (backEnd.ssrFill) {
             static const mat4_t identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
             vec4_t enableTextures;
 
