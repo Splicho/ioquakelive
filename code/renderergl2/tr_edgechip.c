@@ -5592,22 +5592,28 @@ static void EC_SafetyNets(void) {
 The audit (r_edgeChipDebug 16), at load, over every triangle the chips
 added or rebuilt (cut faces, chamfers, sunk faces, Vs, inner hulls):
 - uv: its texture mapping stretched or squeezed more than 3 times against
-  its surface's own (or degenerate): a smear, the streaks of FX-58;
+  its surface's own, over more than 16 units of it: a smear, the streaks
+  of FX-58 (a chamfer's few units of projected face texture are not);
 - outside: its centre in no solid brush (0.1 unit tolerance): it stands in
   open space, past the brush it came from;
 - unhidden (all but the cut faces): its centre only in brushes that cannot
   hide it (a sky side, see-through sides, nodraw sides open to the map), so
   it covers the sky or shows through.
-One line per map ("edgechip audit: ..."), the first few of each with where.
+One line per map ("edgechip audit: ..."), the first 8 of each check with where.
 r_edgeChipDebug 32 builds the hulls as they were before FX-58, to check the
 audit still finds them.
 */
 #define EC_AUDIT_KINDS 5
 #define EC_AUDIT_STRETCH 3.0f
+#define EC_AUDIT_RUN 16.0f
 static const char* const ec_auditKind[EC_AUDIT_KINDS] = {"face", "chamfer", "sunk face", "V", "hull"};
 
-// the texture's scale along the triangle's plane: largest and smallest st change per world unit
-static qboolean EC_StScale(const float* p0, const float* p1, const float* p2, const float* t0, const float* t1, const float* t2, float* smax, float* smin) {
+/*
+The texture's scale along the triangle's plane: largest and smallest st change per world unit, and the
+triangle's width along the direction of each (how far a smear or a squeeze runs), when ext is given.
+*/
+static qboolean EC_StScale(const float* p0, const float* p1, const float* p2, const float* t0, const float* t1, const float* t2, float* smax, float* smin,
+                           float ext[2]) {
     vec3_t e1, e2, n, u, v;
     float x1, x2, y2, cx[2], cy[2], a, b, c, tr, det, disc;
     int k;
@@ -5640,6 +5646,29 @@ static qboolean EC_StScale(const float* p0, const float* p1, const float* p2, co
     disc = sqrt(MAX(disc, 0.0f));
     *smax = sqrt(MAX(tr * 0.5f + disc, 0.0f));
     *smin = sqrt(MAX(tr * 0.5f - disc, 0.0f));
+    if (ext) {
+        for (k = 0; k < 2; k++) {
+            // eigenvector of [a b; b c] for the eigenvalue l, in the plane's (u, v)
+            float l = tr * 0.5f + (k ? -disc : disc), dx, dy, len, w1, w2;
+            if (fabs(b) > 1e-12f) {
+                dx = b;
+                dy = l - a;
+            } else if ((a >= c) == !k) {
+                dx = 1.0f;
+                dy = 0.0f;
+            } else {
+                dx = 0.0f;
+                dy = 1.0f;
+            }
+            len = sqrt(dx * dx + dy * dy);
+            dx /= len;
+            dy /= len;
+            // the corners at (0, 0), (x1, 0), (x2, y2)
+            w1 = x1 * dx;
+            w2 = x2 * dx + y2 * dy;
+            ext[k] = MAX(0.0f, MAX(w1, w2)) - MIN(0.0f, MIN(w1, w2));
+        }
+    }
     return qtrue;
 }
 
@@ -5672,7 +5701,7 @@ static qboolean EC_AuditInside(const vec3_t p, float tol, qboolean* hides) {
 }
 
 static void EC_Audit(void) {
-    int bad[3][EC_AUDIT_KINDS], checked = 0, printed = 0, s, kind, i, k;
+    int bad[3][EC_AUDIT_KINDS], printed[3] = {0, 0, 0}, checked = 0, s, kind, i, k;
     const char* const what[3] = {"uv", "outside", "unhidden"};
 
     if (!ec_hullOk) {
@@ -5694,7 +5723,7 @@ static void EC_Audit(void) {
             const srfVert_t* v1 = &cv->verts[cv->indexes[i + 1]];
             const srfVert_t* v2 = &cv->verts[cv->indexes[i + 2]];
             float area = EC_TriArea2(v0->xyz, v1->xyz, v2->xyz), smax, smin;
-            if (area > bestArea && EC_StScale(v0->xyz, v1->xyz, v2->xyz, v0->st, v1->st, v2->st, &smax, &smin)) {
+            if (area > bestArea && EC_StScale(v0->xyz, v1->xyz, v2->xyz, v0->st, v1->st, v2->st, &smax, &smin, NULL)) {
                 bestArea = area;
                 srcMax = smax;
                 srcMin = smin;
@@ -5714,7 +5743,7 @@ static void EC_Audit(void) {
             for (i = from; i + 2 < to; i += 3) {
                 const srfVert_t* v[3] = {&b->verts[idx[i]], &b->verts[idx[i + 1]], &b->verts[idx[i + 2]]};
                 vec3_t c;
-                float smax, smin;
+                float smax, smin, ext[2];
                 int flags = 0;
                 qboolean hides;
 
@@ -5722,10 +5751,10 @@ static void EC_Audit(void) {
                 VectorClear(c);
                 for (k = 0; k < 3; k++)
                     VectorMA(c, 1.0f / 3.0f, v[k]->xyz, c);
-                // slivers (under a square unit) carry no visible texture
-                if (srcMax > 0.0f && EC_TriArea2(v[0]->xyz, v[1]->xyz, v[2]->xyz) >= 4.0f) {
-                    if (!EC_StScale(v[0]->xyz, v[1]->xyz, v[2]->xyz, v[0]->st, v[1]->st, v[2]->st, &smax, &smin) ||
-                        smax > srcMax * EC_AUDIT_STRETCH || smin * EC_AUDIT_STRETCH < srcMin)
+                // a smear (or squeeze) shows when it runs farther than EC_AUDIT_RUN: a chamfer's few units of
+                // projected face texture do not
+                if (srcMax > 0.0f && EC_StScale(v[0]->xyz, v[1]->xyz, v[2]->xyz, v[0]->st, v[1]->st, v[2]->st, &smax, &smin, ext)) {
+                    if ((smax > srcMax * EC_AUDIT_STRETCH && ext[0] > EC_AUDIT_RUN) || (smin * EC_AUDIT_STRETCH < srcMin && ext[1] > EC_AUDIT_RUN))
                         flags |= 1;
                 }
                 if (!EC_AuditInside(c, 0.1f, &hides))
@@ -5736,8 +5765,8 @@ static void EC_Audit(void) {
                     if (!(flags & (1 << k)))
                         continue;
                     bad[k][kind]++;
-                    if (printed < 24) {
-                        printed++;
+                    if (printed[k] < 8) {
+                        printed[k]++;
                         ri.Printf(PRINT_ALL, "edgechip audit: %s %s triangle of surface %d (%s) at %.1f %.1f %.1f\n", what[k], ec_auditKind[kind], s,
                                   ec.w->surfaces[s].shader->name, c[0], c[1], c[2]);
                     }
