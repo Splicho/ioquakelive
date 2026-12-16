@@ -3561,6 +3561,9 @@ static void CG_FX_Light (void)
 		le->pos.trDelta[1] = ScriptVars.velocity[1];
 		le->pos.trDelta[2] = ScriptVars.velocity[2];
 	} else {
+		if (CG_LightOccluded(ScriptVars.origin)) {
+			return; // cg_occludedFx
+		}
 		trap_R_AddLightToScene(ScriptVars.origin, ScriptVars.size, ScriptVars.color[0], ScriptVars.color[1], ScriptVars.color[2]);
 		return;
 	}

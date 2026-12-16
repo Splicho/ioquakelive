@@ -335,6 +335,17 @@ static void CG_LightFxEmit(const vec3_t origin, float radius, vec3_t color, floa
     o->score = rank * m * radius / (radius + (d > 0.0f ? d : 0.0f));
 }
 
+/*
+A light of a shot, an impact or a beam: left out where cg_occludedFx culls
+the lights of what the viewer cannot see (not the map's own: lava).
+*/
+static void CG_LightFxEmitSource(const vec3_t origin, float radius, vec3_t color, float rank) {
+    if (!CG_SphereInView(origin, radius) || CG_LightOccluded(origin)) {
+        return;
+    }
+    CG_LightFxEmit(origin, radius, color, rank);
+}
+
 static int QDECL CG_LightFxOutCmp(const void* a, const void* b) {
     float d = ((const lfxOut_t*)b)->score - ((const lfxOut_t*)a)->score;
     return d < 0 ? -1 : d > 0 ? 1 : 0;
@@ -561,6 +572,9 @@ qboolean CG_LightFxMuzzle(int clientNum, const vec3_t origin, float radius, cons
             VectorScale(c, 1.0f / mx, c);
         }
     }
+    if (CG_LightOccluded(origin)) {
+        return qtrue; // cg_occludedFx: the flash of a hidden gun
+    }
     trap_R_AddLightToScene(origin, m->radius * 0.8f * (0.7f + 0.3f * level), c[0], c[1], c[2]);
     return qtrue;
 }
@@ -580,7 +594,7 @@ qboolean CG_LightFxMissile(const vec3_t origin, float radius, const float* color
     }
     CG_LightFxSoften(color, c);
     VectorScale(c, 0.7f * cg_lightFxMissile.value * cg_lightFxIntensity.value, c);
-    CG_LightFxEmit(origin, radius, c, 1.5f);
+    CG_LightFxEmitSource(origin, radius, c, 1.5f);
     return qtrue;
 }
 
@@ -870,7 +884,7 @@ static void CG_LightFxBeamShade(int index, float scale) {
             crowd += w > 0.0f ? w : 0.0f;
         }
         VectorScale(c, 1.0f / (float)sqrt(crowd), sc);
-        CG_LightFxEmit(org, radius, sc, 1.8f);
+        CG_LightFxEmitSource(org, radius, sc, 1.8f);
     }
 }
 
@@ -913,9 +927,9 @@ static void CG_LightFxShade(const lfxLight_t* l, int age, float life, float scal
         coreC[i] = (p->hot[i] * flash + c[i] * body * 0.3f * k) * attack * scale;
     }
     // The body is wide while it burns and shrinks as it dies.
-    CG_LightFxEmit(l->origin, p->radius * (0.62f + 0.38f * (float)sqrt(nb)) * (1.0f + 0.1f * nf), bodyC, 2.0f);
+    CG_LightFxEmitSource(l->origin, p->radius * (0.62f + 0.38f * (float)sqrt(nb)) * (1.0f + 0.1f * nf), bodyC, 2.0f);
     if (withCore) {
-        CG_LightFxEmit(l->origin, p->core * (0.7f + 0.3f * nf + 0.2f * nb), coreC, 2.5f);
+        CG_LightFxEmitSource(l->origin, p->core * (0.7f + 0.3f * nf + 0.2f * nb), coreC, 2.5f);
     }
 }
 
@@ -942,6 +956,9 @@ void CG_LightFxPlayer(centity_t* cent, qboolean enemy, const byte* tint) {
     }
     if ((cent->currentState.eFlags & EF_DEAD) || (cent->currentState.powerups & (1 << PW_INVIS))) {
         return;
+    }
+    if (CG_PlayerOccluded(cent)) {
+        return; // cg_occludedFx: no halo of a player the viewer cannot see
     }
     ci = &cgs.clientinfo[cent->currentState.clientNum];
 
