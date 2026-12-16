@@ -311,12 +311,21 @@ void main()
 	if (g_impact && g_age > IMPLODE)
 	{
 		// The pop: a thin ring pushes the image outward as it spreads.
+		// It is a snap, not a halo (FX-55): it reached 5 radii and glowed
+		// until the end of the pop, so a stream of hits on a player (one
+		// every 100 ms) kept a wide faint ring round them, several seconds
+		// of it in slow motion.  Now it spreads to 2.6 radii, its glow dies
+		// in the first half of the pop, and both fall to nothing before the
+		// edge of the quad (the old push still bent the image there, which
+		// drew a thin circle where the shader stops).
 		float k = clamp((g_age - IMPLODE) / POP, 0.0, 1.0);
-		float rr = g_R * (0.4 + 4.6 * (1.0 - (1.0 - k) * (1.0 - k)));
-		float w = g_R * (0.35 + 0.5 * k);
+		float rr = g_R * (0.4 + 2.2 * (1.0 - (1.0 - k) * (1.0 - k)));
+		float w = g_R * (0.3 + 0.35 * k);
 		float s = (rho - rr) / w;
-		popPush = -1.4 * s * exp(-s * s) * (1.0 - k) * w;
-		popRing = exp(-s * s * 2.0) * (1.0 - k) * (1.0 - k);
+		float edge = 1.0 - smoothstep(4.0 * g_R, 6.0 * g_R, rho);
+		float glow = clamp(1.0 - 2.0 * k, 0.0, 1.0);
+		popPush = -1.4 * s * exp(-s * s) * (1.0 - k) * (1.0 - k) * w * edge;
+		popRing = exp(-s * s * 2.0) * glow * glow * edge;
 		thetaE = 0.0;
 	}
 	float bend = 0.0;
