@@ -368,7 +368,7 @@ barrel, if any) has been placed.  view: the first person gun.
 void CG_MuzzleSmoke(centity_t *cent, const refEntity_t *gun, const refEntity_t *barrel, int weapon, qboolean view) {
     const muzzleWeapon_t *mw = CG_MuzzleWeapon(weapon);
     int client = cent->currentState.clientNum;
-    int age = cg.time - cent->muzzleFlashTime;
+    int age = cg.time - cent->muzzleSmokeTime;
     float scale = view ? cg_muzzleSmokeView.value : 1.0f;
     vec3_t pos[4], dir[4], mean = {0, 0, 0}, meanDir = {0, 0, 0};
     int i, n;
@@ -394,7 +394,7 @@ void CG_MuzzleSmoke(centity_t *cent, const refEntity_t *gun, const refEntity_t *
     VectorCopy(mean, cg_muzzleSeen[client][view ? 1 : 0].origin);
     VectorCopy(meanDir, cg_muzzleSeen[client][view ? 1 : 0].dir);
 
-    if (cg_muzzleSmoke.integer <= 0 || CG_SmokeMode() <= 0 || scale <= 0.0f || cent->muzzleFlashTime <= 0 || age < 0 ||
+    if (cg_muzzleSmoke.integer <= 0 || CG_SmokeMode() <= 0 || scale <= 0.0f || cent->muzzleSmokeTime <= 0 || age < 0 ||
         age >= MUZZLE_WINDOW)
         return;
 

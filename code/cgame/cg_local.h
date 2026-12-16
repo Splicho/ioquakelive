@@ -141,6 +141,8 @@ typedef struct centity_s {
     qboolean currentValid;
 
     int muzzleFlashTime;
+
+    int muzzleSmokeTime;   // last shot, for cg_muzzleSmoke (set even when an .fx script replaces the flash)
     int previousEvent;
     int teleportFlag;
 

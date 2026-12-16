@@ -17,6 +17,7 @@ in vec2  var_Tex0;
 in vec2  var_Tex1;
 in float var_Blend;
 in float var_Alpha;
+in float var_Soft;
 in float var_ViewDepth;
 in float var_Radius;
 in vec3  var_Heat;
@@ -53,6 +54,11 @@ void main()
 	// fragments leave before the lighting maps are read
 	float opacity = mix(texture(u_SmokeMapB, var_Tex0).b, texture(u_SmokeMapB, var_Tex1).b, var_Blend);
 	float alpha = opacity * var_Alpha * u_SmokeColor.a;
+	if (var_Soft > 0.0)
+	{
+		float r2 = max(1.0 - dot(var_Corner, var_Corner) / 0.92, 0.0);
+		alpha *= r2 * r2;
+	}
 	if (alpha < 0.002)
 		discard;
 

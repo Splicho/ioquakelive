@@ -320,15 +320,15 @@ typedef struct {
 static const smokeMuzzleKind_t smokeMuzzleKinds[SMOKE_MUZZLE_KINDS] = {
     {0},
     // shotgun: a heavy puff out of both barrels and long wisps
-    {1.0f, 4, 230.0f, 0.55f, 0.55f, 1500, 0.35f, 1.6f, 1.6f, 15.0f, 4200},
+    {1.0f, 6, 230.0f, 0.55f, 0.55f, 1500, 0.35f, 1.6f, 3.0f, 22.0f, 4200},
     // machinegun: small puffs, the wisps build up while it fires
-    {0.30f, 2, 170.0f, 0.18f, 0.40f, 1100, 0.85f, 3.0f, 1.3f, 11.0f, 3400},
+    {0.45f, 3, 170.0f, 0.22f, 0.40f, 1100, 0.85f, 3.0f, 2.2f, 16.0f, 3400},
     // heavy machinegun, chaingun
-    {0.30f, 2, 190.0f, 0.16f, 0.35f, 1100, 0.88f, 3.2f, 1.3f, 12.0f, 3400},
+    {0.45f, 3, 190.0f, 0.20f, 0.35f, 1100, 0.88f, 3.2f, 2.2f, 17.0f, 3400},
     // rocket launcher: a short puff out of the exhaust slits
-    {0.55f, 3, 110.0f, 0.18f, 0.25f, 600, 0.3f, 1.3f, 2.0f, 14.0f, 3400},
+    {1.0f, 5, 90.0f, 0.35f, 0.3f, 900, 0.3f, 1.3f, 3.0f, 18.0f, 3400},
     // grenade launcher: a short puff out of the tube
-    {0.60f, 3, 150.0f, 0.22f, 0.30f, 700, 0.3f, 1.3f, 2.2f, 14.0f, 3400},
+    {0.80f, 4, 150.0f, 0.28f, 0.30f, 800, 0.3f, 1.3f, 3.0f, 18.0f, 3400},
 };
 
 typedef struct {
@@ -347,9 +347,9 @@ full strength and the older ones beyond fade out, oldest first.
 */
 #define SMOKE_MAX_SHOTS 512
 #define SMOKE_SHOT_LIFE 3200
-#define SMOKE_SHOT_SEGMENT 14.0f
-#define SMOKE_SHOT_MAX_SEGMENTS 48     // 672 units of trail at most
-#define SMOKE_SHOT_BUDGET 2400
+#define SMOKE_SHOT_SEGMENT 18.0f
+#define SMOKE_SHOT_MAX_SEGMENTS 40     // 720 units of trail at most
+#define SMOKE_SHOT_BUDGET 1500
 typedef struct {
     vec3_t a, b;
     int time;
@@ -620,6 +620,8 @@ static struct {
     // what the back end draws this frame
     int frameMode;
     int frameNumParticles;
+    float frameTanX, frameTanY;
+    int frameRingDrawn;   // of half the view's field, for culling the particles
     float particleData[SMOKE_MAX_PARTICLES * SMOKE_PARTICLE_TEXELS * 4];
     smokeStep_t steps[SMOKE_MAX_STEPS];
     int frameNumSteps;
@@ -727,6 +729,7 @@ static struct {
     double statSection[ST_COUNT];
     int statSteps;
     int statFrames;
+    double statCpu;        // ms of the CPU in R_SmokeBeginScene
     int statLastPrint;
 } smoke;
 
@@ -2459,7 +2462,7 @@ static void Smoke_ParticleState(const smokeParticle_t* p, float age, vec3_t pos,
         pos[2] += (s3 - 0.5f) * 4.0f * drag + 2.5f * age + 1.8f * age * age;
 
         // thin, and wider as it spreads; growth by age, the same in both modes
-        *radius = p->radius + k->grow * (1.0f - exp(-age / 1.3f));
+        *radius = p->radius + k->grow * (1.0f - exp(-age / 0.9f));
         if (p->kind & SMOKE_MUZZLE_GRID) {
             // the volume takes over around SMOKE_MUZZLE_HANDOFF
             fade = Com_Clamp(0.0f, 1.0f, (age - 0.3f) / 0.3f);
@@ -2467,9 +2470,9 @@ static void Smoke_ParticleState(const smokeParticle_t* p, float age, vec3_t pos,
         } else {
             fade = pow(1.0f - x, 1.3f);
         }
-        *alpha = Com_Clamp(0.0f, 1.0f, age / 0.03f) * fade * Com_Clamp(0.0f, 2.0f, p->strength) * 0.3f;
+        *alpha = MIN(1.0f, Com_Clamp(0.0f, 1.0f, age / 0.03f) * fade * Com_Clamp(0.0f, 2.0f, p->strength) * 3.0f);
         *rotation = s1 * 6.2831853f + (s2 - 0.5f) * 1.2f * age;
-        *heat = 0.0f;
+        *heat = -1.0f;   // soft, no glow
         // curls more the higher it gets
         *swirl = 14.0f * (1.0f - exp(-age / 1.4f));
         return;
@@ -2551,10 +2554,39 @@ typedef struct {
     vec3_t stretch;   // half length along a shot trail, 0 for round puffs
 } smokeDrawn_t;
 
-static int Smoke_SortDrawn(const void* a, const void* b) {
-    float da = ((const smokeDrawn_t*)a)->depth;
-    float db = ((const smokeDrawn_t*)b)->depth;
-    return (da < db) - (da > db);
+/*
+Back to front, by buckets of depth: linear in the count, and the order
+inside a bucket (a thousandth of the depth range) does not show in smoke.
+A busy fight's shot trails are thousands of particles, where a sort by
+comparisons cost a tenth of a millisecond.
+*/
+#define SMOKE_SORT_BUCKETS 1024
+static void Smoke_SortDrawn(smokeDrawn_t* drawn, int n) {
+    static smokeDrawn_t sorted[SMOKE_MAX_PARTICLES];
+    static unsigned short key[SMOKE_MAX_PARTICLES];
+    int count[SMOKE_SORT_BUCKETS + 1];
+    float lo, hi, scale;
+    int i;
+
+    if (n < 2)
+        return;
+    lo = hi = drawn[0].depth;
+    for (i = 1; i < n; i++) {
+        lo = MIN(lo, drawn[i].depth);
+        hi = MAX(hi, drawn[i].depth);
+    }
+    scale = hi > lo ? (SMOKE_SORT_BUCKETS - 1) / (hi - lo) : 0.0f;
+    Com_Memset(count, 0, sizeof(count));
+    for (i = 0; i < n; i++) {
+        // the farthest first
+        key[i] = (unsigned short)((hi - drawn[i].depth) * scale);
+        count[key[i] + 1]++;
+    }
+    for (i = 0; i < SMOKE_SORT_BUCKETS; i++)
+        count[i + 1] += count[i];
+    for (i = 0; i < n; i++)
+        sorted[count[key[i]]++] = drawn[i];
+    Com_Memcpy(drawn, sorted, n * sizeof(drawn[0]));
 }
 
 /*
@@ -2583,9 +2615,13 @@ static qboolean Smoke_KeepDrawn(const trRefdef_t* refdef, smokeDrawn_t* dr) {
 
     VectorSubtract(dr->pos, refdef->vieworg, delta);
     dr->depth = DotProduct(delta, refdef->viewaxis[0]);
-    r = dr->radius + VectorLength(dr->stretch);
+    r = dr->radius + VectorLength(dr->stretch) + dr->swirl * 1.8f;
     if (dr->depth < -r * 2.0f)
         return qfalse;   // behind the camera
+    // out of the sides of the view
+    if (fabs(DotProduct(delta, refdef->viewaxis[1])) > dr->depth * smoke.frameTanX + r * 1.5f ||
+        fabs(DotProduct(delta, refdef->viewaxis[2])) > dr->depth * smoke.frameTanY + r * 1.5f)
+        return qfalse;
     VectorSet(lo, dr->pos[0] - r, dr->pos[1] - r, dr->pos[2] - r);
     VectorSet(hi, dr->pos[0] + r, dr->pos[1] + r, dr->pos[2] + r);
     AddPointToBounds(lo, smoke.frameParticleMin, smoke.frameParticleMax);
@@ -2606,7 +2642,7 @@ static int Smoke_BuildShots(const trRefdef_t* refdef, smokeDrawn_t* drawn, int n
         const smokeShot_t* sh = &smoke.shots[slot];
         float age = (refdef->time - sh->time) * 0.001f;
         float x = age * 1000.0f / SMOKE_SHOT_LIFE;
-        float len, budget, base, drift, rise, swirl, radius;
+        float len, budget, base, drift, rise, swirl, radius, thin, thinStep;
         int segs;
         vec3_t dir;
 
@@ -2625,22 +2661,26 @@ static int Smoke_BuildShots(const trRefdef_t* refdef, smokeDrawn_t* drawn, int n
             break;
 
         base = Com_Clamp(0.0f, 1.0f, age / 0.02f) * pow(1.0f - x, 1.5f) * sh->strength * budget *
-               ((sh->kind & 0xff) == SMOKE_MUZZLE_SHOTGUN ? 0.07f : 0.09f);
+               ((sh->kind & 0xff) == SMOKE_MUZZLE_SHOTGUN ? 0.6f : 0.7f);
         drift = 1.0f - exp(-age / 1.0f);
         rise = 2.0f * age + 1.2f * age * age;
         swirl = 10.0f * (1.0f - exp(-age / 1.2f));
         radius = 0.7f + 7.0f * (1.0f - exp(-age / 1.6f));
+        // densest at the gun, thinner along the way: exp(-along / 350)
+        thin = exp(-0.5f * SMOKE_SHOT_SEGMENT / 350.0f);
+        thinStep = exp(-SMOKE_SHOT_SEGMENT / 350.0f);
 
-        for (j = 0; j < segs && n < SMOKE_MAX_PARTICLES; j++) {
+        for (j = 0; j < segs && n < SMOKE_MAX_PARTICLES; j++, thin *= thinStep) {
             smokeDrawn_t* dr = &drawn[n];
             float along = (j + 0.5f) * SMOKE_SHOT_SEGMENT;
-            float h1 = Smoke_Hash(sh->time * 7 + slot, j * 3 + 1) - 0.5f;
-            float h2 = Smoke_Hash(sh->time * 7 + slot, j * 3 + 2) - 0.5f;
-            float h3 = Smoke_Hash(sh->time * 7 + slot, j * 3 + 3);
+            // three random numbers from one hash
+            unsigned int h = (unsigned int)(Smoke_Hash(sh->time * 7 + slot, j) * 16777216.0f);
+            float h1 = (h & 255) / 255.0f - 0.5f;
+            float h2 = ((h >> 8) & 255) / 255.0f - 0.5f;
+            float h3 = ((h >> 16) & 255) / 255.0f;
             float last = MIN(1.0f, (len - j * SMOKE_SHOT_SEGMENT) / SMOKE_SHOT_SEGMENT);
 
-            // densest at the gun, thinner along the way
-            dr->alpha = base * exp(-along / 350.0f) * (0.7f + 0.6f * h3);
+            dr->alpha = base * thin * (0.7f + 0.6f * h3);
             if (dr->alpha < 0.003f)
                 break;
             VectorMA(sh->a, MIN(along, len - 0.5f * SMOKE_SHOT_SEGMENT * last), dir, dr->pos);
@@ -2653,7 +2693,7 @@ static int Smoke_BuildShots(const trRefdef_t* refdef, smokeDrawn_t* drawn, int n
             VectorScale(dir, 0.5f * SMOKE_SHOT_SEGMENT * last * (1.0f - 0.45f * drift), dr->stretch);
             dr->radius = radius;
             dr->rotation = 0.0f;
-            dr->heat = 0.0f;
+            dr->heat = -1.0f;   // soft, no glow
             dr->swirl = swirl;
             dr->lifeFrac = x;
             dr->age = age;
@@ -2696,6 +2736,8 @@ static void Smoke_BuildParticles(const trRefdef_t* refdef) {
         }
     }
 
+    smoke.frameTanX = tan(DEG2RAD(MIN(refdef->fov_x, 170.0f) * 0.5f));
+    smoke.frameTanY = tan(DEG2RAD(MIN(refdef->fov_y, 170.0f) * 0.5f));
     ClearBounds(smoke.frameParticleMin, smoke.frameParticleMax);
     for (i = 0; i < smoke.numParticles; i++) {
         int idx = (first + i) % SMOKE_MAX_PARTICLES;
@@ -2728,9 +2770,9 @@ static void Smoke_BuildParticles(const trRefdef_t* refdef) {
         if (numPaths)
             Smoke_ParticlePush(p, p->emitter, refdef->time, paths, numPaths, dr->pos);
         if (p->type == SMOKE_TYPE_MUZZLE && (p->kind & SMOKE_MUZZLE_VIEW)) {
-            // a third of it right at the gun, none within about 14 degrees
-            // of the crosshair
-            dr->alpha *= Smoke_ViewFade(refdef, dr->pos, 20.0f, 0.35f, 0.03f);
+            // half of it right at the gun, none within about 8 degrees of
+            // the crosshair
+            dr->alpha *= Smoke_ViewFade(refdef, dr->pos, 20.0f, 0.5f, 0.01f);
             if (dr->alpha < 0.004f)
                 continue;
         }
@@ -2750,11 +2792,12 @@ static void Smoke_BuildParticles(const trRefdef_t* refdef) {
         if (Smoke_KeepDrawn(refdef, dr))
             n++;
     }
+    smoke.frameRingDrawn = n;
     n = Smoke_BuildShots(refdef, drawn, n);
     smoke.frameParticleEmpty = n == 0;
 
     // back to front
-    qsort(drawn, n, sizeof(drawn[0]), Smoke_SortDrawn);
+    Smoke_SortDrawn(drawn, n);
 
     out = smoke.particleData;
     for (i = 0; i < n; i++) {
@@ -2940,7 +2983,7 @@ static void Smoke_MuzzleSources(smokeStep_t* step, int t0, int t1) {
         VectorCopy(acc[j].a, s);
         s[3] = MAX(acc[j].radius, 6.0f);
         VectorCopy(acc[j].b, s + 4);
-        s[7] = 0.22f * MIN(acc[j].strength, 3.0f);           // density
+        s[7] = 0.5f * MIN(acc[j].strength, 3.0f);            // density
         // what is left of the blast's push, and the warm air rising
         if (n > 0.001f)
             VectorScale(acc[j].dir, 6.0f / n, s + 8);
@@ -3148,7 +3191,17 @@ static void Smoke_PlanVolume(const trRefdef_t* refdef) {
 /*
 Called once per world scene, after the cgame has added its entities.
 */
+static void Smoke_BeginScene(const trRefdef_t* refdef);
+
 void R_SmokeBeginScene(const trRefdef_t* refdef) {
+    Uint64 t0 = r_smokeStats->integer ? SDL_GetPerformanceCounter() : 0;
+
+    Smoke_BeginScene(refdef);
+    if (t0)
+        smoke.statCpu += (SDL_GetPerformanceCounter() - t0) * 1000.0 / SDL_GetPerformanceFrequency();
+}
+
+static void Smoke_BeginScene(const trRefdef_t* refdef) {
     int mode = R_SmokeMode();
     int i;
 
@@ -3233,8 +3286,16 @@ void R_SmokeBeginScene(const trRefdef_t* refdef) {
             built += smoke.brickKeys[i][3] != 0;
             solid += smoke.brickKeys[i][3] == 1;
         }
-        ri.Printf(PRINT_ALL, "smoke debug: time %i  emitters %i  newest event %i  heads %i  movers %i  obstacle bricks %i/%i built, %i solid  brushes %i\n",
-                  refdef->time, active, newest, smoke.frameNumHeads, movers, built, smoke.numBrickSlots, solid, smoke.bsp.numBrushes);
+        int muzzles = 0, shots = 0;
+        for (i = 0; i < SMOKE_MAX_MUZZLES; i++)
+            muzzles += smoke.muzzles[i].active;
+        int muzzleParticles = 0;
+        for (i = 0; i < smoke.numParticles; i++)
+            muzzleParticles += smoke.particles[(smoke.particleHead - 1 - i + SMOKE_MAX_PARTICLES) % SMOKE_MAX_PARTICLES].type == SMOKE_TYPE_MUZZLE;
+        for (i = 0; i < SMOKE_MAX_SHOTS; i++)
+            shots += smoke.shots[i].strength > 0.0f && refdef->time - smoke.shots[i].time < SMOKE_SHOT_LIFE && smoke.shots[i].time <= refdef->time;
+        ri.Printf(PRINT_ALL, "smoke debug: time %i  emitters %i  newest event %i  heads %i  movers %i  muzzles %i (%i particles, ring drawn %i)  shot trails %i  particles %i drawn %i  obstacle bricks %i/%i built, %i solid  brushes %i\n",
+                  refdef->time, active, newest, smoke.frameNumHeads, movers, muzzles, muzzleParticles, smoke.frameRingDrawn, shots, smoke.numParticles, smoke.frameNumParticles, built, smoke.numBrickSlots, solid, smoke.bsp.numBrushes);
     }
 
     if (mode == 1) {
@@ -4243,9 +4304,9 @@ static void Smoke_PrintStats(int mode) {
             draw += smoke.statSection[i];
         draw /= smoke.statFrames;
         if (smoke.queries[0][0])
-            ri.Printf(PRINT_ALL, "smoke: mode %i  %ix%i  %i particles  %i missiles  %i test trails  gpu %.3f ms (sim %.3f, draw %.3f)\n",
+            ri.Printf(PRINT_ALL, "smoke: mode %i  %ix%i  %i particles  %i missiles  %i test trails  gpu %.3f ms (sim %.3f, draw %.3f)  cpu %.3f ms\n",
                       mode, glConfig.vidWidth, glConfig.vidHeight, smoke.frameNumParticles, smoke.frameNumHeads,
-                      r_smokeTestTrails->integer, sim + draw, sim, draw);
+                      r_smokeTestTrails->integer, sim + draw, sim, draw, smoke.statCpu / smoke.statFrames);
         else
             ri.Printf(PRINT_ALL, "smoke: mode %i  %ix%i  %i particles  %i missiles  %i test trails  gpu time n/a (no GPU timestamps)\n",
                       mode, glConfig.vidWidth, glConfig.vidHeight, smoke.frameNumParticles, smoke.frameNumHeads,
@@ -4264,6 +4325,7 @@ static void Smoke_PrintStats(int mode) {
         }
     }
     Com_Memset(smoke.statSection, 0, sizeof(smoke.statSection));
+    smoke.statCpu = 0.0;
     smoke.statSteps = 0;
     smoke.statFrames = 0;
     smoke.statLastPrint = now;
@@ -4365,9 +4427,9 @@ void RB_Smoke(FBO_t* fbo, ivec4_t box) {
     if (mode == 1) {
         Smoke_DrawParticles(fbo, box);
     } else {
-        Smoke_DrawVolume(fbo, box);
         // the fine wisps at the guns, before the volume takes them over
         Smoke_DrawParticles(fbo, box);
+        Smoke_DrawVolume(fbo, box);
     }
 
     if (timing)

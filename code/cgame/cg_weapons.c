@@ -2123,6 +2123,8 @@ void CG_FireWeapon(centity_t* cent) {
         CG_Error("CG_FireWeapon: ent->weapon >= WP_NUM_WEAPONS");
         return;
     }
+    // the gun smokes whatever draws its flash
+    cent->muzzleSmokeTime = cg.time;
     if (ent->weapon < WP_MAX_NUM_WEAPONS_ALL_PROTOCOLS &&
         CG_FX_RunScript(EffectScripts.weapons[ent->weapon].fireScript, cent, cent->lerpOrigin, NULL, NULL)) {
         return;

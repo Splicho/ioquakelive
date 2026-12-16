@@ -45,6 +45,7 @@ out vec2  var_Tex0;
 out vec2  var_Tex1;
 out float var_Blend;
 out float var_Alpha;
+out float var_Soft;
 out float var_ViewDepth;
 out float var_Radius;
 out vec3  var_Heat;
@@ -179,7 +180,10 @@ void main()
 	var_Alpha = d2.y;
 	var_ViewDepth = dot(world - u_ViewOrigin, u_ViewForward);
 	var_Radius = radius;
-	var_Heat = vec3(1.0, 0.42, 0.10) * d2.w * 3.0;
+	// a negative heat marks the thin smoke of guns and shots: no glow, and
+	// a soft round falloff instead of the flipbook's puff edge
+	var_Heat = vec3(1.0, 0.42, 0.10) * max(d2.w, 0.0) * 3.0;
+	var_Soft = d2.w < 0.0 ? 1.0 : 0.0;
 
 	// light
 	var_LRight = var_LLeft = var_LTop = var_LBottom = var_LFront = var_LBack = vec3(0.0);
