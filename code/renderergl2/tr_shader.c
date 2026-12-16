@@ -2082,6 +2082,11 @@ static void FixRenderCommandList(int newShader) {
                     curCmd = (const void*)(pp_cmd + 1);
                     break;
                 }
+                case RC_SMOKE_SIMULATE: {
+                    const smokeSimulateCommand_t* ss_cmd = (const smokeSimulateCommand_t*)curCmd;
+                    curCmd = (const void*)(ss_cmd + 1);
+                    break;
+                }
                 case RC_EXPORT_CUBEMAPS: {
                     const exportCubemapsCommand_t* ec_cmd = (const exportCubemapsCommand_t*)curCmd;
                     curCmd = (const void*)(ec_cmd + 1);

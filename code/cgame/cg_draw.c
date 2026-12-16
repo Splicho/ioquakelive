@@ -4152,6 +4152,14 @@ void CG_DrawActive(stereoFrame_t stereoView) {
 		cg.zoomed = qfalse;
 	}
 
+	// a smoke prewarm frame of a demo seek: the scene only feeds the smoke
+	if (cg.prewarmSimulate) {
+		cg.refdef.rdflags |= RDF_SIMULATE;
+		trap_R_RenderScene(&cg.refdef);
+		cg.refdef.rdflags &= ~RDF_SIMULATE;
+		return;
+	}
+
 	CG_TileClear();
 
 	if (stereoView != STEREO_CENTER)

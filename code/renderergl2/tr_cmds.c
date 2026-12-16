@@ -153,6 +153,14 @@ void R_AddPostProcessCmd(void) {
     cmd->viewParms = tr.viewParms;
 }
 
+void R_AddSmokeSimulateCmd(void) {
+    smokeSimulateCommand_t* cmd = R_GetCommandBuffer(sizeof(*cmd));
+
+    if (cmd) {
+        cmd->commandId = RC_SMOKE_SIMULATE;
+    }
+}
+
 void RE_SetColor(const float* rgba) {
     setColorCommand_t* cmd;
 
@@ -195,6 +203,7 @@ void RE_StretchPic(float x, float y, float w, float h, float s1, float t1, float
         return;
     }
     cmd->commandId = RC_STRETCH_PIC;
+    tr.frameDrawn = qtrue;
     cmd->shader = R_GetShaderByHandle(hShader);
     cmd->x = x;
     cmd->y = y;
@@ -420,6 +429,8 @@ void RE_EndFrame(int* frontEndMsec, int* backEndMsec) {
         return;
     }
     cmd->commandId = RC_SWAP_BUFFERS;
+    cmd->present = tr.frameDrawn || !tr.frameSimulated;
+    tr.frameDrawn = tr.frameSimulated = qfalse;
 
     R_IssueRenderCommands(qtrue);
 

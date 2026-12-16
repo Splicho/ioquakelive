@@ -379,6 +379,14 @@ void SCR_DrawScreenField(stereoFrame_t stereoFrame) {
                     break;
                 }
                 CL_CGameRendering(stereoFrame);
+                // a smoke prewarm frame that only simulates draws nothing, so
+                // it is not shown: but for the seek's line of text now and then
+                if (CL_DemoPrewarmSimulating()) {
+                    if (CL_DemoSeekFrame()) {
+                        CL_DemoDrawSeekFrame();
+                    }
+                    break;
+                }
                 SCR_DrawDemoRecording();
                 break;
         }

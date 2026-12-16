@@ -378,6 +378,22 @@ void RE_RenderScene(const refdef_t* fd) {
 
     RE_BeginScene(fd);
 
+    /*
+    The smoke prewarm of a demo seek (RDF_SIMULATE): the smoke takes this
+    scene's trails and runs its steps, and nothing is drawn.  The liquid gore
+    takes its drops too, so they do not pile up for the next scene.
+    */
+    if ((fd->rdflags & (RDF_SIMULATE | RDF_NOWORLDMODEL)) == RDF_SIMULATE) {
+        R_SmokeBeginScene(&tr.refdef);
+        R_FluidBeginScene(&tr.refdef);
+        R_AddSmokeSimulateCmd();
+        tr.frameSimulated = qtrue;
+        RE_EndScene();
+        tr.frontEndMsec += ri.Milliseconds() - startTime;
+        return;
+    }
+    tr.frameDrawn = qtrue;
+
     if (worldOnly) {
         tr.refdef.num_entities = 0;
         tr.refdef.num_dlights = 0;

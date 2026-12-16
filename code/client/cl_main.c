@@ -794,15 +794,27 @@ static qboolean	demoSeekRestart;
 #define DEMO_SEEK_FRAME_MSEC	100
 static cvar_t	*cl_demoFastSeek;
 static cvar_t	*cl_demoSeekStep;
+static cvar_t	*cl_demoSeekLog;
 static qboolean	demoFastSeeking;
 static int		demoSeekFrameTime;
 static int		demoSeekStartTime = -1;
 // Missile smoke prewarm (r_smokePrewarm): a seek lands that much earlier
 // and the demo then walks to the target in short steps of game time, so
-// the smoke of the last seconds is there when it arrives.
+// the smoke of the last seconds is there when it arrives.  Up to the last
+// r_smokePrewarmDrawn seconds those frames only run the smoke (the cgame
+// sends its scene as RDF_SIMULATE) and draw nothing; the rest are drawn in
+// full, so what builds up over frames has settled when the seek lands.
 #define DEMO_PREWARM_STEP	50
 static int		demoPrewarmEnd = -1;
 static int		demoPrewarmStretch;
+static int		demoPrewarmDrawn;			// game ms at the end drawn in full
+static int		demoPrewarmLevel;			// cl_demoPrewarming: 0 none, 1 drawn, 2 simulated only
+// cl_demoSeekLog: where the time of the last seek went, by kind of frame:
+// reading the demo (0), prewarm drawn (1), prewarm simulated only (2)
+static int		demoSeekFrames[3];
+static int		demoSeekLevelMsec[3];
+static int		demoSeekLevelStart;
+static int		demoSeekLastKind;
 
 typedef struct {
 	qboolean		valid;
@@ -1370,13 +1382,16 @@ static qboolean CL_DemoRewind(int pos) {
 	return qtrue;
 }
 
-static void CL_DemoSetPrewarming(qboolean on) {
-	static qboolean was;
-
-	if (on != was) {
-		was = on;
-		Cvar_Set("cl_demoPrewarming", on ? "1" : "0");
+static void CL_DemoSetPrewarming(int level) {
+	if (level != demoPrewarmLevel) {
+		demoPrewarmLevel = level;
+		Cvar_Set("cl_demoPrewarming", va("%d", level));
 	}
+}
+
+// qtrue: this frame of the prewarm only runs the smoke and draws nothing
+qboolean CL_DemoPrewarmSimulating(void) {
+	return demoPrewarmLevel == 2 && clc.demoplaying && clc.state == CA_ACTIVE ? qtrue : qfalse;
 }
 
 // How long a seek prewarms the missile smoke: only with cg_smoke on and a
@@ -1408,13 +1423,18 @@ static void CL_DemoSeek(int pos) {
 	}
 
 	demoPrewarmEnd = -1;
+	Com_Memset(demoSeekFrames, 0, sizeof(demoSeekFrames));
+	Com_Memset(demoSeekLevelMsec, 0, sizeof(demoSeekLevelMsec));
+	demoSeekLevelStart = demoSeekStartTime;
+	demoSeekLastKind = 0;
 	if (CL_DemoPrewarmMsec() > 0 && clc.state == CA_ACTIVE) {
 		int prewarm = CL_DemoPrewarmMsec();
 		int cur = CL_DemoPos();
 
 		demoPrewarmStretch = n;
 		demoPrewarmEnd = demoStretchStart[n] + pos - demoStretchAt[n];
-		CL_DemoSetPrewarming(qtrue);
+		demoPrewarmDrawn = (int)(Cvar_VariableValue("r_smokePrewarmDrawn") * 1000.0f);
+		CL_DemoSetPrewarming(1);
 		// a short way ahead: just walk there
 		if (n == demoStretch && pos >= cur && pos - cur <= prewarm) {
 			return;
@@ -1457,6 +1477,11 @@ void CL_DemoDrawSeekFrame(void) {
 	int target = demoSeekStretch < demoStretches ? demoStretchAt[demoSeekStretch] + demoSeekTarget
 		- demoStretchStart[demoSeekStretch] : pos;
 	char text[64];
+
+	// the smoke prewarm, after the demo was read: on to where it lands
+	if (demoSeekTarget < 0 && demoPrewarmEnd >= 0 && demoPrewarmStretch < demoStretches) {
+		target = demoStretchAt[demoPrewarmStretch] + demoPrewarmEnd - demoStretchStart[demoPrewarmStretch];
+	}
 
 	re.SetColor(g_color_table[0]);
 	re.DrawStretchPic(0, 0, cls.glconfig.vidWidth, cls.glconfig.vidHeight, 0, 0, 0, 0, cls.whiteShader);
@@ -1573,16 +1598,38 @@ void CL_DemoSeekApply(void) {
 	if (demoSeekTarget < 0) {
 		demoFastSeeking = qfalse;
 	}
-	if (demoSeekTarget < 0 && demoPrewarmEnd < 0 && demoSeekStartTime >= 0) {
-		int lost = CL_DemoResetDroppedCommands();
+	{
+		// what this frame is: reading the demo or a prewarm frame drawn (1),
+		// or one that only runs the smoke (2); a video capture draws them all
+		int level = demoPrewarmEnd < 0 ? 0 : 1;
+		int now = Sys_Milliseconds();
 
-		Cvar_Set("cl_demoSeekMsec", va("%d", Sys_Milliseconds() - demoSeekStartTime));
-		if (lost) {
-			Com_Printf(S_COLOR_YELLOW "seek: %d server commands were lost on the way\n", lost);
+		if (level && demoSeekTarget < 0 && cl.serverTime < demoPrewarmEnd - demoPrewarmDrawn && !CL_VideoRecording()) {
+			level = 2;
 		}
-		demoSeekStartTime = -1;
+		if (demoSeekStartTime >= 0) {
+			// the time since the last frame went to what that frame was
+			demoSeekLevelMsec[demoSeekLastKind] += now - demoSeekLevelStart;
+			demoSeekFrames[demoSeekLastKind]++;
+			demoSeekLevelStart = now;
+			demoSeekLastKind = demoSeekTarget >= 0 ? 0 : level == 2 ? 2 : 1;
+		}
+		if (demoSeekTarget < 0 && demoPrewarmEnd < 0 && demoSeekStartTime >= 0) {
+			int lost = CL_DemoResetDroppedCommands();
+
+			Cvar_Set("cl_demoSeekMsec", va("%d", now - demoSeekStartTime));
+			if (cl_demoSeekLog->integer) {
+				Com_Printf("seek: %d ms: read %d ms (%d frames), prewarm simulated %d ms (%d frames), drawn %d ms (%d frames)\n",
+					now - demoSeekStartTime, demoSeekLevelMsec[0], demoSeekFrames[0], demoSeekLevelMsec[2],
+					demoSeekFrames[2], demoSeekLevelMsec[1], demoSeekFrames[1]);
+			}
+			if (lost) {
+				Com_Printf(S_COLOR_YELLOW "seek: %d server commands were lost on the way\n", lost);
+			}
+			demoSeekStartTime = -1;
+		}
+		CL_DemoSetPrewarming(level);
 	}
-	CL_DemoSetPrewarming(demoPrewarmEnd >= 0);
 	Cvar_Set("cl_demoPos", va("%d", CL_DemoPos()));
 }
 
@@ -4250,6 +4297,8 @@ void CL_Init(void) {
     cl_demoFastSeek = Cvar_Get("cl_demoFastSeek", "1", CVAR_ARCHIVE);
     Cvar_CheckRange(cl_demoFastSeek, 0, 1, qtrue);
     Cvar_SetDescription(cl_demoFastSeek, "Demo seeks read the demo up to the target without drawing, in a fraction of a second, every server command (teams, scores) taken on the way. 0: walk there drawing a frame every cl_demoSeekStep ms of demo.");
+    cl_demoSeekLog = Cvar_Get("cl_demoSeekLog", "0", 0);
+    Cvar_SetDescription(cl_demoSeekLog, "1: print where the time of each demo seek went (reading the demo, the smoke prewarm frames that only simulate and those drawn).");
     cl_demoSeekStep = Cvar_Get("cl_demoSeekStep", "1000", 0);
     Cvar_CheckRange(cl_demoSeekStep, 16, 1000, qtrue);
     Cvar_SetDescription(cl_demoSeekStep, "With cl_demoFastSeek 0, the ms of demo a seek walks per drawn frame (16 to 1000). Small steps play every snapshot, as straight playback.");
