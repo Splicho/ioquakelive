@@ -167,10 +167,21 @@ void main()
 
 	if (valid && u_Params.z > 0.5) {
 		// uncovered: what was there the frame before is another surface, at
-		// another depth, or the weapon where there is none now (or the reverse)
-		vec4 before = texture(u_PrevVelocity, prevUv);
+		// another depth, or the weapon where there is none now (or the reverse).
+		// Looked for in the 3x3 around where it was: the jitter moves every
+		// silhouette by up to a pixel from one frame to the next, so the pixel
+		// itself often held the other side of the edge then.  Testing only it
+		// took every edge for uncovered and left all silhouettes aliased.
 		float tolerance = 0.1 * here.a + u_Params.w + 8.0;
-		if (abs(before.a - here.a) > tolerance || (before.b > 0.75) != (here.b > 0.75)) {
+		bool seen = false;
+		for (int y = -1; y <= 1; y++) {
+			for (int x = -1; x <= 1; x++) {
+				vec4 before = texture(u_PrevVelocity, prevUv + vec2(x, y) * u_Texel.xy);
+				if (abs(before.a - here.a) <= tolerance && (before.b > 0.75) == (here.b > 0.75))
+					seen = true;
+			}
+		}
+		if (!seen) {
 			feedback = min(feedback, u_Params2.y);
 			gamma = 0.5;
 		}
