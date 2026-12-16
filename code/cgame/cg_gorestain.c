@@ -152,9 +152,13 @@ typedef struct {
     // what the renderer keeps of it (FX-25): thickness, dryness, wetness and
     // drain as last sent, when (0: never), and the age from which only its
     // colour changes, slowly
-    byte sent[4];
+    byte sent[5];
     int sentTime;
     int settle;
+    // FX-42: its life as made (the budget may shorten life later), and
+    // whether it lies in water (known once sent): no wet sheen there
+    int wetLife;
+    qboolean submergedKnown, submerged;
 } goreWet_t;
 
 enum { RUN_END_NONE, RUN_END_DRIP, RUN_END_POOL };
@@ -330,6 +334,7 @@ static goreWet_t* CG_GoreAllocWet(stainKind_t kind, qhandle_t shader, int time, 
     w->time = time;
     // never so short that it cannot run, dry and thin out
     w->life = life < 3 * WET_FADE_TIME ? 3 * WET_FADE_TIME : life;
+    w->wetLife = w->life;
     VectorCopy(origin, w->origin);
     VectorCopy(normal, w->normal);
     VectorCopy(u, w->u);
@@ -1335,13 +1340,53 @@ it grows, crawls, drains or fades (every frame), and once settled when the
 refresh window passes its slot and its colour has changed; one that is gone
 is sent as freed.
 */
+
+/*
+FX-42: how wet a stain leaves the surface under it, for r_wetness (the
+renderer lowers its roughness by it): the gloss level of the kind of stain
+(a fresh pool on a floor glossy, a splat on a wall less, a run down it
+medium) times how far it has dried.  It dries over the stain's life, in
+step with cg_goreMarkTime: soaked for the first tenth, dry at 70% of it,
+and the final fade takes the rest.  In 64 steps, so a settled stain is
+sent again only now and then (the refresh sweep sends what changed).
+*/
+static byte CG_GoreSurfaceWetness(goreWet_t* w, int age, float fade) {
+    float level, x, k;
+
+    if (!w->submergedKnown) {
+        vec3_t p;
+
+        VectorMA(w->origin, 2.0f, w->normal, p);
+        w->submerged = (qboolean)((trap_CM_PointContents(p, 0) & (CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA)) != 0);
+        w->submergedKnown = qtrue;
+    }
+    if (w->submerged) {
+        return 0;  // under water it is all wet already (and FX-32's look is in charge)
+    }
+    if (w->trail || w->kind == STAIN_RUN) {
+        level = 0.6f;
+    } else if (w->kind == STAIN_BEAD) {
+        level = 0.8f;
+    } else if (w->normal[2] > 0.7f) {
+        level = 1.0f;  // a pool
+    } else {
+        level = 0.75f;
+    }
+    x = (float)age / (float)(w->wetLife > 0 ? w->wetLife : w->life);
+    k = (x - 0.1f) / 0.6f;
+    k = k < 0.0f ? 0.0f : k > 1.0f ? 1.0f : k;
+    k = 1.0f - k * k * (3.0f - 2.0f * k);
+    k *= level * fade;
+    return (byte)(4 * (int)(63.0f * k + 0.5f));
+}
+
 static void CG_GoreDrawWets(void) {
     int i, n, age, live = 0, total = 0, oldest, max, window, dt;
     float wet, dry, fade, drain, k, g, h, L, code;
     vec3_t origin, u, v;
     float off[2], scale[2];
-    byte bytes[4];
-    qboolean resend, grown;
+    byte bytes[5];
+    qboolean resend, grown, wetSurfaces = CG_WetnessOn();
 
     // nearly full (cg_goreMaxStains): stains that are not fading yet
     // start to, a few a frame (the smallest of the oldest, CG_GoreWetToFade)
@@ -1510,6 +1555,7 @@ static void CG_GoreDrawWets(void) {
         bytes[1] = (byte)(255.0f * (dry > 1.0f ? 1.0f : dry));
         bytes[2] = (byte)(255.0f * (wet > 1.0f ? 1.0f : wet < 0.0f ? 0.0f : wet));
         bytes[3] = (byte)(drain < 0.0f ? 0 : 1 + (int)(250.0f * drain));
+        bytes[4] = wetSurfaces ? CG_GoreSurfaceWetness(w, age, fade) : 0;
         // its shape done growing or crawling: only when the rest has changed
         if (w->sentTime && !grown && age >= (w->kind == STAIN_SPLAT ? w->growTime : w->runTime) &&
             !memcmp(bytes, w->sent, sizeof(bytes))) {

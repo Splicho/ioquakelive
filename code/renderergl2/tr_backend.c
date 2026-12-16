@@ -773,7 +773,9 @@ const void* RB_DrawSurfs(const void* data) {
         qglEnable(GL_DEPTH_CLAMP);
     }
 
-    if (glRefConfig.framebufferObject && !(backEnd.refdef.rdflags & RDF_NOWORLDMODEL) && (R_DEPTH_PREPASS() || isShadowView)) {
+    // FX-42: wet surfaces on screen need the prepass depth too (only then)
+    if (glRefConfig.framebufferObject && !(backEnd.refdef.rdflags & RDF_NOWORLDMODEL) &&
+        (R_DEPTH_PREPASS() || isShadowView || R_WetnessWanted())) {
         FBO_t* oldFbo = glState.currentFBO;
         vec4_t viewInfo;
 
@@ -978,6 +980,10 @@ const void* RB_DrawSurfs(const void* data) {
                 RB_InstantQuad2(quadVerts, texCoords);
             }
 
+            // FX-42: the wetness mask, which the main pass and the material
+            // pass of the screen space reflections read, main view only
+            RB_WetnessPass(oldFbo);
+
             // ambient occlusion for the main pass, main view only
             RB_AoPass(oldFbo);
 
@@ -1070,6 +1076,7 @@ const void* RB_DrawSurfs(const void* data) {
     }
 
     RB_AoEndView();
+    RB_WetnessEndView();
 
     backEnd.viewParms.isMirror = qfalse;
     backEnd.viewParms.flags = 0;

@@ -2349,6 +2349,12 @@ void CG_GoreFluidMist(const vec3_t origin, float radius, float density, float li
 void CG_GoreFluidWet(int slot, qhandle_t shader, const vec3_t origin, const vec3_t normal, const vec3_t u, const vec3_t v,
                      const float* uvOffset, const float* uvScale, const byte* bytes, float drain);
 void CG_GoreFluidWetScene(qboolean clear);
+
+// cg_wetness.c (FX-42)
+qboolean CG_WetnessOn(void);
+void CG_WetSplash(const vec3_t p, float strength);
+void CG_WetImpact(const vec3_t origin, int weapon);
+void CG_AddWetPatches(void);
 void CG_GoreSoak(const vec3_t origin, const vec3_t normal, float radius, float light, int growTime);
 void CG_GoreTrail(int* slot, int* serial, const vec3_t pos, const vec3_t normal, float radius, float light);
 

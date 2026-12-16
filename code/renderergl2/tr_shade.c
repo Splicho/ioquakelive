@@ -675,6 +675,7 @@ static void ComputeFogColorMask(shaderStage_t* pStage, vec4_t fogColorMask) {
 }
 
 static void RB_SetAoParams(shaderProgram_t* sp, qboolean on);
+static void RB_SetWetParams(shaderProgram_t* sp, qboolean on);
 
 static void ForwardDlight(void) {
     int l;
@@ -738,6 +739,9 @@ static void ForwardDlight(void) {
 
         // a dynamic light is direct light: no ambient occlusion
         RB_SetAoParams(sp, qfalse);
+        // FX-42: but its highlight is as sharp as the wet surface it lights
+        RB_SetWetParams(sp, R_WetnessActive() && tess.shader->sort <= SS_OPAQUE &&
+                                !(backEnd.currentEntity && (backEnd.currentEntity->e.renderfx & RF_DEPTHHACK)));
 
         GLSL_SetUniformMat4(sp, UNIFORM_MODELVIEWPROJECTIONMATRIX, glState.modelviewProjection);
         GLSL_SetUniformVec3(sp, UNIFORM_VIEWORIGIN, backEnd.viewParms.or.origin);
@@ -1041,6 +1045,34 @@ static void RB_SetAoParams(shaderProgram_t* sp, qboolean on) {
     GLSL_SetUniformVec4(sp, UNIFORM_AOPARAMS, params);
 }
 
+/*
+FX-42: whether the wetness mask (r_wetness, tr_fluid.c) applies to this
+stage: lightall's lit stages of opaque surfaces in the main view, the mask
+being made from the prepass depth of what is opaque.  The view weapon is
+never wet.
+*/
+static qboolean RB_WetStage(const shaderCommands_t* input, const shaderStage_t* pStage) {
+    if (!R_WetnessActive() || backEnd.depthFill || input->shader->sort > SS_OPAQUE)
+        return qfalse;
+    if (backEnd.currentEntity && (backEnd.currentEntity->e.renderfx & RF_DEPTHHACK))
+        return qfalse;
+    return pStage->glslShaderGroup == tr.lightallShader && (pStage->glslShaderIndex & LIGHTDEF_LIGHTTYPE_MASK) != 0;
+}
+
+static void RB_SetWetParams(shaderProgram_t* sp, qboolean on) {
+    vec4_t params;
+
+    if (!r_wetness->integer)
+        return;
+    VectorSet4(params, 0.0f, 0.0f, 0.0f, 0.0f);
+    if (on) {
+        RB_WetnessBind(WET_TMU);
+        params[0] = 1.0f;
+        params[1] = Com_Clamp(0.0f, 2.0f, r_wetnessStrength->value);
+    }
+    GLSL_SetUniformVec4(sp, UNIFORM_WETPARAMS, params);
+}
+
 static void RB_IterateStagesGeneric(shaderCommands_t* input) {
     int stage;
 
@@ -1148,8 +1180,15 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
 
         GLSL_BindProgram(sp);
 
-        if (!backEnd.depthFill)
+        if (!backEnd.depthFill) {
             RB_SetAoParams(sp, RB_AoStage(input, pStage));
+            if (pStage->glslShaderGroup == tr.lightallShader)
+                RB_SetWetParams(sp, RB_WetStage(input, pStage));
+        } else if (backEnd.ssrFill) {
+            // the material pass reads the same mask: the reflection is as sharp
+            // as lightall makes the surface
+            RB_SetWetParams(sp, R_WetnessActive());
+        }
         RB_SetSoftParams(sp, pStage);
 
         GLSL_SetUniformMat4(sp, UNIFORM_MODELVIEWPROJECTIONMATRIX, glState.modelviewProjection);

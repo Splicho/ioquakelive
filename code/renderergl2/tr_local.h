@@ -736,6 +736,9 @@ typedef enum {
     UNIFORM_AOMAP,
     UNIFORM_AOPARAMS,
 
+    UNIFORM_WETMAP,
+    UNIFORM_WETPARAMS,
+
     UNIFORM_SOFTDEPTHMAP,
     UNIFORM_SOFTPARAMS,
 
@@ -2521,6 +2524,17 @@ void RB_SoftSpritesMidScene(const drawSurf_t* blended, int numBlended);
 void RB_SoftSpritesEndView(void);
 float RB_SoftSpriteSize(const drawSurf_t* drawSurf, int entityNum, const shader_t* shader);
 void RB_SetSoftParams(shaderProgram_t* sp, const shaderStage_t* pStage);
+
+/* wet surfaces, FX-42 (tr_fluid.c) */
+#define WET_TMU 13 /* the main pass and the ssr material pass read the wetness mask here */
+extern cvar_t* r_wetness;
+extern cvar_t* r_wetnessStrength;
+extern cvar_t* r_wetnessDebug;
+qboolean R_WetnessWanted(void);
+qboolean R_WetnessActive(void);
+void RB_WetnessBind(int unit);
+void RB_WetnessPass(FBO_t* viewFbo);
+void RB_WetnessEndView(void);
 
 /* ambient occlusion (tr_ao.c) */
 #define AO_TMU 7 /* the main pass reads the occlusion here; bound again before each draw */

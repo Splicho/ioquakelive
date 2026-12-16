@@ -2001,6 +2001,7 @@ Q3CGOBJ_ = \
   $(B)/$(BASEGAME)/cgame/cg_effects.o \
   $(B)/$(BASEGAME)/cgame/cg_gorestain.o \
   $(B)/$(BASEGAME)/cgame/cg_gorefluid.o \
+  $(B)/$(BASEGAME)/cgame/cg_wetness.o \
   $(B)/$(BASEGAME)/cgame/cg_shockwave.o \
   $(B)/$(BASEGAME)/cgame/cg_lightningfx.o \
   $(B)/$(BASEGAME)/cgame/cg_railstyles.o \

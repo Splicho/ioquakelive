@@ -52,6 +52,21 @@ uniform sampler2D u_AoMap;
 uniform vec4      u_AoParams;  // x 1 where it applies, y detail from the normal map, z 1 multiple bounces
 #endif
 
+#if defined(USE_WETNESS)
+// FX-42: wet surfaces (r_wetness).  The wetness of each pixel, made from the
+// blood stains and the water splashes over the prepass depth (tr_fluid.c):
+// r how wet (the gloss level times how far it has dried).
+uniform sampler2D u_WetMap;
+uniform vec4      u_WetParams;  // x 1 where it applies, y strength (r_wetnessStrength)
+
+float Wetness()
+{
+	if (u_WetParams.x < 0.5)
+		return 0.0;
+	return clamp(texture2D(u_WetMap, gl_FragCoord.xy * r_FBufScale).r * u_WetParams.y, 0.0, 1.0);
+}
+#endif
+
 varying vec4      var_TexCoords;
 
 varying vec4      var_Color;
@@ -347,6 +362,13 @@ void main()
 
 	N = normalize(N);
 
+  #if defined(USE_WETNESS)
+	// a film of water fills the fine relief: the normal map flattens
+	// (Lagarde, Water drop 2b - Dynamic rain and its effects, 2013)
+	float wet = Wetness();
+	N = normalize(mix(N, surfNormal, wet * 0.8));
+  #endif
+
   #if defined(USE_AO)
 	// the fine occlusion the normal map knows of: the bottom of a joint
 	// (height map) or a face turned away from the surface (normal map)
@@ -449,6 +471,18 @@ void main()
 	float roughness = pow(2.0 / (8190.0 * gloss + 2.0), 0.25);
   #endif
 
+  #if defined(USE_WETNESS)
+	if (wet > 0.0)
+	{
+		// a wet surface: darker where it is porous (rough) and soaks the
+		// liquid up, much smoother, and it reflects a little more
+		float porosity = smoothstep(0.3, 0.9, roughness);
+		diffuse.rgb *= mix(1.0, mix(0.92, 0.68, porosity), wet);
+		roughness = mix(roughness, 0.06, wet);
+		specular.rgb = mix(specular.rgb, max(specular.rgb * 1.35, vec3(0.04)), wet);
+	}
+  #endif
+
 	reflectance  = CalcDiffuse(diffuse.rgb, NH, EH, roughness);
 
   #if defined(r_deluxeSpecular)
@@ -544,6 +578,11 @@ void main()
 
   #if defined(USE_AO) && defined(USE_LIGHT)
 	lightColor *= occlusion;
+  #endif
+
+  #if defined(USE_WETNESS) && defined(USE_LIGHT)
+	// no normals and no specular here: a wet surface only darkens
+	diffuse.rgb *= mix(1.0, 0.8, Wetness());
   #endif
 
 	gl_FragColor.rgb = diffuse.rgb * lightColor;
