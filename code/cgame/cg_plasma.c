@@ -21,10 +21,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 // Plasma styles 3 to 7 (FX-47): the plasma bolt as
-//   3 goo     a gelatinous blob with a tiny black hole in it
-//   4 star    a tiny plasma star with corona, prominences and a flare
+//   3 goo     a shapeless gelatinous blob with a tiny black hole in it
+//   4 star    a tiny plasma star with six spikes, corona and prominences
 //   5 jelly   a jelly with lightning crawling inside it
-//   6 mercury a liquid metal drop that stretches and sheds beads
+//   6 mercury a liquid metal teardrop that pinches off chrome droplets
 //   7 void    a black core with a violet horizon and an accretion disk
 //
 // The bolt itself goes to the renderer as an RT_PLASMA refEntity when it
@@ -65,8 +65,11 @@ typedef struct {
 } plasmaStyle_t;
 
 static const plasmaStyle_t plasmaStyles[PLASMA_STYLES] = {
-    {"goo", 7.5f, 0.32f, 1.1f, 0.35f, {40, 160, 255}, 110.0f, {0.35f, 0.55f, 1.0f}, 28},
-    {"star", 6.5f, 0.0f, 0.5f, 0.0f, {90, 170, 255}, 130.0f, {0.55f, 0.7f, 1.0f}, 35},
+    // Goo and star (round 3): sized so their bright part matches the stock
+    // plasma ball on screen within 10% (measured at 150 and 300 units; they
+    // were 1.4 to 1.5 times it).
+    {"goo", 5.0f, 0.32f, 1.1f, 0.35f, {40, 160, 255}, 110.0f, {0.35f, 0.55f, 1.0f}, 28},
+    {"star", 5.6f, 0.0f, 0.5f, 0.0f, {90, 170, 255}, 130.0f, {0.55f, 0.7f, 1.0f}, 35},
     {"jelly", 7.5f, 0.12f, 0.6f, 0.25f, {110, 120, 255}, 100.0f, {0.5f, 0.45f, 1.0f}, 0},
     {"mercury", 6.5f, 0.0f, 0.0f, 0.7f, {225, 228, 240}, 80.0f, {0.75f, 0.85f, 1.0f}, 45},
     {"void", 8.0f, 0.75f, 1.6f, 0.0f, {120, 60, 255}, 110.0f, {0.65f, 0.3f, 1.0f}, 0},
@@ -136,7 +139,7 @@ static vmCvar_t cg_plasmaStats;
 static qboolean plasmaRegistered;
 
 static struct {
-    qhandle_t glow, dark, bead, arc, gooMark, gooGlow, scorchGlow;
+    qhandle_t glow, dark, bead, arc, gooMark, gooGlow, scorchGlow, drop, metal;
 } plasmaMedia;
 
 static struct {
@@ -163,6 +166,8 @@ void CG_PlasmaRegisterMedia(void) {
     plasmaMedia.gooMark = trap_R_RegisterShader("plasmaFx/gooMark");
     plasmaMedia.gooGlow = trap_R_RegisterShader("plasmaFx/gooGlow");
     plasmaMedia.scorchGlow = trap_R_RegisterShader("plasmaFx/scorchGlow");
+    plasmaMedia.drop = trap_R_RegisterShader("plasmaFx/drop");
+    plasmaMedia.metal = trap_R_RegisterShader("plasmaFx/metal");
 }
 
 /* The style in use, 0..4, or -1 for the classic styles 1 and 2. */
@@ -242,6 +247,41 @@ static void CG_PlasmaTint(int style, int owner, byte* out) {
     }
 }
 
+/* A camera-facing quad from a to b, width wide, s running 0 at a to 1 at b. */
+static void CG_PlasmaQuad(const vec3_t a, const vec3_t b, float width, qhandle_t shader, const byte* rgba) {
+    polyVert_t v[4];
+    vec3_t dir, toEye, side;
+    int i;
+
+    VectorSubtract(b, a, dir);
+    VectorSubtract(cg.refdef.vieworg, a, toEye);
+    CrossProduct(dir, toEye, side);
+    if (VectorNormalize(side) < 0.001f) {
+        return;
+    }
+    VectorScale(side, width * 0.5f, side);
+
+    VectorAdd(a, side, v[0].xyz);
+    VectorSubtract(a, side, v[1].xyz);
+    VectorSubtract(b, side, v[2].xyz);
+    VectorAdd(b, side, v[3].xyz);
+    v[0].st[0] = 0.0f;
+    v[0].st[1] = 0.0f;
+    v[1].st[0] = 0.0f;
+    v[1].st[1] = 1.0f;
+    v[2].st[0] = 1.0f;
+    v[2].st[1] = 1.0f;
+    v[3].st[0] = 1.0f;
+    v[3].st[1] = 0.0f;
+    for (i = 0; i < 4; i++) {
+        v[i].modulate[0] = rgba[0];
+        v[i].modulate[1] = rgba[1];
+        v[i].modulate[2] = rgba[2];
+        v[i].modulate[3] = rgba[3];
+    }
+    trap_R_AddPolyToScene(shader, 4, v);
+}
+
 /*
 =====================================================================
 Particles
@@ -314,6 +354,89 @@ static void CG_PlasmaPartPos(const plasmaPart_t* p, float t, vec3_t out) {
     out[2] -= 0.5f * p->gravity * t * t;
 }
 
+/*
+The mercury style's drops (FX-47 round 3): chrome droplets drawn out along
+their motion, coloured by the light where they are (a mirror of the room),
+most of them splitting in two smaller drops on the way down; at rest, a
+small metal bead.  Everything from the particle's seed and age.
+*/
+static void CG_PlasmaMercuryDrop(const plasmaPart_t* p, int age, float u) {
+    float t = age / 1000.0f;
+    int splitAt = (int)(p->life * (0.18f + 0.25f * CG_PlasmaRand(p->seed, 22)));
+    qboolean split = (qboolean)(CG_PlasmaRand(p->seed, 21) < 0.65f && age > splitAt && (!p->stopTime || p->stopTime > splitAt));
+    qboolean landed = (qboolean)(p->stopTime && age >= p->stopTime);
+    vec3_t pos, amb, dirL, ldir, vel, sep;
+    float env[3], m, lum, fade, shade;
+    byte rgba[4];
+    int i, n;
+
+    CG_PlasmaPartPos(p, t, pos);
+
+    // The chrome mirrors the light around it: its colour, and how much.
+    trap_R_LightForPoint(pos, amb, dirL, ldir);
+    VectorMA(amb, 0.6f, dirL, env);
+    m = MAX(MAX(env[0], env[1]), MAX(env[2], 1.0f));
+    lum = 0.45f + 0.55f * CG_PlasmaSmooth(m / 200.0f);
+    shade = (0.8f + 0.2f * CG_PlasmaRand(p->seed, 20)) * lum;
+    fade = u < 0.85f ? 1.0f : (1.0f - u) / 0.15f;
+    for (i = 0; i < 3; i++) {
+        float c = (0.45f + 0.55f * env[i] / m) * p->color[i] * shade;
+
+        rgba[i] = (byte)MIN(255.0f, c);
+    }
+    rgba[3] = (byte)(255.0f * fade);
+
+    // Where the two halves go apart: sideways to the fall.
+    if (split) {
+        float ts = splitAt / 1000.0f;
+        float te = (landed ? p->stopTime / 1000.0f : t) - ts;
+        vec3_t up = {0.0f, 0.0f, 1.0f};
+
+        VectorCopy(p->vel, vel);
+        vel[2] -= p->gravity * ts;
+        CrossProduct(vel, up, sep);
+        if (VectorNormalize(sep) < 0.001f) {
+            VectorSet(sep, 1.0f, 0.0f, 0.0f);
+        }
+        sep[2] = 0.4f * CG_PlasmaCRand(p->seed, 23);
+        VectorScale(sep, (30.0f + 30.0f * CG_PlasmaRand(p->seed, 24)) * te, sep);
+    } else {
+        VectorClear(sep);
+    }
+
+    // The velocity now, for the stretch.
+    VectorCopy(p->vel, vel);
+    vel[2] -= p->gravity * t;
+
+    n = split ? 2 : 1;
+    for (i = 0; i < n; i++) {
+        float size = p->size * (split ? (i ? 0.55f : 0.78f) : 1.0f);
+        vec3_t at, dir, a, b;
+        float speed, len;
+
+        VectorMA(pos, split ? (i ? -0.55f : 0.45f) : 0.0f, sep, at);
+        if (landed) {
+            refEntity_t re;
+
+            memset(&re, 0, sizeof(re));
+            re.reType = RT_SPRITE;
+            VectorCopy(at, re.origin);
+            VectorCopy(at, re.oldorigin);
+            re.customShader = plasmaMedia.metal;
+            re.radius = size * 1.1f;
+            Byte4Copy(rgba, re.shaderRGBA);
+            trap_R_AddRefEntityToScene(&re);
+        } else {
+            speed = VectorNormalize2(vel, dir);
+            len = size * 2.1f * (1.0f + MIN(speed / 800.0f, 0.5f));
+            VectorMA(at, -0.7f * len, dir, a);
+            VectorMA(at, 0.3f * len, dir, b);
+            CG_PlasmaQuad(a, b, size * 2.0f, plasmaMedia.drop, rgba);
+        }
+        plasmaStats.parts++;
+    }
+}
+
 static void CG_AddPlasmaParts(void) {
     refEntity_t re;
     int i, age;
@@ -333,6 +456,11 @@ static void CG_AddPlasmaParts(void) {
         }
         t = age / 1000.0f;
         u = age / (float)p->life;
+
+        if (p->kind == PP_BEAD) {
+            CG_PlasmaMercuryDrop(p, age, u);
+            continue;
+        }
 
         memset(&re, 0, sizeof(re));
         re.reType = RT_SPRITE;
@@ -360,12 +488,6 @@ static void CG_AddPlasmaParts(void) {
                 }
                 re.customShader = plasmaMedia.glow;
                 break;
-            case PP_BEAD:
-                // Twice the bead: plasmaFx/bead puts a glow round it.
-                size = 2.0f * p->size * (u < 0.85f ? 1.0f : (1.0f - u) / 0.15f);
-                fade = 1.0f;
-                re.customShader = plasmaMedia.bead;
-                break;
             default: // PP_INFALL
                 size = p->size * (1.0f - 0.6f * u);
                 fade = 0.4f + 0.6f * u;
@@ -377,18 +499,11 @@ static void CG_AddPlasmaParts(void) {
         }
         re.radius = size;
         re.rotation = (float)(p->seed & 359);
-        if (p->kind == PP_BEAD) {
-            re.shaderRGBA[0] = p->color[0];
-            re.shaderRGBA[1] = p->color[1];
-            re.shaderRGBA[2] = p->color[2];
-            re.shaderRGBA[3] = (byte)(255.0f * fade);
-        } else {
-            // Additive: the colour is the brightness.
-            re.shaderRGBA[0] = (byte)(p->color[0] * fade);
-            re.shaderRGBA[1] = (byte)(p->color[1] * fade);
-            re.shaderRGBA[2] = (byte)(p->color[2] * fade);
-            re.shaderRGBA[3] = 255;
-        }
+        // Additive: the colour is the brightness.
+        re.shaderRGBA[0] = (byte)(p->color[0] * fade);
+        re.shaderRGBA[1] = (byte)(p->color[1] * fade);
+        re.shaderRGBA[2] = (byte)(p->color[2] * fade);
+        re.shaderRGBA[3] = 255;
         trap_R_AddRefEntityToScene(&re);
         plasmaStats.parts++;
     }
@@ -400,39 +515,15 @@ Arcs (jelly)
 =====================================================================
 */
 
-/* A camera-facing strip from a to b. */
+/* A camera-facing strip from a to b (additive arc). */
 static void CG_PlasmaStrip(const vec3_t a, const vec3_t b, float width, const byte* color) {
-    polyVert_t v[4];
-    vec3_t dir, toEye, side;
-    int i;
+    byte rgba[4];
 
-    VectorSubtract(b, a, dir);
-    VectorSubtract(cg.refdef.vieworg, a, toEye);
-    CrossProduct(dir, toEye, side);
-    if (VectorNormalize(side) < 0.001f) {
-        return;
-    }
-    VectorScale(side, width * 0.5f, side);
-
-    VectorAdd(a, side, v[0].xyz);
-    VectorSubtract(a, side, v[1].xyz);
-    VectorSubtract(b, side, v[2].xyz);
-    VectorAdd(b, side, v[3].xyz);
-    v[0].st[0] = 0.0f;
-    v[0].st[1] = 0.0f;
-    v[1].st[0] = 0.0f;
-    v[1].st[1] = 1.0f;
-    v[2].st[0] = 1.0f;
-    v[2].st[1] = 1.0f;
-    v[3].st[0] = 1.0f;
-    v[3].st[1] = 0.0f;
-    for (i = 0; i < 4; i++) {
-        v[i].modulate[0] = color[0];
-        v[i].modulate[1] = color[1];
-        v[i].modulate[2] = color[2];
-        v[i].modulate[3] = 255;
-    }
-    trap_R_AddPolyToScene(plasmaMedia.arc, 4, v);
+    rgba[0] = color[0];
+    rgba[1] = color[1];
+    rgba[2] = color[2];
+    rgba[3] = 255;
+    CG_PlasmaQuad(a, b, width, plasmaMedia.arc, rgba);
 }
 
 /* A jagged electric arc from a to b, its shape fixed by seed. */

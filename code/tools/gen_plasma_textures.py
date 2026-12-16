@@ -4,6 +4,9 @@
 Writes content/pak01/gfx/plasma/*.png:
   glow.png   soft round glow (white, alpha = brightness) for additive sprites
   bead.png   a shaded liquid-metal bead with an alpha mask
+  drop.png   a liquid-mercury droplet drawn out along u (head at u = 1): a
+             chrome mirror of a bright sky over a dark floor, dark edges,
+             a sharp highlight; for the mercury style's flying drops
   splat.png  an irregular goo splat with drips, white with an alpha mask
   line.png   a soft line across v, for electric arcs
 
@@ -55,6 +58,43 @@ def bead():
     a = np.where(inside, edge, 0.0)
     rgba = np.stack([v * 0.96, v * 0.97, v, a], axis=-1)
     save("bead.png", rgba)
+
+
+def drop():
+    w, h = 128, 64
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
+    X = ((xx + 0.5) / w * 2.0 - 1.0) * 2.0    # along, -2 (tail) .. 2 (head)
+    Y = (yy + 0.5) / h * 2.0 - 1.0            # across, -1 .. 1
+    hc, hr = 0.95, 0.97                        # the round head
+    # Half width: the head's circle, and a short full tail rounding off
+    # behind it (a falling drop, not a thorn).
+    head = np.sqrt(np.clip(hr * hr - (X - hc) ** 2, 0.0, None))
+    k = np.clip((X + 1.3) / (hc + 1.3), 0.0, 1.0)
+    tail = hr * k ** 0.6 * (X <= hc)
+    half = np.maximum(head, tail)
+    px = 2.0 / h                               # one pixel in these units
+    a = np.clip((half - np.abs(Y)) / (1.2 * px), 0.0, 1.0)
+    # A body of revolution round the long axis: across-normal ny, facing nz.
+    ny = np.where(half > 1e-4, np.clip(Y / np.maximum(half, 1e-4), -1.0, 1.0), 0.0)
+    nz = np.sqrt(np.clip(1.0 - ny * ny, 0.0, 1.0))
+    # Chrome: a mirror of a bright sky (top) over a dark floor, the horizon
+    # sharp and bent a little by the curvature, edges falling to black.
+    horizon = 0.12 + 0.08 * np.sin(X * 1.3)
+    sky = 0.62 + 0.38 * np.clip(-ny, 0.0, 1.0) ** 0.6
+    # The floor half: dark, with the room's light caught along its lower
+    # rim, so the whole drop reads and not only its sky half.
+    floor = 0.22 + 0.15 * np.clip(ny - horizon, 0.0, 1.0) + 0.55 * np.clip((ny - 0.55) / 0.3, 0.0, 1.0) ** 1.5
+    t = np.clip((ny - horizon) / 0.08 + 0.5, 0.0, 1.0)
+    env = sky * (1.0 - t) + floor * t
+    rim = 0.15 + 0.85 * nz ** 0.6
+    v = env * rim
+    # A sharp highlight on the head, a soft second one under it.
+    d1 = np.sqrt(((X - (hc + 0.25)) / 1.2) ** 2 + ((Y + 0.42) / 0.75) ** 2)
+    d2 = np.sqrt(((X - (hc - 0.1)) / 1.6) ** 2 + ((Y - 0.55) / 0.8) ** 2)
+    v = v + np.clip(1.0 - d1 / 0.16, 0.0, 1.0) ** 1.5 * 1.2 + np.clip(1.0 - d2 / 0.2, 0.0, 1.0) ** 2 * 0.35
+    v = np.clip(v, 0.0, 1.0)
+    rgba = np.stack([v * 0.97, v * 0.98, v, a], axis=-1)
+    save("drop.png", rgba)
 
 
 def splat():
@@ -115,6 +155,7 @@ def line():
 if __name__ == "__main__":
     glow()
     bead()
+    drop()
     splat()
     line()
     print("wrote", os.path.abspath(OUT))

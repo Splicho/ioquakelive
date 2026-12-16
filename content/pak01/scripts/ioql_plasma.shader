@@ -50,6 +50,33 @@ plasmaFx/bead
 	}
 }
 
+// FX-47 round 3: the mercury style's drops in flight, a chrome droplet drawn
+// out along its motion (head at s = 1), coloured by the light around it.
+plasmaFx/drop
+{
+	nopicmip
+	cull none
+	{
+		clampmap gfx/plasma/drop.png
+		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		rgbGen vertex
+		alphaGen vertex
+	}
+}
+
+// A mercury bead at rest: the metal ball alone, no glow.
+plasmaFx/metal
+{
+	nopicmip
+	entityMergable
+	{
+		clampmap gfx/plasma/bead.png
+		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		rgbGen vertex
+		alphaGen vertex
+	}
+}
+
 // Electric arcs: a soft line across the polygon.
 plasmaFx/arc
 {

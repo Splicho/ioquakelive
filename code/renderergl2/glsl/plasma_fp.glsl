@@ -51,6 +51,9 @@ varying float     var_Index;
 // How far the neon glow reaches, in radii (the renderer sizes the box to it).
 #define GLOW_K  3.4
 #define POP     0.24
+// The star's core, in radii (FX-47 round 3: a small blinding core with
+// spikes, not a ball like the goo).
+#define STAR_CORE 0.76
 
 vec3  g_C;
 float g_R;
@@ -60,7 +63,7 @@ float g_seed;
 float g_wobble;
 int   g_style;
 bool  g_impact;
-vec4  g_lobe[4];          // goo lobes / mercury drop, tail and beads (radius units)
+vec4  g_lobe[6];          // goo lobes / mercury drop, tail and beads (radius units)
 float g_unstretchScale;   // keeps the stretched distance field conservative
 
 float hash13(vec3 p)
@@ -142,33 +145,69 @@ void PrepareShape()
 	g_unstretchScale = 1.0 / (1.0 + s);
 	if (g_style == STYLE_GOO)
 	{
-		for (int i = 0; i < 4; i++)
+		// Six lobes of different sizes, each bolt its own layout from its
+		// seed (FX-47 round 3: every blob shapeless and unlike the next),
+		// drifting round their places so the silhouette keeps changing.
+		for (int i = 0; i < 6; i++)
 		{
 			float fi = float(i);
+			vec3 hs = vec3(hash13(vec3(g_seed * 91.0, fi, 1.3)),
+			               hash13(vec3(g_seed * 53.0, fi, 7.1)),
+			               hash13(vec3(g_seed * 17.0, fi, 3.7)));
+			float hr = hash13(vec3(g_seed * 29.0, fi, 5.9));
+			// A place on a lopsided shell: some lobes hug the centre,
+			// some stick out.
+			vec3 home = normalize(hs * 2.0 - 1.0 + vec3(0.001, 0.002, 0.003)) * mix(0.15, 0.62, hr);
 			vec3 ph = vec3(1.7, 2.9, 4.3) * (fi + 1.0) + g_seed * 37.0;
-			vec3 c = vec3(sin(t * (5.1 + fi * 1.3) + ph.x),
-			              sin(t * (6.3 + fi * 0.9) + ph.y),
-			              sin(t * (4.7 + fi * 1.7) + ph.z)) * (0.22 + 0.2 * g_wobble);
-			float r = 0.5 + 0.08 * sin(t * 7.0 + fi * 2.1 + g_seed * 11.0);
+			vec3 c = home + vec3(sin(t * (5.1 + fi * 1.3) + ph.x),
+			                     sin(t * (6.3 + fi * 0.9) + ph.y),
+			                     sin(t * (4.7 + fi * 1.7) + ph.z)) * (0.12 + 0.16 * g_wobble);
+			float r = mix(0.2, 0.5, hash13(vec3(g_seed * 61.0, fi, 2.2)));
+			r *= 1.0 + 0.15 * sin(t * (6.0 + fi) + fi * 2.1 + g_seed * 11.0);
 			g_lobe[i] = vec4(c * sh, r * sh);
 		}
 	}
 	else if (g_style == STYLE_MERCURY)
 	{
+		// FX-47 round 3: one teardrop of liquid metal (a rounded cone from
+		// the head to a thin tail), its tail pinching off a droplet now
+		// and then: a neck forms, thins and lets go, and the drop shrinks
+		// away behind.  No separate balls.
 		vec3 back = s > 0.001 ? -g_S / s : vec3(0.0, 0.0, -1.0);
 		vec3 sideDir = normalize(cross(back, vec3(0.31, 0.57, 0.76)));
+		float tailLen = (0.75 + 0.8 * s) * (1.0 + 0.08 * sin(t * 11.0 + g_seed * 9.0));
 
-		g_lobe[0] = vec4(0.0, 0.0, 0.0, 0.55 * sh);
-		g_lobe[1] = vec4(back * (0.45 + 0.5 * s) * sh, 0.28 * sh);
-		for (int i = 0; i < 2; i++)
-		{
-			float fi = float(i);
-			float cyc = fract(t * (1.6 + 0.4 * fi) + g_seed + fi * 0.5);
-			float dist = 0.7 + 1.1 * sin(cyc * 3.14159) * (0.4 + s);
-			vec3 c = (back * dist + sideDir * (0.18 * sin(fi * 2.4 + t * 3.0))) * sh;
-			g_lobe[2 + i] = vec4(c, 0.17 * sh);
-		}
+		g_lobe[0] = vec4(0.0, 0.0, 0.0, 0.52 * sh);
+		g_lobe[1] = vec4(back * tailLen * sh, 0.13 * sh);
+		float cyc = fract(t * 1.7 + g_seed);
+		float dist = tailLen * (0.95 + 0.8 * cyc);
+		vec3 c = (back * dist + sideDir * (0.06 * sin(t * 5.0 + g_seed * 4.0))) * sh;
+		g_lobe[2] = vec4(c, 0.15 * (1.0 - cyc * cyc * cyc) * sh);
+		g_lobe[3] = vec4(0.32 * (1.0 - cyc) + 0.02, 0.0, 0.0, 0.0);   // x: how fused the drop still is
 	}
+}
+
+// A cone with rounded ends, radius r1 at a and r2 at b (exact distance).
+float SdRoundCone(vec3 p, vec3 a, vec3 b, float r1, float r2)
+{
+	vec3  ba = b - a;
+	float l2 = dot(ba, ba);
+	float rr = r1 - r2;
+	float a2 = l2 - rr * rr;
+	float il2 = 1.0 / l2;
+	vec3  pa = p - a;
+	float y = dot(pa, ba);
+	float z = y - l2;
+	vec3  xv = pa * l2 - ba * y;
+	float x2 = dot(xv, xv);
+	float y2 = y * y * l2;
+	float z2 = z * z * l2;
+	float k = sign(rr) * rr * rr * x2;
+	if (sign(z) * a2 * z2 > k)
+		return sqrt(x2 + z2) * il2 - r2;
+	if (sign(y) * a2 * y2 < k)
+		return sqrt(x2 + y2) * il2 - r1;
+	return (sqrt(x2 * a2 * il2) + y * rr) * il2 - r1;
 }
 
 // The shapes, in world units, p relative to the centre.
@@ -178,9 +217,11 @@ float SdfGoo(vec3 p)
 	float t = g_age;
 	float d = length(q - g_lobe[0].xyz) - g_lobe[0].w;
 
-	d = smin(d, length(q - g_lobe[1].xyz) - g_lobe[1].w, 0.35);
-	d = smin(d, length(q - g_lobe[2].xyz) - g_lobe[2].w, 0.35);
-	d = smin(d, length(q - g_lobe[3].xyz) - g_lobe[3].w, 0.35);
+	for (int i = 1; i < 6; i++)
+		d = smin(d, length(q - g_lobe[i].xyz) - g_lobe[i].w, 0.22);
+	// A lumpy, boiling skin: low noise moving through the goo, its own
+	// pattern per bolt, so no two outlines are alike.
+	d += 0.16 * (vnoise(q * 2.6 + vec3(g_seed * 23.0, t * 1.7, -t * 1.3)) - 0.5) * Shrink();
 	// Gelatinous ripples riding on it.
 	d += 0.05 * g_wobble * sin(q.x * 6.0 + t * 9.0) * sin(q.y * 5.0 - t * 7.0) * sin(q.z * 6.0 + t * 8.0);
 	return d * g_R * g_unstretchScale;
@@ -189,9 +230,9 @@ float SdfGoo(vec3 p)
 float SdfStar(vec3 p)
 {
 	vec3 q = p / g_R;
-	float r = 0.62 * Shrink();
-	float n = vnoise(q * 3.0 + vec3(0.0, 0.0, g_age * 2.0) + g_seed * 13.0);
-	return (length(q) - r - 0.06 * n) * g_R;
+	float r = STAR_CORE * Shrink();
+	float n = vnoise(q * 4.0 + vec3(0.0, 0.0, g_age * 2.0) + g_seed * 13.0);
+	return (length(q) - r - 0.05 * n) * g_R;
 }
 
 float SdfJelly(vec3 p)
@@ -206,12 +247,12 @@ float SdfJelly(vec3 p)
 float SdfMercury(vec3 p)
 {
 	vec3 q = p / g_R;
-	// Main drop, and a tail drawn out behind it: a teardrop; two beads that
-	// pull away along the trail and merge back.
-	float d = length(q) - g_lobe[0].w;
-	d = smin(d, length(q - g_lobe[1].xyz) - g_lobe[1].w, 0.45);
-	d = smin(d, length(q - g_lobe[2].xyz) - g_lobe[2].w, 0.18);
-	d = smin(d, length(q - g_lobe[3].xyz) - g_lobe[3].w, 0.18);
+	// The teardrop, and the droplet its tail lets go of.
+	float d = SdRoundCone(q, vec3(0.0), g_lobe[1].xyz, g_lobe[0].w, g_lobe[1].w);
+	if (g_lobe[2].w > 0.005)
+		d = smin(d, length(q - g_lobe[2].xyz) - g_lobe[2].w, g_lobe[3].x);
+	// A faint ripple running over the metal.
+	d += 0.015 * sin(q.x * 9.0 + g_age * 14.0) * sin(q.y * 8.0 - g_age * 11.0);
 	return d * g_R;
 }
 
@@ -282,19 +323,18 @@ void main()
 	// before any texture fetch.
 	vec3  oc = u_ViewOrigin - g_C;
 	float b = dot(oc, rd);
-	float Rb = g_R * (g_style == STYLE_MERCURY ? 2.2 : 1.45) * (1.0 + length(g_S));
+	float Rb = g_R * (g_style == STYLE_MERCURY ? 2.2 : (g_style == STYLE_GOO ? 1.9 : 1.45)) * (1.0 + length(g_S));
 	float h = b * b - (dot(oc, oc) - Rb * Rb);
 	{
 		float reach = 5.0 * lens * g_R;
 		if (g_impact)
 			reach = max(reach, 6.5 * g_R);
 		if (g_style == STYLE_STAR)
-			reach = max(reach, 2.6 * g_R);
+			reach = max(reach, 3.2 * g_R);
 		if (g_style == STYLE_VOID)
 			reach = max(reach, 1.8 * g_R);
 		reach = max(reach, max(GLOW_K * g_R, u_EffectParams.w / ppu));
-		bool flare = g_style == STYLE_STAR && abs(dot(rel, upDir)) < 0.4 * g_R;
-		if (h <= 0.0 && rho > reach && !flare)
+		if (h <= 0.0 && rho > reach)
 			discard;
 	}
 
@@ -371,6 +411,7 @@ void main()
 	float tC = -b;                      // distance to the closest approach
 
 	float cover = 0.0;
+	float shapeD = 1.0e3;               // closest the ray came to the shape (goo glow)
 	vec3  hitCol = vec3(0.0);
 	bool  visible = !(g_impact && g_age > IMPLODE);
 
@@ -383,7 +424,9 @@ void main()
 		float t = t0;
 		float dmin = 1.0e3;
 		bool  hit = false;
-		int   steps = full ? 20 : 8;
+		int   steps = full ? (g_style == STYLE_GOO ? 24 : 20) : 8;
+		// The goo's noisy skin is not an exact distance: smaller steps.
+		float stepK = g_style == STYLE_GOO ? 0.65 : 0.9;
 
 		if (!full && g_style != STYLE_STAR && g_style != STYLE_VOID)
 		{
@@ -406,11 +449,12 @@ void main()
 					hit = true;
 					break;
 				}
-				t += max(d * 0.9, 0.04 * g_R);
+				t += max(d * stepK, 0.04 * g_R);
 			}
 		}
 
 		float edge = 1.5 * pixWorld;
+		shapeD = hit ? 0.0 : dmin;
 		cover = hit ? 1.0 : 1.0 - smoothstep(0.0, max(edge, 0.02 * g_R), dmin);
 		if (t0 > sceneT)
 			cover = 0.0;
@@ -432,10 +476,12 @@ void main()
 				vec3 refr = texture2D(u_TextureMap, clamp(lensUv - nS * (0.45 * g_R * ppu) * pixToUv, u_EffectRect.xy, u_EffectRect.xy + 1.0 / u_EffectRect.zw)).rgb;
 				// Subsurface: thicker goo (the ray passing near the centre)
 				// glows more, from deep blue at the skin to white-hot inside.
-				float core = exp(-dc * dc * 3.0);
+				// The thickness follows the shape (how square on the skin
+				// faces us), not a circle round the centre.
+				float core = pow(ndv, 1.6) * (0.55 + 0.45 * exp(-dc * dc * 3.0));
 				vec3 body = refr * mix(vec3(1.0), tint * 0.8, 0.6);
 				vec3 glowCol = mix(tint * 0.9, vec3(0.85, 0.95, 1.0), core * 0.6);
-				hitCol = body * 0.5 + glowCol * (0.6 + 1.9 * core) + Neon(tint, fres * 1.6) + spec * 0.9;
+				hitCol = body * 0.5 + glowCol * (0.45 + 1.3 * core) + Neon(tint, fres * 1.6) + spec * 0.9;
 				// The tiny black hole at its heart: a thin dark core in a
 				// bright photon ring, small in flight, swallowing it at impact.
 				float hole = 0.06 * (1.0 + 1.5 * lens);
@@ -451,8 +497,8 @@ void main()
 				float gran = fbm3(q * 5.0 + vec3(g_age * 1.5, -g_age * 1.1, g_age * 0.7) + g_seed * 9.0);
 				float cells = smoothstep(0.35, 0.75, gran);
 				float limb = 0.45 + 0.55 * pow(ndv, 0.6);
-				vec3 hot = mix(tint * 1.2, vec3(1.0, 1.0, 1.0), 0.55);
-				hitCol = mix(tint * 0.8, hot, cells) * limb * 1.5 + vec3(1.0) * pow(ndv, 6.0) * 0.5;
+				vec3 hot = mix(tint * 1.2, vec3(1.0, 1.0, 1.0), 0.7);
+				hitCol = mix(mix(tint, vec3(1.0), 0.4), hot, cells) * limb * 1.8 + vec3(1.0) * pow(ndv, 4.0) * 0.8;
 			}
 			else if (g_style == STYLE_JELLY)
 			{
@@ -489,7 +535,10 @@ void main()
 				vec3 grad = mix(vec3(0.18, 0.18, 0.2), vec3(1.0, 1.0, 1.05), smoothstep(0.3, 0.8, sky));
 				float f = 0.7 + 0.3 * fres;
 				vec3 metal = mix(vec3(0.95), tint, 0.4);
-				hitCol = (env * 0.7 + grad * 0.75) * metal * f + spec * 2.0 + pow(max(dot(r, L), 0.0), 6.0) * 0.35 + Neon(tint, fres * 1.3);
+				// Dark at the very edge (mercury mirrors the dark round it
+				// there), a thin cool rim of light just inside.
+				float edgeDark = mix(0.35, 1.0, smoothstep(0.0, 0.35, ndv));
+				hitCol = ((env * 0.75 + grad * 0.7) * metal * f * edgeDark + spec * 2.2 + pow(max(dot(r, L), 0.0), 6.0) * 0.35) + Neon(tint, fres * 0.45);
 			}
 			else
 			{
@@ -501,12 +550,14 @@ void main()
 
 	if (g_style == STYLE_STAR && visible)
 	{
-		// Corona, looping prominences and a soft lens flare, around the star.
-		float rS = 0.62 * Shrink();
+		// A star, not a ball (FX-47 round 3): round the small core, a thin
+		// corona with looping prominences, and six sharp spikes (long and
+		// short in turn) that turn slowly, each star its own way.
+		float rS = STAR_CORE * Shrink();
 		float off = max(dc - rS, 0.0);
 		float ang = atan(dirS.y, dirS.x);
 		float coronaN = vnoise(vec3(cos(ang) * 3.0, sin(ang) * 3.0, g_age * 1.3 + g_seed * 5.0));
-		float corona = exp(-off / (0.16 + 0.12 * coronaN)) * 0.9;
+		float corona = exp(-off / (0.1 + 0.07 * coronaN)) * 0.95;
 		float prom = 0.0;
 		for (int i = 0; i < 3; i++)
 		{
@@ -517,14 +568,30 @@ void main()
 			float u = da / w + 0.5;
 			if (u > 0.0 && u < 1.0)
 			{
-				float hgt = (0.22 + 0.12 * sin(g_age * 2.3 + fi * 1.7)) * sin(u * 3.14159);
-				prom += exp(-pow((dc - rS - hgt) / 0.035, 2.0)) * sin(u * 3.14159);
+				float hgt = (0.16 + 0.1 * sin(g_age * 2.3 + fi * 1.7)) * sin(u * 3.14159);
+				prom += exp(-pow((dc - rS - hgt) / 0.03, 2.0)) * sin(u * 3.14159);
 			}
 		}
-		float streak = exp(-abs(dot(rel, upDir)) / (0.05 * g_R)) * exp(-abs(dot(rel, leftDir)) / (2.2 * g_R));
-		float halo = exp(-pow((rho / g_R - 2.4) / 0.12, 2.0)) * 0.12;
-		vec3 glow = tint * corona + mix(tint, vec3(1.0, 0.8, 0.6), 0.5) * prom * 0.9 + (tint * 0.5 + 0.5) * (streak * 0.6 + halo);
-		float gl = clamp(max(max(corona, prom), streak) * 1.5, 0.0, 1.0);
+		float spin = (g_seed > 0.5 ? 1.0 : -1.0) * (0.8 + g_seed);
+		float rot = g_seed * 6.28318 + g_age * spin;
+		float wid = 0.06 * g_R + 0.8 / ppu;
+		float spikes = 0.0;
+		float rr = rho / g_R;
+		for (int i = 0; i < 6; i++)
+		{
+			float fi = float(i);
+			float a = rot + fi * 1.0472;
+			vec2  sd = vec2(cos(a), sin(a));
+			float along = dot(dirS, sd) * rho;
+			float across = abs(dirS.x * sd.y - dirS.y * sd.x) * rho;
+			float len = g_R * (mod(fi, 2.0) < 0.5 ? 2.8 : 1.7) * (1.0 + 0.12 * sin(g_age * 9.0 + fi * 1.9 + g_seed * 7.0));
+			float k = clamp(1.0 - along / len, 0.0, 1.0);
+			spikes += step(0.0, along) * exp(-pow(across / (wid * (0.4 + 0.6 * k)), 2.0)) * k * k;
+		}
+		spikes *= smoothstep(rS * 0.6, rS * 1.1, rr);
+		vec3 white = mix(tint, vec3(1.0), 0.6);
+		vec3 glow = tint * corona + mix(tint, vec3(1.0, 0.85, 0.7), 0.5) * prom * 0.9 + Neon(white, spikes * 2.4);
+		float gl = clamp(max(max(corona, prom), spikes) * 1.5, 0.0, 1.0);
 		col += glow * behind;
 		alpha = max(alpha, gl * behind);
 	}
@@ -591,6 +658,18 @@ void main()
 		float gR = max(GLOW_K * g_R, u_EffectParams.w / ppu);
 		float I = 1.5 / (1.0 + pow(rho / (0.28 * gR), 2.0)) * (1.0 - smoothstep(0.45 * gR, gR, rho));
 		I += 1.0 * exp(-pow(rho / (0.16 * gR), 2.0));
+		// Bolts big on screen show their own shape (FX-47 round 3: the
+		// round halo made the goo and the star both read as a ball in a
+		// ball); far ones keep the round glow so they still read.
+		float far = 1.0 - smoothstep(4.0, 12.0, g_R * ppu);
+		if (g_style == STYLE_GOO)
+		{
+			float dd = max(shapeD, 0.0);
+			float hug = 1.4 * exp(-dd / (0.28 * g_R)) * (1.0 - smoothstep(0.25 * g_R, 0.7 * g_R, dd));
+			I = mix(hug + 0.25 * I, I, far);
+		}
+		if (g_style == STYLE_STAR)
+			I *= mix(0.6, 1.0, far);
 		if (g_style == STYLE_VOID)
 			I *= smoothstep(0.42 * Shrink() * 0.95, 0.42 * Shrink() * 1.3, dc);   // the core stays black
 		if (g_style == STYLE_GOO)
@@ -598,8 +677,9 @@ void main()
 		vec3 glowTint = tint;
 		if (g_style == STYLE_MERCURY)
 		{
-			// A cool sheen, whatever the team tint, or it turns warm over the scene.
-			I *= 0.8;
+			// A cool sheen, whatever the team tint, or it turns warm over the scene;
+			// faint, so the chrome reads as metal, not as a glowing ball.
+			I *= mix(0.35, 0.8, far);
 			glowTint = tint * vec3(0.55, 0.8, 1.0);
 		}
 		if (g_impact)

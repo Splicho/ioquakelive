@@ -280,8 +280,13 @@ static float RB_PlasmaExtent(const plasmaBolt_t* bolt, float lensScale) {
     if (bolt->style == 3) {
         extent = MAX(extent, r * 2.3f * (1.0f + VectorLength(bolt->stretch)));
     }
+    if (bolt->style == 0) {
+        // The goo's glow hugs its lumpy outline (Rb in plasma_fp.glsl).
+        extent = MAX(extent, r * 1.9f * (1.0f + VectorLength(bolt->stretch)));
+    }
     if (bolt->style == 1) {
-        extent = MAX(extent, r * 2.6f);
+        // Its longest spikes.
+        extent = MAX(extent, r * 3.3f);
     }
     if (bolt->style == 4) {
         extent = MAX(extent, r * 1.8f);
@@ -298,20 +303,18 @@ static float RB_PlasmaExtent(const plasmaBolt_t* bolt, float lensScale) {
 }
 
 /*
-The part of the view, in pixels, that a bolt can change.  The star's flare
-reaches further sideways.  Returns qfalse when it is off screen.
+The part of the view, in pixels, that a bolt can change.  Returns qfalse
+when it is off screen.
 */
 static qboolean RB_PlasmaBox(const plasmaBolt_t* bolt, float depth, float extent, float tanX, float tanY, ivec4_t view, ivec4_t out) {
     vec3_t rel;
-    float cx, cy, ex, ey, wide;
+    float cx, cy, ex, ey;
     int x0, y0, x1, y1;
 
     VectorSubtract(bolt->origin, backEnd.viewParms.or.origin, rel);
 
-    wide = bolt->style == 1 && !bolt->impact ? bolt->radius * 8.0f : extent;
-    wide = MAX(wide, extent);
 
-    if (depth < MAX(extent, wide)) {
+    if (depth < extent) {
         out[0] = view[0];
         out[1] = view[1];
         out[2] = view[2];
@@ -321,7 +324,7 @@ static qboolean RB_PlasmaBox(const plasmaBolt_t* bolt, float depth, float extent
 
     cx = -DotProduct(rel, backEnd.viewParms.or.axis[1]) / (depth * tanX);
     cy = DotProduct(rel, backEnd.viewParms.or.axis[2]) / (depth * tanY);
-    ex = wide / (depth * tanX);
+    ex = extent / (depth * tanX);
     ey = extent / (depth * tanY);
 
     x0 = view[0] + (int)floor((cx - ex + 1.0f) * 0.5f * view[2]) - 2;

@@ -427,11 +427,11 @@ static const cvarHelp_t cvarHelp[] = {
                        HV("2") "Fire plume"},
     {"cg_plasmaStyle", "plasma bolts\n"
                        HV("1") "No trail\n"
-                       HV("2") "Particle trails\n"
-                       HV("3") "Goo: a gelatinous blob with a tiny black hole that bends the view around it\n"
-                       HV("4") "Star: a tiny plasma star with corona, prominences and a lens flare (prototype)\n"
+                       HV("2") "Particle trails: small dark blue rings of mixed size and shade\n"
+                       HV("3") "Goo: a shapeless gelatinous blob, every one different, with a tiny black hole that bends the view around it\n"
+                       HV("4") "Star: a tiny plasma star with six spikes, corona and prominences (prototype)\n"
                        HV("5") "Electric jelly: lightning crawling inside a jelly, arcs to nearby walls (prototype)\n"
-                       HV("6") "Mercury: a liquid metal drop that stretches and sheds beads, team tinted (prototype)\n"
+                       HV("6") "Mercury: a liquid metal teardrop that pinches off chrome droplets, team tinted (prototype)\n"
                        HV("7") "Void: a black core, violet horizon and accretion disk (prototype)\n"
                        "3 to 7 are traced by renderergl2 (r_plasma); other renderers draw them as sprites"},
     {"cg_plasmaTrail", "plasma styles 3 to 7: shed droplets, embers or beads along the flight (0 saves a few sprites)"},
