@@ -2350,6 +2350,16 @@ void CG_GoreTrail(int* slot, int* serial, const vec3_t pos, const vec3_t normal,
 void CG_ShockwaveImpact(int weapon, const vec3_t origin, const vec3_t dir);
 void CG_AddShockwaves(void);
 void CG_ShockwaveTest_f(void);
+qboolean CG_ShockwaveLineWanted(void);
+
+//
+// cg_railstyles.c
+//
+void CG_RailStylesRegister(void);
+qboolean CG_RailStyleShot(int style, const vec3_t start, const vec3_t end, const vec3_t color, const vec3_t color2);
+void CG_AddRailStyles(void);
+void CG_RailStyleTest_f(void);
+void CG_ClearRailStyles(void);
 void CG_ShockwaveShakeView(vec3_t angles);
 
 // cg_lightfx.c

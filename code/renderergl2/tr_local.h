@@ -90,7 +90,12 @@ typedef struct {
     float radius;   // ring radius now, world units
     float width;    // ring thickness, world units
     float strength; // 0 to 1, already faded
-    int kind;       // 0 ring, 1 heat shimmer
+    int kind;       // 0 ring, 1 heat shimmer, 2 rail shock cone, 3 rail tear
+    // kinds 2 and 3 run along a line, origin to end (cg_railStyle 3 and 6)
+    vec3_t end;
+    float front;    // cone: where its tip is along the line, 0 to 1 and past;
+                    // tear: how much of it is still open, 0 to 1 from the middle
+    vec3_t tint;    // tear: the colour of its glowing edges
 } shockwave_t;
 
 // A box of hot air over lava (RT_SHOCKWAVE, frame 2): see tr_heathaze.c.

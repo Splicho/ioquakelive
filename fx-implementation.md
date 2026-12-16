@@ -204,6 +204,44 @@ The GPU cost is the dlight passes: the budget caps how many, wide beam lights
 touch more surfaces than the halos they replace. CPU: at most 16 x 8 lights
 and a 16-beam equaliser per light, negligible.
 
+## Rail trail styles 3 to 6 (FX-46)
+
+`cg_railStyle` (archived, `1` to `6`, default `1`) now also has four trails
+drawn by `code/cgame/cg_railstyles.c`:
+
+| Style | Name | What it does |
+| --- | --- | --- |
+| 3 | Hypersonic | white-hot core in a team-colour glow; a cone of shocked air whose tip sweeps from the muzzle to the impact in 70 ms and bends the view for 460 ms (`r_shockwave`); then a thin condensation trail that curls round the line as one, drifts with a per-shot wind and evaporates within 0.4 to 0.55 of the trail time (at most 800 ms); its puffs are lit by the world (light grid at 9 points along the shot) and by the beam: tinted towards the rail colour and glowing with it while the beam is bright |
+| 4 | Quantum Spiral | only the rail's two colours: a core and its glow in the core colour, with a tight double helix (one strand per colour) inside the beam that unrolls in 45 ms; sparks of one colour or the other are born on the beam's axis, white-hot, add to the beam for a moment and then drift a few units out from it in random directions as they die |
+| 5 | Frozen Lightning | a thin, erratic trunk (its zigzag keeps detail down to the smallest segments) with very thin, short branches and twigs that stay close to it; it flickers three times (35 ms each), freezes, holds (a quarter of the trail, at most 220 ms) and then melts from the tips inwards, each melting tip glinting |
+| 6 | Reality Tear | a hairline slit along the shot (2 units half-width, up to 2.5 times that far away): the world beside it is pushed aside and the gap shows it again split into its colour channels, with glowing edges (`r_shockwave`); it closes from both ends at 45 % of its life, leaving a fading scar; crystal shards spin off the impact surface |
+
+- Each shot keeps only its ends, colours, birth time and a seed (from the game
+  time and the impact point). Every frame it is drawn from scratch out of its
+  age: the same game time gives the same picture however frames fall, it
+  follows timescale, pauses and seeks, and a demo plays it identically (two
+  recordings of the same span are bit-identical).
+- All of a style lasts `cg_railTrailTime` (e.g. 1500), like the stock trail;
+  the short parts (flash, shock, tear) have fixed times inside it.
+- Drawn as camera-facing polygons in five batches (`scripts/ioql_railstyles.shader`,
+  textures from `code/tools/gen_railfx_textures.py`), at most a third of
+  `r_maxpolys`. Lines and dots keep at least 1.5 px and dim as much as they
+  widen, so far trails do not flicker; puffs, sparks and the bolt's glow near the
+  camera fade out, so the shooter's own view is not filled.
+- The refraction rides the existing shock wave pass of renderergl2 as two new
+  kinds along a line (`RT_SHOCKWAVE` frames 3 and 4, see `tr_types.h`): the
+  pixel's view ray is solved against the segment, and the distance between
+  them takes the place of the distance from a blast. Same switches as the rail
+  impact ring (`r_shockwave`, `cg_shockwave`); off, or with another renderer,
+  the drawn part still reads (the tear draws a dark sliver instead).
+- Black rails (colour 27 or a forced black) keep the stock trail: these styles
+  are made of light. An `.fx` trail script still takes precedence.
+- `railstyletest [count] [seconds] [interval]` fires a fan of rails from just
+  in front of the view (demo or `sv_cheats 1`): tuning stills and the stress
+  case in `perf.md`.
+- Not here: the volumetric vapour (`cg_smoke 2`, "Ion Vapour") needs compute
+  shaders, so it is left for the Linux build.
+
 ## Ambient particles and the `particle` command (FX-01)
 
 Ambient particles (`cg_ambientParticles`, code/cgame/cg_ambient.c) are defined

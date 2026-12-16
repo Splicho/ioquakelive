@@ -414,9 +414,13 @@ static const cvarHelp_t cvarHelp[] = {
     {"cg_screenDamageAlpha", "strength of the flash when an enemy hurts you"},
     {"cg_screenDamageAlpha_Team", "strength of the flash when a teammate hurts you"},
 
-    {"cg_railStyle", "rail trail\n"
+    {"cg_railStyle", "rail trail; 3 to 6 follow cg_railTrailTime, 3 and 6 also bend the view with r_shockwave on\n"
                      HV("1") "Beam\n"
-                     HV("2") "Spiral"},
+                     HV("2") "Spiral\n"
+                     HV("3") "Hypersonic: white-hot core, shock cone, thin condensation trail lit by the beam\n"
+                     HV("4") "Quantum Spiral: double helix in the rail's two colours, sparks born on its axis that drift off\n"
+                     HV("5") "Frozen Lightning: a thin, erratic bolt that freezes, then melts from its tips inwards\n"
+                     HV("6") "Reality Tear: a hairline slit splitting the view into colour channels, crystal shards at the impact"},
     {"cg_railTrailTime", "milliseconds rail trails last"},
     {"cg_rocketStyle", "rocket trail\n"
                        HV("1") "No plume\n"

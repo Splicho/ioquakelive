@@ -31,6 +31,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // and the scene depth keeps whatever stands in front of a blast (the view
 // weapon, a pillar) out of it.
 //
+// A rail shot can bend the view along its whole line instead (cg_railStyle 3
+// and 6): a cone of shocked air, or a thin tear (RT_SHOCKWAVE frames 3 and 4).
+// They go in the same pass and the same list as the rings.
+//
 // The game owns the timing: it sends the ring's current radius and an already
 // faded strength, so the waves follow game time, timescale and demo playback
 // without the renderer knowing about any of them.
@@ -105,7 +109,23 @@ void R_AddShockwave(const refEntity_t* ent) {
     wave->radius = ent->radius;
     wave->width = ent->width;
     wave->strength = MIN(ent->shaderTexCoord[0], 1.0f);
-    wave->kind = ent->frame == 1 ? 1 : 0;
+    switch (ent->frame) {
+        case 1:
+            wave->kind = 1;
+            break;
+        case 3:
+            wave->kind = 2;
+            break;
+        case 4:
+            wave->kind = 3;
+            break;
+        default:
+            wave->kind = 0;
+            break;
+    }
+    VectorCopy(ent->oldorigin, wave->end);
+    wave->front = ent->shaderTexCoord[1];
+    VectorSet(wave->tint, ent->shaderRGBA[0] / 255.0f, ent->shaderRGBA[1] / 255.0f, ent->shaderRGBA[2] / 255.0f);
 }
 
 /*
@@ -187,12 +207,12 @@ static void RB_ShockwaveTimerEnd(int numWaves) {
 The part of the view, in pixels, that a wave can change.  Returns qfalse when
 it is off screen or behind the camera.
 */
-static qboolean RB_ShockwaveBox(const shockwave_t* wave, float depth, float extent, float tanX, float tanY, ivec4_t view, ivec4_t out) {
+static qboolean RB_ShockwaveBox(const vec3_t origin, float depth, float extent, float tanX, float tanY, ivec4_t view, ivec4_t out) {
     vec3_t rel;
     float cx, cy, ex, ey;
     int x0, y0, x1, y1;
 
-    VectorSubtract(wave->origin, backEnd.viewParms.or.origin, rel);
+    VectorSubtract(origin, backEnd.viewParms.or.origin, rel);
 
     // A blast this close covers the whole view anyway.
     if (depth < extent) {
@@ -222,6 +242,82 @@ static qboolean RB_ShockwaveBox(const shockwave_t* wave, float depth, float exte
         return qfalse;
     }
 
+    out[0] = x0;
+    out[1] = y0;
+    out[2] = x1 - x0;
+    out[3] = y1 - y0;
+    return qtrue;
+}
+
+/*
+The same for a wave along a line: the part of the view between its two ends,
+the end behind the camera (if any) brought forward along the line.  depth
+is set to that of its nearest point in view.
+*/
+static qboolean RB_ShockwaveLineBox(const shockwave_t* wave, float tanX, float tanY, ivec4_t view, ivec4_t out, float* depth) {
+    const float nearDepth = 8.0f;
+    vec3_t ends[2], rel;
+    float d[2], extent, f, minX, maxX, minY, maxY;
+    int i, x0, y0, x1, y1;
+
+    VectorCopy(wave->origin, ends[0]);
+    VectorCopy(wave->end, ends[1]);
+    for (i = 0; i < 2; i++) {
+        VectorSubtract(ends[i], backEnd.viewParms.or.origin, rel);
+        d[i] = DotProduct(rel, backEnd.viewParms.or.axis[0]);
+    }
+    if (d[0] < nearDepth && d[1] < nearDepth) {
+        return qfalse;
+    }
+    for (i = 0; i < 2; i++) {
+        if (d[i] < nearDepth) {
+            // slide this end along the line until it is in front
+            f = (nearDepth - d[i]) / (d[!i] - d[i]);
+            ends[i][0] += (ends[!i][0] - ends[i][0]) * f;
+            ends[i][1] += (ends[!i][1] - ends[i][1]) * f;
+            ends[i][2] += (ends[!i][2] - ends[i][2]) * f;
+            d[i] = nearDepth;
+        }
+    }
+    *depth = MIN(d[0], d[1]);
+
+    extent = wave->radius + 3.0f * wave->width;
+    if (*depth < extent) {
+        // right next to the camera: it can reach anywhere
+        Com_Memcpy(out, view, sizeof(ivec4_t));
+        return qtrue;
+    }
+
+    minX = minY = 1.0e9f;
+    maxX = maxY = -1.0e9f;
+    for (i = 0; i < 2; i++) {
+        float cx, cy, ex, ey;
+
+        VectorSubtract(ends[i], backEnd.viewParms.or.origin, rel);
+        cx = -DotProduct(rel, backEnd.viewParms.or.axis[1]) / (d[i] * tanX);
+        cy = DotProduct(rel, backEnd.viewParms.or.axis[2]) / (d[i] * tanY);
+        ex = extent / (d[i] * tanX);
+        ey = extent / (d[i] * tanY);
+        minX = MIN(minX, cx - ex);
+        maxX = MAX(maxX, cx + ex);
+        minY = MIN(minY, cy - ey);
+        maxY = MAX(maxY, cy + ey);
+    }
+    minX = MAX(minX, -1.0f);
+    minY = MAX(minY, -1.0f);
+    maxX = MIN(maxX, 1.0f);
+    maxY = MIN(maxY, 1.0f);
+    if (maxX <= minX || maxY <= minY) {
+        return qfalse;
+    }
+
+    x0 = MAX(view[0] + (int)floor((minX + 1.0f) * 0.5f * view[2]) - 2, view[0]);
+    x1 = MIN(view[0] + (int)ceil((maxX + 1.0f) * 0.5f * view[2]) + 2, view[0] + view[2]);
+    y0 = MAX(view[1] + (int)floor((minY + 1.0f) * 0.5f * view[3]) - 2, view[1]);
+    y1 = MIN(view[1] + (int)ceil((maxY + 1.0f) * 0.5f * view[3]) + 2, view[1] + view[3]);
+    if (x1 <= x0 || y1 <= y0) {
+        return qfalse;
+    }
     out[0] = x0;
     out[1] = y0;
     out[2] = x1 - x0;
@@ -286,24 +382,37 @@ void RB_Shockwaves(FBO_t* fbo, ivec4_t box) {
         vec3_t rel;
         float depth, extent, pixelsPerUnit, pixels;
 
-        VectorSubtract(wave->origin, backEnd.viewParms.or.origin, rel);
-        depth = DotProduct(rel, backEnd.viewParms.or.axis[0]);
-        if (depth < 8.0f) {
-            continue;
-        }
+        if (wave->kind >= 2) {
+            if (!RB_ShockwaveLineBox(wave, tanX, tanY, box, one, &depth)) {
+                continue;
+            }
+            // How far the nearest part of it pushes: only to skip a line too
+            // far away or too faint to show.
+            pixelsPerUnit = box[3] * 0.5f / (tanY * depth);
+            pixels = wave->strength * strength * (wave->kind == 2 ? wave->width : wave->radius) * 0.9f * pixelsPerUnit;
+            if (pixels < 0.25f) {
+                continue;
+            }
+        } else {
+            VectorSubtract(wave->origin, backEnd.viewParms.or.origin, rel);
+            depth = DotProduct(rel, backEnd.viewParms.or.axis[0]);
+            if (depth < 8.0f) {
+                continue;
+            }
 
-        extent = wave->kind ? wave->radius : wave->radius + 2.5f * wave->width;
-        if (!RB_ShockwaveBox(wave, depth, extent, tanX, tanY, box, one)) {
-            continue;
-        }
+            extent = wave->kind ? wave->radius : wave->radius + 2.5f * wave->width;
+            if (!RB_ShockwaveBox(wave->origin, depth, extent, tanX, tanY, box, one)) {
+                continue;
+            }
 
-        // A ring pushes the image by most of its thickness at full
-        // strength, a shimmer by much less.
-        pixelsPerUnit = box[3] * 0.5f / (tanY * depth);
-        pixels = wave->strength * strength * wave->width * (wave->kind ? 0.15f : 0.9f) * pixelsPerUnit;
-        pixels = MIN(pixels, maxPixels);
-        if (pixels < 0.25f) {
-            continue;
+            // A ring pushes the image by most of its thickness at full
+            // strength, a shimmer by much less.
+            pixelsPerUnit = box[3] * 0.5f / (tanY * depth);
+            pixels = wave->strength * strength * wave->width * (wave->kind ? 0.15f : 0.9f) * pixelsPerUnit;
+            pixels = MIN(pixels, maxPixels);
+            if (pixels < 0.25f) {
+                continue;
+            }
         }
 
         if (!drawn) {
@@ -320,7 +429,14 @@ void RB_Shockwaves(FBO_t* fbo, ivec4_t box) {
 
         Com_Memset(waves[drawn], 0, sizeof(waves[drawn]));
         VectorSet4(&waves[drawn][0], wave->origin[0], wave->origin[1], wave->origin[2], depth);
-        VectorSet4(&waves[drawn][4], wave->radius, wave->width, pixels, (float)wave->kind);
+        if (wave->kind >= 2) {
+            // the shader works the push out along the line itself
+            VectorSet4(&waves[drawn][4], wave->radius, wave->width, wave->strength * strength, (float)wave->kind);
+            VectorSet4(&waves[drawn][8], wave->end[0], wave->end[1], wave->end[2], wave->front);
+            VectorSet4(&waves[drawn][12], wave->tint[0], wave->tint[1], wave->tint[2], 0.0f);
+        } else {
+            VectorSet4(&waves[drawn][4], wave->radius, wave->width, pixels, (float)wave->kind);
+        }
         drawn++;
     }
 
@@ -334,7 +450,7 @@ void RB_Shockwaves(FBO_t* fbo, ivec4_t box) {
         VectorSet4(rect,
                    box[0] / (float)fbo->width, box[1] / (float)fbo->height,
                    fbo->width / (float)box[2], fbo->height / (float)box[3]);
-        VectorSet4(params, (float)drawn, maxPixels, 0.0f, 0.0f);
+        VectorSet4(params, (float)drawn, maxPixels, box[3] * 0.5f / tanY, 0.0f);
 
         GLSL_SetUniformVec4(&tr.shockwaveShader, UNIFORM_VIEWINFO, viewInfo);
         GLSL_SetUniformVec4(&tr.shockwaveShader, UNIFORM_EFFECTRECT, rect);
