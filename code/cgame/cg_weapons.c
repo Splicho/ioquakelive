@@ -826,14 +826,27 @@ static void CG_PlasmaTrail(centity_t* cent, const weaponInfo_t* wi) {
     AxisCopy(axisDefault, re->axis);
     re->shaderTime = cg.time / 1000.0f;
     re->reType = RT_SPRITE;
-    re->radius = 0.25f;
     re->customShader = cgs.media.railRingsShader;
     le->bounceFactor = 0.3f;
 
-    re->shaderRGBA[0] = wi->flashDlightColor[0] * 63;
-    re->shaderRGBA[1] = wi->flashDlightColor[1] * 63;
-    re->shaderRGBA[2] = wi->flashDlightColor[2] * 63;
-    re->shaderRGBA[3] = 63;
+    // FX-47 round 3: small rings of random size (mostly small, at most 4.5
+    // units; the stock ones were all 8), in a darker, bluer tone, each one
+    // a little brighter or darker than the next so the trail is not
+    // uniform.  The ring is additive: its colour is its opacity.
+    {
+        float u = random();
+        float shade = 0.45f + 0.55f * random();
+
+        if (random() < 0.35f) {
+            shade *= 0.45f; // the darker ones
+        }
+        le->leFlags |= LEF_PUFF_DONT_SCALE;
+        re->radius = 1.2f + 3.3f * u * u;
+        re->shaderRGBA[0] = (byte)((10.0f + 10.0f * random()) * shade);
+        re->shaderRGBA[1] = (byte)((22.0f + 16.0f * random()) * shade);
+        re->shaderRGBA[2] = (byte)(64.0f * shade);
+        re->shaderRGBA[3] = 63;
+    }
 
     le->color[0] = wi->flashDlightColor[0] * 0.2;
     le->color[1] = wi->flashDlightColor[1] * 0.2;
