@@ -666,7 +666,8 @@ static void AO_Draw(aoTarget_t* t) {
 /*
 The models on screen as spheres, in view space, for the contact occlusion:
 the nearest ones that stand in the world, not the view weapon, not the
-player's own body in first person.
+player's own body in first person, not a model the viewer cannot see
+(RF_OCCLUDED: its contact shadow would show through a thin wall).
 */
 static int AO_GatherSpheres(float* out, const vec3_t right, const vec3_t up, const vec3_t forward) {
     float dist[AO_MAX_SPHERES];
@@ -680,7 +681,7 @@ static int AO_GatherSpheres(float* out, const vec3_t right, const vec3_t up, con
         float radius, z, worst;
         int slot, k;
 
-        if (e->reType != RT_MODEL || (e->renderfx & (RF_DEPTHHACK | RF_FIRST_PERSON | RF_THIRD_PERSON)))
+        if (e->reType != RT_MODEL || (e->renderfx & (RF_DEPTHHACK | RF_FIRST_PERSON | RF_THIRD_PERSON | RF_OCCLUDED)))
             continue;
         model = R_GetModelByHandle(e->hModel);
         if (!model || model->type == MOD_BAD || model->type == MOD_BRUSH)

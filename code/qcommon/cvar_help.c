@@ -396,6 +396,10 @@ static const cvarHelp_t cvarHelp[] = {
     {"cg_deadBodyColor", "colour of dead bodies, as 0xRRGGBBAA"},
     {"cg_playerLean", "players lean into their strafes"},
     {"cg_shadows", "players' shadows"},
+    {"cg_occludedFx", "shadows and lights of players, shots and beams the viewer cannot see (behind a wall, under a floor, round a corner); left out, a hidden player cannot show through the map\n"
+                      HV("0") "Never drawn\n"
+                      HV("1") "Always drawn\n"
+                      HV("2") "Drawn only while a demo plays"},
     {"cg_deferPlayers", "puts off loading a new player's model until a quiet moment"},
     {"cg_blood", "blood effects"},
     {"cg_useQ3gibs", "1 uses Quake 3 body-part gibs and blood when the optional gore pack is installed; 0 uses Quake Live impact sparks instead"},

@@ -963,6 +963,9 @@ static void CG_Add_FX_Emitted_Light (localEntity_t *le)
 	if (CG_EventFxOwnsScript(le->emitterScript) && CG_EventFxSkipLight()) {
 		return;
 	}
+	if (CG_LightOccluded(ScriptVars.origin)) {
+		return; // cg_occludedFx
+	}
 	trap_R_AddLightToScene(ScriptVars.origin, ScriptVars.size, ScriptVars.color[0], ScriptVars.color[1], ScriptVars.color[2]);
 }
 static void CG_Add_FX_Emitted_Sound (localEntity_t *le)

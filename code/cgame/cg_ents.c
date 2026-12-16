@@ -72,6 +72,9 @@ void CG_AddEffectLight(const vec3_t org, float intensity, float r, float g, floa
     if (r_dynamicLight.integer == 2) {
         return;
     }
+    if (CG_LightOccluded(org)) {
+        return; // cg_occludedFx: a hidden shot lights nothing through the walls
+    }
     trap_R_AddLightToScene(org, intensity, r, g, b);
 }
 
@@ -920,6 +923,9 @@ static void CG_Missile(centity_t* cent) {
     ent.skinNum = cg.clientFrame & 1;
     ent.hModel = weapon->missileModel;
     ent.renderfx = weapon->missileRenderfx | RF_NOSHADOW;
+    if (CG_PointOccluded(cent->lerpOrigin)) {
+        ent.renderfx |= RF_OCCLUDED; // no sun shadow of a hidden missile (cg_occludedFx)
+    }
 
     if (cent->currentState.weapon == WP_PROX_LAUNCHER) {
         if (s1->generic1 == TEAM_BLUE) {
@@ -979,6 +985,9 @@ static void CG_Grapple(centity_t* cent) {
     ent.skinNum = cg.clientFrame & 1;
     ent.hModel = weapon->missileModel;
     ent.renderfx = weapon->missileRenderfx | RF_NOSHADOW;
+    if (CG_PointOccluded(cent->lerpOrigin)) {
+        ent.renderfx |= RF_OCCLUDED; // no sun shadow of a hidden missile (cg_occludedFx)
+    }
 
     if (VectorNormalize2(s1->pos.trDelta, ent.axis[0]) == 0) {
         ent.axis[0][2] = 1;

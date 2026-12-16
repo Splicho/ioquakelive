@@ -1195,6 +1195,11 @@ static void R_AddEntitySurface(int entityNum) {
         return;
     }
 
+    // a model the viewer cannot see casts nothing into the sun or light shadow maps
+    if ((ent->e.renderfx & RF_OCCLUDED) && (tr.viewParms.flags & (VPF_SHADOWMAP | VPF_DEPTHSHADOW))) {
+        return;
+    }
+
     switch (ent->e.reType) {
         case RT_PORTALSURFACE:
             break;
@@ -1424,7 +1429,7 @@ void R_RenderPshadowMaps(const refdef_t* fd) {
     for (i = 0; i < tr.refdef.num_entities; i++) {
         trRefEntity_t* ent = &tr.refdef.entities[i];
 
-        if ((ent->e.renderfx & (RF_FIRST_PERSON | RF_NOSHADOW)))
+        if ((ent->e.renderfx & (RF_FIRST_PERSON | RF_NOSHADOW | RF_OCCLUDED)))
             continue;
 
         if (ent->e.reType == RT_MODEL) {

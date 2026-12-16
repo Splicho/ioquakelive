@@ -1195,11 +1195,11 @@ void R_AddIQMSurfaces(trRefEntity_t* ent) {
             drawSurf = surface;
         }
 
-        if (!personalModel && r_shadows->integer == 2 && fogNum == 0 && !(ent->e.renderfx & (RF_NOSHADOW | RF_DEPTHHACK)) && shader->sort == SS_OPAQUE) {
+        if (!personalModel && r_shadows->integer == 2 && fogNum == 0 && !(ent->e.renderfx & (RF_NOSHADOW | RF_DEPTHHACK | RF_OCCLUDED)) && shader->sort == SS_OPAQUE) {
             R_AddDrawSurf(drawSurf, tr.shadowShader, 0, 0, 0, 0);
         }
 
-        if (r_shadows->integer == 3 && fogNum == 0 && (ent->e.renderfx & RF_SHADOW_PLANE) && shader->sort == SS_OPAQUE) {
+        if (r_shadows->integer == 3 && fogNum == 0 && (ent->e.renderfx & RF_SHADOW_PLANE) && !(ent->e.renderfx & RF_OCCLUDED) && shader->sort == SS_OPAQUE) {
             R_AddDrawSurf(drawSurf, tr.projectionShadowShader, 0, 0, 0, 0);
         }
 

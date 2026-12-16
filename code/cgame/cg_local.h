@@ -2356,6 +2356,13 @@ void CG_LightFxRailBeam(const vec3_t start, const vec3_t end, const float* railC
 void CG_LightFxTest_f(void);
 void CG_LightFxStats_f(void);
 qboolean CG_SphereInView(const vec3_t origin, float radius);
+
+//
+// cg_occlusion.c
+//
+qboolean CG_PlayerOccluded(const centity_t* cent);
+qboolean CG_LightOccluded(const vec3_t origin);
+qboolean CG_PointOccluded(const vec3_t origin);
 qboolean CG_LightFxAmbient(const vec3_t origin, float radius, float r, float g, float b);
 
 // cg_eventfx.c

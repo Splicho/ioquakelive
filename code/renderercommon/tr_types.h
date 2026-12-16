@@ -35,6 +35,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define RF_DEPTHHACK 0x0008
 
 #define RF_CROSSHAIR 0x0010
+// The viewer cannot see this model (cgame's line-of-sight test, FX-54): it is
+// still drawn, but casts no shadow of any kind (player shadows, sun and light
+// shadow maps, stencil shadows, contact occlusion), so a hidden player cannot
+// show through walls and floors.
+#define RF_OCCLUDED 0x0020
 
 #define RF_NOSHADOW 0x0040
 
