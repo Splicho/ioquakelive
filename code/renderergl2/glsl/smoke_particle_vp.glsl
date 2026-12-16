@@ -45,6 +45,7 @@ out vec2  var_Tex0;
 out vec2  var_Tex1;
 out float var_Blend;
 out float var_Alpha;
+out float var_Soft;
 out float var_ViewDepth;
 out float var_Radius;
 out vec3  var_Heat;
@@ -130,7 +131,7 @@ void main()
 	vec4 d0 = texelFetch(u_ParticleData, ivec2(0, particle), 0);  // base position, radius
 	vec4 d1 = texelFetch(u_ParticleData, ivec2(1, particle), 0);  // noise seed position, swirl amplitude
 	vec4 d2 = texelFetch(u_ParticleData, ivec2(2, particle), 0);  // life fraction, alpha, rotation, heat
-	vec4 d3 = texelFetch(u_ParticleData, ivec2(3, particle), 0);  // age in seconds, tint
+	vec4 d3 = texelFetch(u_ParticleData, ivec2(3, particle), 0);  // age in seconds, half length of a stretched one
 
 	vec3 center = d0.xyz + curlNoise(d1.xyz + vec3(0.0, 0.0, d3.x * 0.45)) * d1.w;
 	float radius = d0.w;
@@ -153,6 +154,17 @@ void main()
 	var_Corner = c;
 
 	vec3 world = center + (c.x * g_right + c.y * g_up) * radius;
+
+	// a segment of a shot trail: the quad stretched along the trail (d3.yzw,
+	// half its length) and as wide as the radius across it, facing the camera
+	if (dot(d3.yzw, d3.yzw) > 0.0001)
+	{
+		vec3 along = d3.yzw;
+		vec3 across = cross(normalize(along), center - u_ViewOrigin);
+		if (dot(across, across) < 0.0001)
+			across = u_ViewUp;
+		world = center + c.x * (along + normalize(along) * radius) + c.y * normalize(across) * radius;
+	}
 	gl_Position = u_ModelViewProjection * vec4(world, 1.0);
 	var_World = world;
 
@@ -168,7 +180,10 @@ void main()
 	var_Alpha = d2.y;
 	var_ViewDepth = dot(world - u_ViewOrigin, u_ViewForward);
 	var_Radius = radius;
-	var_Heat = vec3(1.0, 0.42, 0.10) * d2.w * 3.0;
+	// a negative heat marks the thin smoke of guns and shots: no glow, and
+	// a soft round falloff instead of the flipbook's puff edge
+	var_Heat = vec3(1.0, 0.42, 0.10) * max(d2.w, 0.0) * 3.0;
+	var_Soft = d2.w < 0.0 ? 1.0 : 0.0;
 
 	// light
 	var_LRight = var_LLeft = var_LTop = var_LBottom = var_LFront = var_LBack = vec3(0.0);
