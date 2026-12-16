@@ -183,9 +183,12 @@ process.
 * Motion taken from the nearest pixel of the 3x3 (dilation: edges move with
   what is in front).
 * History fetched with a 5-tap Catmull-Rom.
-* Disocclusion: the frame before's motion buffer at the reprojected spot
-  disagrees in depth (more than 10% + camera move + 8 units) or in
-  "is the weapon": history weight drops to 0.25.
+* Disocclusion: none of the 3x3 of the frame before's motion buffer around
+  the reprojected spot agrees in depth (within 10% + camera move + 8 units)
+  and in "is the weapon": history weight drops to 0.25.  The 3x3 matters:
+  the jitter moves every silhouette by up to a pixel a frame, so testing the
+  one pixel took every outline for uncovered and left players, the weapon
+  and object edges as aliased as with no AA (found on Titan, EV-36).
 * Feedback `r_taaFeedback`, 0.75 at most on the weapon (it sways on its own),
   down 20% at 40 px/frame of motion, 0 when off screen or reset.
 * Sharpen (5 taps, clamped to the neighbours so no halos) from the history
