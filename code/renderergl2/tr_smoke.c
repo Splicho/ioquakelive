@@ -2578,8 +2578,10 @@ static void Smoke_SortDrawn(smokeDrawn_t* drawn, int n) {
     scale = hi > lo ? (SMOKE_SORT_BUCKETS - 1) / (hi - lo) : 0.0f;
     Com_Memset(count, 0, sizeof(count));
     for (i = 0; i < n; i++) {
-        // the farthest first
-        key[i] = (unsigned short)((hi - drawn[i].depth) * scale);
+        // the farthest first; clamped as an int, so a bad depth (-ffast-math
+        // cannot test for NaN) never reaches past the buckets
+        int k = (int)((hi - drawn[i].depth) * scale);
+        key[i] = (unsigned short)(k < 0 ? 0 : k >= SMOKE_SORT_BUCKETS ? SMOKE_SORT_BUCKETS - 1 : k);
         count[key[i] + 1]++;
     }
     for (i = 0; i < SMOKE_SORT_BUCKETS; i++)

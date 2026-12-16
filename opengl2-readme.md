@@ -367,6 +367,66 @@ Cvars for the sunlight and cascaded shadow maps:
                                      4096 - 4096x4096, indistinguishable from
                                             2048.
 
+Cvars for gun smoke (cgame, with cg_smoke 1 or 2):
+
+*  `cg_muzzleSmoke`                 - Smoke out of the real openings of the
+                                   guns after they fire: both shotgun
+                                   barrels, the machinegun, heavy
+                                   machinegun and chaingun muzzles (small
+                                   puffs that build up while they fire),
+                                   the rocket launcher's two exhaust slits
+                                   and the grenade launcher's tube (a short
+                                   puff). None for the energy weapons. The
+                                   smoke stays where it was released when
+                                   the gun moves, rises and curls, and lives
+                                   3 to 4 s. cg_smoke 1: lit particles;
+                                   cg_smoke 2: fine particles near the gun
+                                   that hand their smoke to the volume as it
+                                   spreads (curls with r_smokeTurbulence).
+                                   Replaces the classic cg_smoke_SG puff.
+                                     0 - Off. (default)
+                                     1 - On.
+
+*  `cg_muzzleSmokeView`             - Density of the first person gun's own
+                                   smoke, 0 to 1. It also thins out near the
+                                   camera and is gone within about 8 degrees
+                                   of the crosshair, so it never hides the
+                                   aim.
+                                     0    - None from your own gun.
+                                     0.35 - Default.
+
+*  `cg_shotSmoke`                   - A very thin line of smoke along every
+                                   shotgun pellet (the game's own pellet
+                                   pattern, from the barrels to the impact)
+                                   and machinegun, heavy machinegun or
+                                   chaingun bullet. Densest at the gun, it
+                                   drifts, rises and breaks up over about
+                                   3 s. Your own shots are gone within about
+                                   5 degrees of the crosshair. A busy fight
+                                   keeps the newest 1500 segments at full
+                                   strength; older trails fade out first.
+                                     0 - Off. (default)
+                                     1 - On; up to 2 for denser trails.
+
+*  `cg_muzzleSmokeDebug`            - Checks the openings table against the
+                                   models.
+                                     1 - A magenta dot on each opening and a
+                                         row of cyan dots the way the smoke
+                                         leaves it, on every gun drawn.
+                                     2 - Every gun with openings in front of
+                                         the camera, with its markers.
+                                     3 to 8 - One of them alone, large:
+                                         shotgun, rocket launcher,
+                                         machinegun, grenade launcher, heavy
+                                         machinegun, chaingun.
+
+*  `cg_muzzleSmokeDebugYaw`         - Turns the guns of cg_muzzleSmokeDebug 2
+                                   to 8: 0 point right, 90 at the camera, 180
+                                   left; 360 and up seen from above.
+
+r_smokeStats 1 also prints the CPU time of the smoke's frame set up, and 2
+counts the muzzle emitters, their particles and the shot trails.
+
 Cvars that you probably don't care about or shouldn't mess with:
 
 *  `r_depthPrepass`                 - Do a depth-only pass before rendering.
