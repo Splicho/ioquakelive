@@ -85,6 +85,7 @@ typedef struct dlight_s {
     // atlas, -1 without a shadow, and which of its six faces were drawn
     int shadowSlot;
     int shadowFaces;
+    float shadowNear, shadowFar;  // the depth range its faces were drawn with
 } dlight_t;
 
 // A shock wave the game wants bent into the view: see RT_SHOCKWAVE.
@@ -2552,6 +2553,7 @@ extern cvar_t* r_dlightShadowsBias;
 extern cvar_t* r_dlightShadowsSlopeBias;
 extern cvar_t* r_dlightShadowsNormalBias;
 extern cvar_t* r_dlightShadowsCasterGap;
+extern cvar_t* r_dlightShadowsNear;
 extern cvar_t* r_dlightShadowsProfile;
 void R_DlightShadowsRegister(void);
 qboolean R_DlightShadowsWanted(void);

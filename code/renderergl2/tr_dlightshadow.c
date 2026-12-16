@@ -81,7 +81,7 @@ shadows (a player's feet) attached.
 #endif
 
 #define DSHADOW_GUARD 3        // texels of guard band around each face
-#define DSHADOW_NEAR 1.0f      // near plane of the faces, world units
+#define DSHADOW_SAME 4.0f      // lights closer than this share one shadow (an explosion's body and core)
 #define DSHADOW_MIN_RADIUS 48.0f
 #define DSHADOW_KEEP 1.35f     // weight bonus of a light that had a shadow
 #define DSHADOW_KEEP_DIST 32.0f
@@ -96,6 +96,7 @@ cvar_t* r_dlightShadowsBias;
 cvar_t* r_dlightShadowsSlopeBias;
 cvar_t* r_dlightShadowsNormalBias;
 cvar_t* r_dlightShadowsCasterGap;
+cvar_t* r_dlightShadowsNear;
 cvar_t* r_dlightShadowsProfile;
 
 static int dsTileSize;  // texels of a face, as the atlas was made
@@ -105,7 +106,8 @@ static vec3_t dsPrevOrigins[DSHADOW_MAX_LIGHTS];
 static int dsNumPrev;
 
 // the light being drawn into the atlas, for the caster test
-static const dlight_t* dsCurrentLight;
+static const float* dsCurrentOrigin;
+static float dsCurrentRadius;
 
 // GPU timer (r_dlightShadowsProfile): timestamps around the shadow pass
 typedef void(APIENTRY* dsQueryCounter_t)(GLuint, GLenum);
@@ -157,6 +159,11 @@ void R_DlightShadowsRegister(void) {
     r_dlightShadowsCasterGap = ri.Cvar_Get("r_dlightShadowsCasterGap", "8", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_dlightShadowsCasterGap,
                            "A model whose box comes this close (world units) to a dynamic light casts no shadow from it: the rocket carrying the light, the gun at its muzzle flash.");
+    r_dlightShadowsNear = ri.Cvar_Get("r_dlightShadowsNear", "12", CVAR_ARCHIVE);
+    ri.Cvar_CheckRange(r_dlightShadowsNear, 1, 64, qfalse);
+    ri.Cvar_SetDescription(r_dlightShadowsNear,
+                           "Near plane of the dynamic light shadow faces, world units: nothing this close to a light along an axis casts. An impact's light sits "
+                           "14 units off the wall it hit, which in a corner or on a step can be inside the next brush.");
     r_dlightShadowsProfile = ri.Cvar_Get("r_dlightShadowsProfile", "0", CVAR_TEMP);
     ri.Cvar_SetDescription(r_dlightShadowsProfile, "Print the GPU time of the dynamic light shadow pass over this many frames that drew one.");
 }
@@ -239,13 +246,13 @@ of the light's reach are left out here too, before their surfaces are
 culled six times over.
 */
 qboolean R_DlightShadowSkipEntity(const trRefEntity_t* ent) {
-    const dlight_t* dl = dsCurrentLight;
+    const float* lightOrigin = dsCurrentOrigin;
     model_t* model;
     vec3_t mins, maxs, delta, local, center;
     float gap, scale, r;
     int i;
 
-    if (!dl) {
+    if (!lightOrigin) {
         return qfalse;
     }
     if (ent->e.reType != RT_MODEL) {
@@ -293,12 +300,12 @@ qboolean R_DlightShadowSkipEntity(const trRefEntity_t* ent) {
         VectorMA(center, local[i], ent->e.axis[i], center);
     }
     r = 0.5f * Distance(mins, maxs) * scale;
-    if (Distance(center, dl->origin) > dl->radius + r) {
+    if (Distance(center, lightOrigin) > dsCurrentRadius + r) {
         return qtrue;
     }
 
     // the light in the model's box, grown by the gap
-    VectorSubtract(dl->origin, ent->e.origin, delta);
+    VectorSubtract(lightOrigin, ent->e.origin, delta);
     for (i = 0; i < 3; i++) {
         local[i] = DotProduct(delta, ent->e.axis[i]) / (scale * scale);
     }
@@ -362,7 +369,11 @@ static qboolean R_DlightFaceInView(const viewParms_t* view, const vec3_t origin,
 void R_RenderDlightShadowMaps(const refdef_t* fd) {
     int order[MAX_DLIGHTS];
     float weight[MAX_DLIGHTS];
-    int i, j, n, max, numLights, numFaces, lastView;
+    int i, j, n, max, numSlots, numFaces, lastView;
+    vec3_t slotOrigin[DSHADOW_MAX_LIGHTS];
+    float slotRadius[DSHADOW_MAX_LIGHTS];
+    int slotFaces[DSHADOW_MAX_LIGHTS] = {0};
+    float near;
     viewParms_t view;
     viewParms_t faceViews[DSHADOW_MAX_LIGHTS * 6];
     float fov;
@@ -405,47 +416,74 @@ void R_RenderDlightShadowMaps(const refdef_t* fd) {
         n++;
     }
     max = MIN(r_dlightShadowsMax->integer, DSHADOW_MAX_LIGHTS);
-    if (n > max) {
-        n = max;
+
+    /*
+    Slots, by weight.  A light at the place of one that has a slot shares it
+    (an explosion's body and its hot core are two lights at one point): the
+    slot reaches as far as the widest of them.
+    */
+    numSlots = 0;
+    for (i = 0; i < n && numSlots < max; i++) {
+        const dlight_t* dl = &tr.refdef.dlights[order[i]];
+
+        for (j = 0; j < numSlots; j++) {
+            if (DistanceSquared(slotOrigin[j], dl->origin) < DSHADOW_SAME * DSHADOW_SAME) {
+                break;
+            }
+        }
+        if (j == numSlots) {
+            VectorCopy(dl->origin, slotOrigin[j]);
+            slotRadius[j] = 0.0f;
+            numSlots++;
+        }
+    }
+    // every light at a slot's place takes it, the small ones too (the core)
+    for (i = 0; i < tr.refdef.num_dlights; i++) {
+        dlight_t* dl = &tr.refdef.dlights[i];
+
+        for (j = 0; j < numSlots; j++) {
+            if (DistanceSquared(slotOrigin[j], dl->origin) < DSHADOW_SAME * DSHADOW_SAME) {
+                slotRadius[j] = MAX(slotRadius[j], dl->radius);
+                dl->shadowSlot = j;
+                break;
+            }
+        }
     }
 
+    near = r_dlightShadowsNear->value;
     fov = 2.0f * RAD2DEG(atan((float)dsTileSize / (float)(dsTileSize - 2 * DSHADOW_GUARD)));
-    numLights = numFaces = 0;
+    numFaces = 0;
     dsNumPrev = 0;
-    for (i = 0; i < n; i++) {
-        dlight_t* dl = &tr.refdef.dlights[order[i]];
+    for (j = 0; j < numSlots; j++) {
         int face;
 
         for (face = 0; face < 6; face++) {
             viewParms_t* p;
 
-            if (!R_DlightFaceInView(&view, dl->origin, dl->radius, face)) {
+            if (!R_DlightFaceInView(&view, slotOrigin[j], slotRadius[j], face)) {
                 continue;
             }
             p = &faceViews[numFaces++];
             Com_Memset(p, 0, sizeof(*p));
             p->viewportX = face * dsTileSize;
-            p->viewportY = numLights * dsTileSize;
+            p->viewportY = j * dsTileSize;
             p->viewportWidth = dsTileSize;
             p->viewportHeight = dsTileSize;
             p->targetFbo = tr.dlightShadowFbo;
             p->fovX = p->fovY = fov;
-            p->zFar = dl->radius;
-            p->zNear = DSHADOW_NEAR;
+            p->zFar = slotRadius[j];
+            p->zNear = near;
             p->flags = VPF_DEPTHSHADOW | VPF_NOVIEWMODEL | VPF_FARPLANEFRUSTUM | VPF_NOCUBEMAPS | VPF_DLIGHTSHADOW;
-            p->dlightShadowLight = order[i];
-            VectorCopy(dl->origin, p->or.origin);
-            VectorCopy(dl->origin, p->pvsOrigin);
+            p->dlightShadowLight = j;  // for now: the slot
+            VectorCopy(slotOrigin[j], p->or.origin);
+            VectorCopy(slotOrigin[j], p->pvsOrigin);
             VectorCopy(dsFaceAxes[face][0], p->or.axis[0]);
             VectorCopy(dsFaceAxes[face][1], p->or.axis[1]);
             VectorCopy(dsFaceAxes[face][2], p->or.axis[2]);
             p->dlightShadowMark = face;  // for now: which face it is
         }
-        if (numFaces && faceViews[numFaces - 1].dlightShadowLight == order[i] && dl->shadowSlot < 0) {
-            dl->shadowSlot = numLights++;
-            VectorCopy(dl->origin, dsPrevOrigins[dsNumPrev]);  // a macro: no ++ inside
-            dsNumPrev++;
-        }
+        VectorCopy(slotOrigin[j], dsPrevOrigins[dsNumPrev]);  // a macro: no ++ inside
+        dsNumPrev++;
     }
     if (!numFaces) {
         return;
@@ -453,7 +491,7 @@ void R_RenderDlightShadowMaps(const refdef_t* fd) {
 
     lastView = numFaces - 1;
     for (i = 0; i < numFaces; i++) {
-        dlight_t* dl = &tr.refdef.dlights[faceViews[i].dlightShadowLight];
+        int slot = faceViews[i].dlightShadowLight;
         int face = faceViews[i].dlightShadowMark;
 
         /*
@@ -465,13 +503,29 @@ void R_RenderDlightShadowMaps(const refdef_t* fd) {
             break;
         }
         faceViews[i].dlightShadowMark = (i == 0 ? 1 : 0) | (i == lastView ? 2 : 0);
-        dsCurrentLight = dl;
+        dsCurrentOrigin = slotOrigin[slot];
+        dsCurrentRadius = slotRadius[slot];
         R_RenderView(&faceViews[i]);
-        dl->shadowFaces |= 1 << face;
+        slotFaces[slot] |= 1 << face;
     }
-    dsCurrentLight = NULL;
-    dsLastLights = numLights;
+    dsCurrentOrigin = NULL;
+    dsLastLights = numSlots;
     dsLastFaces = i;
+
+    // every light of a slot reads its faces, with its depth range
+    for (i = 0; i < tr.refdef.num_dlights; i++) {
+        dlight_t* dl = &tr.refdef.dlights[i];
+
+        if (dl->shadowSlot < 0) {
+            continue;
+        }
+        dl->shadowFaces = slotFaces[dl->shadowSlot];
+        dl->shadowNear = near;
+        dl->shadowFar = slotRadius[dl->shadowSlot];
+        if (!dl->shadowFaces) {
+            dl->shadowSlot = -1;
+        }
+    }
 }
 
 /*
@@ -494,8 +548,8 @@ void RB_DlightShadowUniforms(shaderProgram_t* sp, const dlight_t* dl) {
     qglBindMultiTextureEXT(GL_TEXTURE0 + DSHADOW_TMU, GL_TEXTURE_2D, tr.dlightShadowImage->texnum);
 
     t = (float)dsTileSize;
-    f = dl->radius;
-    n = DSHADOW_NEAR;
+    f = dl->shadowFar;
+    n = dl->shadowNear;
     // depth of a point at distance z down a face: A - B / z
     VectorSet4(v, (float)dl->shadowSlot, (float)dl->shadowFaces, 0.5f * (f + n) / (f - n) + 0.5f, f * n / (f - n));
     GLSL_SetUniformVec4(sp, UNIFORM_DSHADOWINFO0, v);
