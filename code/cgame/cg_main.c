@@ -256,6 +256,7 @@ vmCvar_t cg_goreMask;
 vmCvar_t cg_goreMarkTime;
 vmCvar_t cg_goreRun;
 vmCvar_t cg_goreWater;
+vmCvar_t cg_goreWaterLook;
 vmCvar_t cg_goreQuality;
 vmCvar_t cg_goreMaxDrops;
 vmCvar_t cg_goreMaxStains;
@@ -680,6 +681,7 @@ static cvarTable_t cvarTable[] = {
     {&cg_goreMarkTime, "cg_goreMarkTime", "0", CVAR_ARCHIVE},
     {&cg_goreRun, "cg_goreRun", "0", CVAR_ARCHIVE},
     {&cg_goreWater, "cg_goreWater", "0", CVAR_ARCHIVE},
+    {&cg_goreWaterLook, "cg_goreWaterLook", "1", CVAR_ARCHIVE},
     {&cg_goreQuality, "cg_goreQuality", "1", CVAR_ARCHIVE},
     {&cg_goreMaxDrops, "cg_goreMaxDrops", "0", CVAR_ARCHIVE},
     {&cg_goreMaxStains, "cg_goreMaxStains", "0", CVAR_ARCHIVE},

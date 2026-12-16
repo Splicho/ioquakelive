@@ -46,6 +46,15 @@ they are, and noise the renderer animates), smear and split when they hit.
 Blood falling into water slows down, sinks and dissolves into the dye
 clouds of cg_goreWater, shrinking as it feeds them.
 
+FX-32, cg_goreWaterLook 1 (the default; 0 is the look before it): blood
+under water has no surface tension that would hold a glossy drop, so a
+dissolving drop or lump is drawn as a small dense dye cloud instead of a
+liquid surface (no specular, no refraction: under a powerup's light those
+read as orange glass marbles), and blood that starts under water (a hit or
+a gib in the pool) dissolves there at once instead of flying as in air.
+The renderer gives the dye a floor of scattered light, so it still reads
+red in dark water, and a soft knee on strong light (tr_fluid.c).
+
 Each frame what is alive goes to the renderer as RT_FLUID ref entities; the
 renderer does the rest (tr_fluid.c). The mist of cg_gore and the dye clouds
 in water go the same way as gaussian volumes, and the stains get a wet film
@@ -125,6 +134,8 @@ static struct {
     // the budget: drops by distance, farthest first, made once a frame when needed
     int farList[GF_MAX], farCount, farPos, farTime, active;
     int mistFrame, mistLast, mistTime;
+    int waterCloudTime, waterClouds;  // FX-32: dissolving drops drawn as clouds this frame
+    int waterPuffTime, waterPuffs;    // FX-32: dye clouds of blood that started under water, this frame
     int statFrames, statLast, statActive;
     int stainOnlyTime, stainOnlyCount;
     gfDrop_t d[GF_MAX];
@@ -508,6 +519,20 @@ void CG_GoreFluidSpawn(const vec3_t origin, const vec3_t velocity, float radius,
     VectorCopy(axis, d->normal);
     if (kind == FLUID_LUMP) {
         d->squashVel = 3.0f + 3.0f * random();
+    }
+    // FX-32: blood that starts under water does not fly as in air
+    if (cg_goreWaterLook.integer && CG_GoreUnderWater(origin)) {
+        d->state = GF_WATER;
+        d->lastPuff = startTime;
+        VectorScale(d->vel, 0.3f, d->vel);
+        // it comes out as a cloud; a few dozen a frame (each looks for a free dye slot)
+        if (gf.waterPuffTime != cg.time) {
+            gf.waterPuffTime = cg.time;
+            gf.waterPuffs = 0;
+        }
+        if (kind == FLUID_LUMP || ++gf.waterPuffs <= 64) {
+            CG_GoreWaterPuff(origin, velocity, kind == FLUID_LUMP ? 2.0f : 0.6f + 0.5f * radius, light);
+        }
     }
 }
 
@@ -936,8 +961,23 @@ static void CG_GoreFluidDraw(const gfDrop_t* d) {
     if (r < 0.05f) {
         return;
     }
-    re.radius = r;
     age = (cg.time - d->born) * 0.001f;
+    if (d->state == GF_WATER && cg_goreWaterLook.integer) {
+        // FX-32: under water, a dense cloud where the drop dissolves, not a glossy drop;
+        // a budget a frame, so a body torn apart in a pool leaves room for its dye clouds
+        // in the renderer's volumes
+        if (gf.waterCloudTime != cg.time) {
+            gf.waterCloudTime = cg.time;
+            gf.waterClouds = 0;
+        }
+        if (++gf.waterClouds > (cg_goreQuality.integer >= 2 ? 320 : 160)) {
+            return;
+        }
+        CG_GoreFluidMist(d->pos, r * (d->kind == FLUID_LUMP ? 3.4f : 3.0f), d->kind == FLUID_LUMP ? 1.0f : 0.8f, d->light,
+                         age, d->seed * 7 + 3, qtrue);
+        return;
+    }
+    re.radius = r;
     re.shaderTime = age;
     re.shaderRGBA[0] = (byte)(255.0f * d->dark);
     re.shaderRGBA[1] = (byte)(250.0f * d->wobble);
@@ -1054,7 +1094,8 @@ void CG_GoreFluidMist(const vec3_t origin, float radius, float density, float li
     re.shaderRGBA[3] = (byte)(255.0f * (density > 1.0f ? 1.0f : density));
     re.skinNum = seed;
     re.shaderTime = age;
-    re.oldframe = water ? 1 : 0;
+    // the renderer's flag for a dye cloud in water: 2 with the look of FX-32 (cg_goreWaterLook)
+    re.oldframe = water ? (cg_goreWaterLook.integer ? 2 : 1) : 0;
     trap_R_AddRefEntityToScene(&re);
 }
 
