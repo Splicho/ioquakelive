@@ -241,6 +241,29 @@ void CG_WetImpact(const vec3_t origin, int weapon) {
     CG_WetSplash(origin, strength);
 }
 
+/*
+wetsplash [strength]: a test splash where the view meets the water (or
+over it), to check the patches without a shot.  Client side only.
+*/
+void CG_WetSplashTest_f(void) {
+    vec3_t end;
+    trace_t tr;
+    float strength = trap_Argc() > 1 ? atof(CG_Argv(1)) : 1.0f;
+    int before = wp.next;
+
+    VectorMA(cg.refdef.vieworg, 4096.0f, cg.refdef.viewaxis[0], end);
+    CG_Trace(&tr, cg.refdef.vieworg, NULL, NULL, end, cg.snap ? cg.snap->ps.clientNum : 0,
+             MASK_SOLID | CONTENTS_WATER);
+    if (tr.fraction >= 1.0f) {
+        CG_Printf("wetsplash: nothing in view\n");
+        return;
+    }
+    wp.splashTime = 0;  // a test is never capped
+    CG_WetSplash(tr.endpos, strength);
+    CG_Printf("wetsplash %.2f at %.0f %.0f %.0f: %d patches\n", strength, tr.endpos[0], tr.endpos[1], tr.endpos[2],
+              (wp.next - before + WETP_MAX) % WETP_MAX);
+}
+
 /* Every frame: the live patches to the renderer, drying as they go. */
 void CG_AddWetPatches(void) {
     int i;

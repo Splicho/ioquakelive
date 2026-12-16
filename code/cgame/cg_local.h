@@ -2309,6 +2309,7 @@ qboolean CG_GoreForceGibbed(const centity_t* cent);
 void CG_GoreForceGibReset(void);
 void CG_GibBurst(centity_t* cent, const vec3_t dir);
 void CG_GoreTest_f(void);
+void CG_WetSplashTest_f(void);
 void CG_GoreSpray_f(void);
 void CG_GoreDrop(const vec3_t origin, const vec3_t velocity, float radius, float light, int startTime);
 

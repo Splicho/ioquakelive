@@ -195,6 +195,7 @@ sheen on them.
 | `r_wetness` | 0 | 0 off, 1 always, 2 demos only (latched) |
 | `r_wetnessStrength` | 1 | scales the mask, 0..2; 0 renders as if dry (A/B in one frame) |
 | `r_wetnessDebug` | 0 (not saved) | 1 the mask over the scene (cyan how wet, red where the blood shades its own sheen), 2 prints what the pass got once a second, 3 both |
+| `wetsplash [strength]` | command | a test splash where the view meets the water (or up to 64 units over it); prints how many patches it left |
 
 ## Temporal anti-aliasing, r_taa (FX-36)
 
