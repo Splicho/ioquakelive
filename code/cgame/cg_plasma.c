@@ -65,11 +65,11 @@ typedef struct {
 } plasmaStyle_t;
 
 static const plasmaStyle_t plasmaStyles[PLASMA_STYLES] = {
-    {"goo", 7.5f, 0.32f, 1.1f, 0.35f, {80, 150, 255}, 110.0f, {0.35f, 0.55f, 1.0f}, 28},
+    {"goo", 7.5f, 0.32f, 1.1f, 0.35f, {40, 160, 255}, 110.0f, {0.35f, 0.55f, 1.0f}, 28},
     {"star", 6.5f, 0.0f, 0.5f, 0.0f, {90, 170, 255}, 130.0f, {0.55f, 0.7f, 1.0f}, 35},
     {"jelly", 7.5f, 0.12f, 0.6f, 0.25f, {110, 120, 255}, 100.0f, {0.5f, 0.45f, 1.0f}, 0},
-    {"mercury", 6.5f, 0.0f, 0.0f, 0.7f, {225, 228, 240}, 0.0f, {0.8f, 0.8f, 0.9f}, 45},
-    {"void", 8.0f, 0.75f, 1.6f, 0.0f, {170, 70, 255}, 90.0f, {0.6f, 0.25f, 1.0f}, 0},
+    {"mercury", 6.5f, 0.0f, 0.0f, 0.7f, {225, 228, 240}, 80.0f, {0.75f, 0.85f, 1.0f}, 45},
+    {"void", 8.0f, 0.75f, 1.6f, 0.0f, {120, 60, 255}, 110.0f, {0.65f, 0.3f, 1.0f}, 0},
 };
 
 typedef enum {
@@ -361,7 +361,8 @@ static void CG_AddPlasmaParts(void) {
                 re.customShader = plasmaMedia.glow;
                 break;
             case PP_BEAD:
-                size = p->size * (u < 0.85f ? 1.0f : (1.0f - u) / 0.15f);
+                // Twice the bead: plasmaFx/bead puts a glow round it.
+                size = 2.0f * p->size * (u < 0.85f ? 1.0f : (1.0f - u) / 0.15f);
                 fade = 1.0f;
                 re.customShader = plasmaMedia.bead;
                 break;
@@ -508,7 +509,7 @@ static void CG_PlasmaFallbackBolt(const plasmaBoltState_t* b, const byte* tint) 
         re.radius = r * (lobes > 1 ? 1.3f : 2.0f) * (i ? 0.7f : 1.0f);
         if (b->style == PS_MERCURY) {
             re.customShader = plasmaMedia.bead;
-            re.radius *= 0.6f;
+            re.radius *= 1.2f;  // the bead shader is half glow
             re.shaderRGBA[0] = tint[0];
             re.shaderRGBA[1] = tint[1];
             re.shaderRGBA[2] = tint[2];
@@ -667,7 +668,9 @@ static void CG_PlasmaDrawBolt(const plasmaBoltState_t* b, qboolean renderer) {
         memset(&re, 0, sizeof(re));
         re.reType = RT_PLASMA;
         VectorCopy(b->origin, re.origin);
-        VectorScale(dir, MAX(stretch, 0.0f), re.oldorigin);
+        // Never quite zero: the void tilts its disk to the flight direction it
+        // carries.
+        VectorScale(dir, MAX(stretch, 0.002f), re.oldorigin);
         re.radius = ps->radius;
         re.frame = b->style;
         re.oldframe = 0;

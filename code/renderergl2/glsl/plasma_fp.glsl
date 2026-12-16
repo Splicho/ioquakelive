@@ -21,7 +21,7 @@ uniform sampler2D u_ScreenDepthMap;
 uniform vec2      u_InvTexRes;
 uniform vec4      u_ViewInfo;      // x: zFar / zNear, y: zFar
 uniform vec4      u_EffectRect;    // xy: viewport origin in texture space, zw: 1 / viewport size
-uniform vec4      u_EffectParams;  // x: quality (0 cheap, 1 full), y: largest bend in pixels, z: viewport height in pixels
+uniform vec4      u_EffectParams;  // x: quality (0 cheap, 1 full), y: largest bend in pixels, z: viewport height in pixels, w: smallest glow radius in pixels
 uniform vec3      u_ViewOrigin;
 uniform vec3      u_ViewForward;
 uniform vec3      u_ViewLeft;      // scaled by tan(fovX / 2)
@@ -48,6 +48,8 @@ varying float     var_Index;
 
 // Impact timeline, seconds: the bolt falls in on itself, then pops.
 #define IMPLODE 0.10
+// How far the neon glow reaches, in radii (the renderer sizes the box to it).
+#define GLOW_K  3.4
 #define POP     0.24
 
 vec3  g_C;
@@ -94,6 +96,13 @@ float smin(float a, float b, float k)
 {
 	float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
 	return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+// Emissive light of intensity I in a colour: the tint, burning to white
+// where it is strong, so the core reads hot and the halo reads as colour.
+vec3 Neon(vec3 tint, float I)
+{
+	return tint * I + vec3(max(I - 1.3, 0.0) * 0.45);
 }
 
 float ViewDistance(vec2 uv)
@@ -283,6 +292,7 @@ void main()
 			reach = max(reach, 2.6 * g_R);
 		if (g_style == STYLE_VOID)
 			reach = max(reach, 1.8 * g_R);
+		reach = max(reach, max(GLOW_K * g_R, u_EffectParams.w / ppu));
 		bool flare = g_style == STYLE_STAR && abs(dot(rel, upDir)) < 0.4 * g_R;
 		if (h <= 0.0 && rho > reach && !flare)
 			discard;
@@ -331,11 +341,13 @@ void main()
 		float core = thetaE * 0.45;
 		float dark = 1.0 - smoothstep(core * 0.75, core * 1.05, rho);
 		float ring = exp(-pow((rho - thetaE) / (0.14 * thetaE + 0.5 / ppu), 2.0));
+		// A bright rim hugs the dark core, so it never reads as a dull blob.
+		float rim = exp(-pow((rho - core * 1.12) / (0.12 * core + 0.6 / ppu), 2.0));
 		bg = mix(bg, vec3(0.0), dark * behind);
-		bg += tint * ring * 0.35 * lens * behind;
+		bg += Neon(tint, ring * 0.6 * lens + rim * 1.4) * behind;
 	}
 	if (popRing > 0.0)
-		bg += tint * popRing * 0.9 * behind;
+		bg += Neon(tint, popRing * 1.8) * behind;
 
 	vec3 col = bg;
 	float alpha = clamp(abs(bendPix) * 4.0, 0.0, 1.0) * behind;
@@ -414,14 +426,14 @@ void main()
 				float core = exp(-dc * dc * 3.0);
 				vec3 body = refr * mix(vec3(1.0), tint * 0.8, 0.6);
 				vec3 glowCol = mix(tint * 0.9, vec3(0.85, 0.95, 1.0), core * 0.6);
-				hitCol = body * 0.75 + glowCol * (0.3 + 1.3 * core) + (tint * 0.5 + 0.5) * fres * 1.1 + spec * 0.9;
+				hitCol = body * 0.5 + glowCol * (0.6 + 1.9 * core) + Neon(tint, fres * 1.6) + spec * 0.9;
 				// The tiny black hole at its heart: a thin dark core in a
 				// bright photon ring, small in flight, swallowing it at impact.
 				float hole = 0.06 * (1.0 + 1.5 * lens);
 				if (g_impact)
 					hole = mix(hole, 0.55, clamp(g_age / IMPLODE, 0.0, 1.0));
 				hitCol *= mix(0.08, 1.0, smoothstep(hole * 0.7, hole * 1.2, dc));
-				hitCol += vec3(0.8, 0.9, 1.0) * exp(-pow((dc - hole * 1.45) / (hole * 0.3 + 0.01), 2.0)) * 0.9;
+				hitCol += Neon(tint, exp(-pow((dc - hole * 1.45) / (hole * 0.3 + 0.01), 2.0)) * 1.8);
 			}
 			else if (g_style == STYLE_STAR)
 			{
@@ -431,7 +443,7 @@ void main()
 				float cells = smoothstep(0.35, 0.75, gran);
 				float limb = 0.45 + 0.55 * pow(ndv, 0.6);
 				vec3 hot = mix(tint * 1.2, vec3(1.0, 1.0, 1.0), 0.55);
-				hitCol = mix(tint * 0.65, hot, cells) * limb * 1.25 + vec3(1.0) * pow(ndv, 6.0) * 0.4;
+				hitCol = mix(tint * 0.8, hot, cells) * limb * 1.5 + vec3(1.0) * pow(ndv, 6.0) * 0.5;
 			}
 			else if (g_style == STYLE_JELLY)
 			{
@@ -455,7 +467,7 @@ void main()
 				}
 				arcs = min(arcs * (8.0 / float(samples)) * 0.5, 2.0);
 				vec3 body = refr * mix(vec3(1.0), tint * 0.6, 0.5);
-				hitCol = body + tint * 0.12 + tint * fres * 0.8 + spec * 0.9 + (vec3(0.8, 0.9, 1.0) + tint * 0.5) * arcs;
+				hitCol = body * 0.7 + Neon(tint, 0.45 + fres * 1.4) + spec * 0.9 + Neon(mix(tint, vec3(0.8, 0.9, 1.0), 0.5), arcs * 1.6);
 			}
 			else if (g_style == STYLE_MERCURY)
 			{
@@ -468,7 +480,7 @@ void main()
 				vec3 grad = mix(vec3(0.18, 0.18, 0.2), vec3(1.0, 1.0, 1.05), smoothstep(0.3, 0.8, sky));
 				float f = 0.7 + 0.3 * fres;
 				vec3 metal = mix(vec3(0.95), tint, 0.4);
-				hitCol = (env * 0.7 + grad * 0.75) * metal * f + spec * 2.0 + pow(max(dot(r, L), 0.0), 6.0) * 0.35;
+				hitCol = (env * 0.7 + grad * 0.75) * metal * f + spec * 2.0 + pow(max(dot(r, L), 0.0), 6.0) * 0.35 + Neon(tint, fres * 1.3);
 			}
 			else
 			{
@@ -513,9 +525,18 @@ void main()
 		// Violet event horizon and an accretion disk tilted to the flight.
 		float rC = 0.42 * Shrink();
 		float horizon = exp(-pow((dc - rC * 1.08) / 0.05, 2.0));
-		vec3 sDir = length(g_S) > 0.001 ? normalize(g_S) : vec3(0.0, 0.0, 1.0);
-		vec3 tiltAxis = normalize(cross(sDir, vec3(0.13, 0.27, 0.95)));
-		vec3 dn = normalize(sDir * 0.8 + tiltAxis * 0.6);
+		// Each shard has its own tilt, precession, spin and particles, all
+		// from its seed, so no two look alike.
+		vec3 sDir = length(g_S) > 1.0e-5 ? normalize(g_S) : vec3(0.0, 0.0, 1.0);
+		vec3 u0 = normalize(cross(sDir, abs(sDir.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
+		vec3 v0 = cross(sDir, u0);
+		float hA = hash13(vec3(g_seed * 131.0, 1.7, 2.3));
+		float hB = hash13(vec3(g_seed * 71.0, 5.1, 0.4));
+		float hC = hash13(vec3(g_seed * 29.0, 3.3, 7.9));
+		float spinDir = hC > 0.5 ? 1.0 : -1.0;
+		float prec = hA * 6.28318 + g_age * (1.2 + 1.6 * hB) * spinDir;
+		vec3 tiltAxis = cos(prec) * u0 + sin(prec) * v0;
+		vec3 dn = normalize(sDir * 0.8 + tiltAxis * mix(0.35, 1.1, hB));
 		float denom = dot(rd, dn);
 		float disk = 0.0;
 		if (abs(denom) > 1.0e-3)
@@ -528,7 +549,7 @@ void main()
 			{
 				vec3 e1 = normalize(cross(dn, tiltAxis));
 				vec3 e2 = cross(dn, e1);
-				float a = atan(dot(pp, e2), dot(pp, e1));
+				float a = atan(dot(pp, e2), dot(pp, e1)) * spinDir + hA * 6.28318;
 				// Particles on a spiral, faster near the core, drifting in.
 				float lr = log(r);
 				float spin = g_age * 3.0 * pow(r, -1.5);
@@ -540,11 +561,11 @@ void main()
 				float dots = exp(-dot(fr, fr) * 40.0) * step(0.35, hp);
 				float swirl = 0.5 + 0.5 * sin(a * 2.0 - lr * 9.0 + g_age * 6.0);
 				float rad = smoothstep(1.7, 1.1, r) * smoothstep(rC * 1.15, rC * 1.6, r);
-				disk = (dots * 1.3 + swirl * 0.35) * rad;
+				disk = (dots * 2.6 + swirl * 0.6) * rad;
 			}
 		}
 		vec3 violet = tint;
-		vec3 add = violet * horizon * 1.4 + mix(violet, vec3(1.0, 0.8, 1.0), 0.4) * disk;
+		vec3 add = Neon(violet, horizon * 2.6) + Neon(mix(violet, vec3(1.0, 0.8, 1.0), 0.3), disk);
 		col = mix(col, vec3(0.0), cover * behind);
 		col += add * behind;
 		alpha = max(alpha, max(cover, clamp(max(horizon, disk) * 1.5, 0.0, 1.0)) * behind);
@@ -554,12 +575,37 @@ void main()
 	col = mix(col, hitCol, cover);
 	alpha = max(alpha, cover);
 
+	// The neon glow every style shares: a white-hot centre and a halo in
+	// the tint, never smaller than a few pixels so a far bolt still reads.
+	if (visible)
+	{
+		float gR = max(GLOW_K * g_R, u_EffectParams.w / ppu);
+		float I = 1.5 / (1.0 + pow(rho / (0.28 * gR), 2.0)) * (1.0 - smoothstep(0.45 * gR, gR, rho));
+		I += 1.0 * exp(-pow(rho / (0.16 * gR), 2.0));
+		if (g_style == STYLE_VOID)
+			I *= smoothstep(0.42 * Shrink() * 0.95, 0.42 * Shrink() * 1.3, dc);   // the core stays black
+		if (g_style == STYLE_GOO)
+			I *= smoothstep(0.08, 0.14, dc);
+		vec3 glowTint = tint;
+		if (g_style == STYLE_MERCURY)
+		{
+			// A cool sheen, whatever the team tint, or it turns warm over the scene.
+			I *= 0.8;
+			glowTint = tint * vec3(0.55, 0.8, 1.0);
+		}
+		if (g_impact)
+			I *= 1.0 - clamp(g_age / IMPLODE, 0.0, 1.0) * 0.6;
+		I *= mix(1.0, 0.5, cover);
+		col += Neon(glowTint, I) * behind;
+		alpha = max(alpha, clamp(I * 3.0, 0.0, 1.0) * behind);
+	}
+
 	// The impact flash, at the start of the pop.
 	if (g_impact && g_age > IMPLODE * 0.6)
 	{
 		float k = clamp((g_age - IMPLODE * 0.6) / 0.08, 0.0, 1.0);
 		float flash = (1.0 - k) * exp(-dc * dc * 1.2) * smoothstep(0.0, 0.2, k + 0.2);
-		col += mix(tint, vec3(1.0), 0.5) * flash * 1.2 * behind;
+		col += Neon(mix(tint, vec3(1.0), 0.3), flash * 2.4) * behind;
 		alpha = max(alpha, clamp(flash, 0.0, 1.0) * behind);
 	}
 

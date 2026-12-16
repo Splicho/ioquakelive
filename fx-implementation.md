@@ -403,6 +403,15 @@ cvar (0 off by default, 1 on, 2 demos only):
   bolt (lensing at theta - thetaE^2/theta). The bend is depth-gated: a pixel
   whose scene depth is in front of the bolt is never moved or sampled, so a
   player in front is never hidden or smeared.
+- Every style shares a neon emissive layer (`Neon()` in plasma_fp.glsl):
+  a white-hot centre and a halo in the tint out to GLOW_K (3.4) radii, and
+  never smaller than 1.8% of the view height on screen, so a far bolt reads
+  at least as well as the classic sprite. The pass runs after the tone map,
+  so the halo is the bloom: it does not depend on r_hdr. The void keeps its
+  core black inside a neon rim, and its disk's tilt, precession, spin and
+  particles come from the bolt's seed. The flight direction always reaches
+  the renderer (a stretch of at least 0.002). Mercury's beads glow through
+  a second, additive stage in plasmaFx/bead.
 - `R_ScenePassWanted` asks for the render target when `r_plasma` is on and
   cg_plasmaStyle >= 3, so a config with r_enablePostProcess 0 still gets the
   pass after a vid_restart (the cgame prints a hint once).

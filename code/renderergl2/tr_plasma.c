@@ -289,6 +289,8 @@ static float RB_PlasmaExtent(const plasmaBolt_t* bolt, float lensScale) {
     if (bolt->impact) {
         extent = MAX(extent, r * 6.5f);
     }
+    // The neon glow (GLOW_K in plasma_fp.glsl).
+    extent = MAX(extent, r * 3.4f);
     if (lens > 0.0f) {
         extent = MAX(extent, 5.0f * lens * r);
     }
@@ -364,7 +366,7 @@ void RB_PlasmaBolts(FBO_t* fbo, ivec4_t box) {
     vec4_t infos[MAX_PLASMABOLTS];
     vec4_t viewInfo, rect, params;
     vec3_t left, up;
-    float tanX, tanY, lensScale, maxPixels;
+    float tanX, tanY, lensScale, maxPixels, glowPixels;
     qboolean timing, full;
     int i, drawn, pixels;
 
@@ -398,6 +400,8 @@ void RB_PlasmaBolts(FBO_t* fbo, ivec4_t box) {
 
     // A bend never moves a pixel further than this.
     maxPixels = 0.025f * box[3];
+    // Far bolts keep a glow at least this big (radius), so they stay readable.
+    glowPixels = MAX(8.0f, 0.018f * box[3]);
 
     drawn = 0;
     pixels = 0;
@@ -412,6 +416,8 @@ void RB_PlasmaBolts(FBO_t* fbo, ivec4_t box) {
             continue;
         }
         extent = RB_PlasmaExtent(bolt, full || bolt->impact ? lensScale : 0.0f);
+        // The glow never shrinks below glowPixels on screen.
+        extent = MAX(extent, glowPixels * 2.0f * tanY * depth / box[3]);
         if (!RB_PlasmaBox(bolt, depth, extent, tanX, tanY, box, draws[drawn].box)) {
             continue;
         }
@@ -453,7 +459,7 @@ void RB_PlasmaBolts(FBO_t* fbo, ivec4_t box) {
         VectorSet4(rect,
                    box[0] / (float)fbo->width, box[1] / (float)fbo->height,
                    fbo->width / (float)box[2], fbo->height / (float)box[3]);
-        VectorSet4(params, full ? 1.0f : 0.0f, maxPixels, (float)box[3], 0.0f);
+        VectorSet4(params, full ? 1.0f : 0.0f, maxPixels, (float)box[3], glowPixels);
 
         FBO_Bind(fbo);
         qglViewport(0, 0, fbo->width, fbo->height);

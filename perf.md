@@ -164,6 +164,59 @@ noise:
   of that run were swamped by other agents, so it gives no reliable
   whole-frame figure.
 
+## Round 2: neon glow (2026-12-16)
+
+Round 2 changes:
+
+- Every style got an emissive neon core and halo, out to 3.4 radii and at
+  least 1.8% of the view height.
+- The void's disk varies per bolt.
+- Mercury's beads glow.
+
+The bigger halo doubles the pixels the pass touches (stress: about 0.8
+Mpix, against 0.4 before). Same machine, scenes and method as above, new
+build only (the base build did not change), median of 3 runs. The other
+agents were running again.
+
+**Pass GPU time, avg / p99 (ms)**
+
+| scene / preset | goo (3) | star (4) | jelly (5) | mercury (6) | void (7) |
+|---|---|---|---|---|---|
+| typical live | 0.07 / 0.45 | 0.07 / 0.39 | 0.04 / 0.29 | 0.02 / 0.22 | 0.05 / 0.29 |
+| typical video | 0.03 / 0.28 | 0.08 / 0.37 | 0.04 / 0.28 | 0.02 / 0.22 | 0.05 / 0.31 |
+| stress live | 0.04 / 0.08 | 0.14 / 0.24 | 0.05 / 0.10 | 0.01 / 0.07 | 0.09 / 0.17 |
+| stress video | 0.07 / 0.14 | 0.16 / 0.25 | 0.06 / 0.10 | 0.03 / 0.09 | 0.10 / 0.18 |
+| synthetic 30 live | 0.03 / 0.07 | 0.22 / 0.31 | 0.03 / 0.07 | 0.02 / 0.05 | 0.06 / 0.11 |
+| synthetic 30 video | 0.06 / 0.13 | 0.24 / 0.35 | 0.05 / 0.07 | 0.03 / 0.15 | 0.07 / 0.21 |
+
+- Still under 0.5 ms avg and 1.5 ms p99 everywhere.
+- The figures for the early-out styles are no higher than in round 1. The
+  timer's noise is larger than the halo's cost.
+- The void rose from 0.05 to 0.09–0.10 ms in stress: its glowing disk now
+  covers more pixels.
+
+**Whole frame, stress against calm, live, one launch (ms)**
+
+| style | stress avg / p99 / worst 1% | calm avg | added by plasma | round 1 |
+|---|---|---|---|---|
+| goo 3 | 4.93 / 5.57 / 5.61 | 4.09 | +0.84 | +0.93 |
+| star 4 | 5.00 / 5.52 / 5.58 | 4.09 | +0.91 | +1.10 |
+| jelly 5 | 4.75 / 5.27 / 5.35 | 4.09 | +0.66 | +0.60 |
+| mercury 6 | 4.71 / 5.24 / 5.30 | 4.09 | +0.62 | +0.56 |
+| void 7 | 4.79 / 5.34 / 5.37 | 4.09 | +0.70 | +0.55 |
+
+- **Stock plasma, from round 1:** +1.30.
+- **No video run in this table:** in the video-preset run, the calm moment
+  measured slower than the stress scene, so another agent's game
+  overlapped it. That run is discarded.
+- **Flag:** the same as round 1. The pass is fine. The whole plasma
+  package in the ~24-bolt spam still adds more than 0.5 ms avg for every
+  style, but less than the classic plasma.
+- **Cheaper options:** as above (`r_plasmaQuality 0`, `cg_plasmaTrail 0`,
+  `cg_plasmaLight 0`).
+
+The raw logs are in `perf_r2/` in the evidence tar.
+
 ## Reproducing
 
 The scripts are in the evidence tar (`fx47-run/`):

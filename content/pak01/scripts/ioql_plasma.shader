@@ -28,12 +28,22 @@ plasmaFx/dark
 }
 
 // A drop of liquid metal.
+// The sprite is twice the bead: a cool neon glow fills it, and the metal
+// ball sits in its middle half (tcMod), so the bead still reads as metal
+// but glows like the other styles, in one draw.
 plasmaFx/bead
 {
 	nopicmip
 	entityMergable
 	{
+		clampmap gfx/plasma/glow.png
+		blendFunc GL_SRC_ALPHA GL_ONE
+		rgbGen const ( 0.45 0.7 1.0 )
+		alphaGen vertex
+	}
+	{
 		clampmap gfx/plasma/bead.png
+		tcMod transform 2 0 0 2 -0.5 -0.5
 		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
 		rgbGen vertex
 		alphaGen vertex
