@@ -957,6 +957,7 @@ static void CG_Missile(centity_t* cent) {
     }
 
     CG_AddRefEntityWithPowerups(&ent, s1, TEAM_FREE);
+    CG_WeaponFxMissile(cent, &ent);
 }
 
 static void CG_Grapple(centity_t* cent) {

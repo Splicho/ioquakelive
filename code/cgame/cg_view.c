@@ -1251,6 +1251,9 @@ void CG_DrawActiveFrame(int serverTime, stereoFrame_t stereoView, qboolean demoP
         CG_EventFxProfileFrame();
     }
     CG_AddViewWeapon(&cg.predictedPlayerState);
+    if (!cg.hyperspace) {
+        CG_WeaponFxFrame();
+    }
 
     cg.weaponPrimaryQueued = CG_QueuedPrimaryWeapon();
 

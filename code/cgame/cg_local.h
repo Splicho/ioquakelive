@@ -2384,6 +2384,21 @@ void CG_LightFxStats_f(void);
 qboolean CG_SphereInView(const vec3_t origin, float radius);
 qboolean CG_LightFxAmbient(const vec3_t origin, float radius, float r, float g, float b);
 
+// cg_weaponfx.c
+void CG_WeaponFxInit(void);
+void CG_WeaponFxFrame(void);
+void CG_WeaponFxPlayerWeapon(centity_t* cent, playerState_t* ps, int weapon, const refEntity_t* gun,
+                             const refEntity_t* barrel, float spin);
+void CG_WeaponFxMissile(centity_t* cent, const refEntity_t* ent);
+void CG_WeaponFxImpact(int weapon, const vec3_t origin, const vec3_t dir, int soundType);
+void CG_WeaponFxGrenadeBounce(const entityState_t* es);
+void CG_WeaponFxShotgun(const entityState_t* es);
+void CG_WeaponFxBullet(int source, const vec3_t end);
+void CG_WeaponFxFragment(const localEntity_t* le);
+void CG_WeaponFxTest_f(void);
+void CG_WeaponFxProfile_f(void);
+void CG_WeaponFxShutdown(void);
+
 // cg_eventfx.c
 qboolean CG_EventFxTeleport(int clientNum, const vec3_t origin, qboolean out);
 qboolean CG_EventFxJumpPad(centity_t* cent);

@@ -1591,6 +1591,9 @@ void CG_AddPlayerWeapon(refEntity_t* parent, playerState_t* ps, centity_t* cent,
 
     // smoke out of the gun's openings after it fired
     CG_MuzzleSmoke(cent, &gun, weapon->barrelModel ? &barrel : NULL, weaponNum, ps != NULL);
+    // Weapon effects (cg_weaponfx.c): blade discs, heat, spin glow.
+    CG_WeaponFxPlayerWeapon(cent, ps, weaponNum, &gun, weapon->barrelModel ? &barrel : NULL,
+                            weapon->barrelModel ? angles[ROLL] : 0.0f);
 
     if (weapon->ammoModel && !cent->pe.lightningFiring && weaponNum == WP_GRAPPLING_HOOK) {
         memset(&barrel, 0, sizeof(barrel));
@@ -2252,6 +2255,7 @@ void CG_MissileHitWall(int weapon, int clientNum, vec3_t origin, vec3_t dir, imp
             CG_EventFxImpact(weapon, clientNum, origin, dir, (qboolean)(soundType == IMPACTSOUND_METAL),
                              haveColor ? railColor : NULL);
         }
+        CG_WeaponFxImpact(weapon, origin, dir, soundType);
     }
 
     if (weapon >= 0 && weapon < WP_MAX_NUM_WEAPONS_ALL_PROTOCOLS &&
@@ -2609,6 +2613,7 @@ void CG_ShotgunFire(entityState_t* es) {
     int contents;
 
     CG_ShotgunPattern(es->pos.trBase, es->origin2, es->eventParm, es->otherEntityNum);
+    CG_WeaponFxShotgun(es);
     // the muzzle smoke of cg_muzzleSmoke stands for the classic puff
     if (cg_smoke_SG.integer && !CG_MuzzleSmokeActive()) {
         contents = CG_PointContents(es->pos.trBase, 0);
@@ -2797,6 +2802,8 @@ void CG_Bullet(vec3_t end, int sourceEntityNum, vec3_t normal, qboolean flesh, i
             }
         }
     }
+
+    CG_WeaponFxBullet(sourceEntityNum, end);
 
     if (fleshEntityNum != ENTITYNUM_WORLD) {
         if (fleshEntityNum != cg.snap->ps.clientNum) {
