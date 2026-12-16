@@ -1275,6 +1275,21 @@ static qboolean EC_HullOk(int b) {
             }
         }
         ec_hullOk[b] = ok ? 1 : 2;
+        if (!ok && (r_edgeChipDebug->integer & 1)) {
+            const ecSide_t* s0 = &ec.bsides[ec.brushFirstSide[b]];
+            vec3_t mins, maxs;
+            int i;
+            ClearBounds(mins, maxs);
+            for (i = 0; i < ec.brushes[b].numSides; i++) {
+                if (!s0[i].numPts)
+                    continue;
+                AddPointToBounds(s0[i].mins, mins, maxs);
+                AddPointToBounds(s0[i].maxs, mins, maxs);
+            }
+            ri.Printf(PRINT_ALL, "edgechip: no hull in brush %d (%s) %.0f %.0f %.0f .. %.0f %.0f %.0f\n", b,
+                      (look & EC_LOOK_SKY) ? "sky" : (look & EC_LOOK_CLEAR) ? "see-through" : "nodraw, exposed", mins[0], mins[1], mins[2], maxs[0],
+                      maxs[1], maxs[2]);
+        }
     }
     return ec_hullOk[b] == 1;
 }
