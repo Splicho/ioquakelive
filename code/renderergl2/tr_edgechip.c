@@ -79,7 +79,7 @@ void R_EdgeChipInit(void) {
     r_edgeChipProfile = ri.Cvar_Get("r_edgeChipProfile", "0", CVAR_TEMP);
     ri.Cvar_SetDescription(r_edgeChipProfile, "Measuring aid: prints the GPU time, back end CPU time and frame interval of the next N frames (best, median, worst), then goes back to 0.");
     r_edgeChipDebug = ri.Cvar_Get("r_edgeChipDebug", "0", CVAR_TEMP | CVAR_LATCH);
-    ri.Cvar_SetDescription(r_edgeChipDebug, "Checking aid (bits, needs vid_restart): 1 prints the load times, every stretch held back (a face covered by another brush or not drawn) and every cut left whole, and writes edgechip/<map>_leaks<pass>.txt, 4 checks the seal without dropping a stretch, 8 leaves the stretches near r_edgeChipDebugPoint plain, 2 writes edgechip/<map>_cams.txt, camera views of the chipped edges, and keeps what edgechip_sweep needs.");
+    ri.Cvar_SetDescription(r_edgeChipDebug, "Checking aid (bits, needs vid_restart): 1 prints the load times, every stretch held back (a face covered by another brush or not drawn) and every cut left whole, and writes edgechip/<map>_leaks<pass>.txt, 4 checks the seal without dropping a stretch, 8 leaves the stretches near r_edgeChipDebugPoint plain, 16 audits every chip, net and hull triangle (texture stretched, outside every brush, in a brush that cannot hide it: sky, see-through) and prints the counts, 32 builds the inner hulls as before FX-58 (to check the audit finds them), 2 writes edgechip/<map>_cams.txt, camera views of the chipped edges, and keeps what edgechip_sweep needs.");
     r_edgeChipVerify = ri.Cvar_Get("r_edgeChipVerify", "0", CVAR_ARCHIVE | CVAR_LATCH);
     ri.Cvar_SetDescription(r_edgeChipVerify, "r_edgeChip: at load, prove every chip sealed (no open edge the plain map did not have) and leave plain the stretches that are not; slower to load. 0 off (the inner hulls and safety nets stand behind the chips), 1 on. Needs vid_restart.");
     r_edgeChipSafety = ri.Cvar_Get("r_edgeChipSafety", "1", CVAR_ARCHIVE | CVAR_LATCH);
@@ -456,6 +456,7 @@ typedef struct {
     int numFaceIndexes;  // the cut faces; the chamfers follow
     int* safe[2];        // safety nets (sunk face, V): outside the sealing proof
     int numSafe[2], maxSafe[2];
+    int hullFrom;  // safe[1] from here on: inner hulls (before: the Vs)
     int* hash;
     int hashSize;
     int* next;
@@ -1349,7 +1350,7 @@ static void EC_MarkHulls(void) {
             if (first < 0 || !ec.brushSolid[b])
                 continue;
             brush = &ec.brushes[b];
-            if (!EC_HullOk(b)) {
+            if (!(r_edgeChipDebug->integer & 32) && !EC_HullOk(b)) {
                 // no hull here: a stretch of this brush, or one on its plane, would show what is behind it
                 if (b == ec.bsides[E->side[0]].brush || b == ec.bsides[E->side[1]].brush) {
                     numSky += !ec.edges[e].dropped;
@@ -3042,9 +3043,16 @@ static void EC_HullTri(int surfNum, const vec3_t a, const vec3_t b2, const vec3_
     CrossProduct(e1, e2, ccw);
     if (DotProduct(ccw, ccw) < 1e-8f)
         return;
-    EC_HullSample(surfNum, a, facing, pivot, &v[0]);
-    EC_HullSample(surfNum, b2, facing, pivot, &v[1]);
-    EC_HullSample(surfNum, c, facing, pivot, &v[2]);
+    if (r_edgeChipDebug->integer & 32) {
+        // checking aid: the hulls as they were before FX-58 (projected straight), for the audit to find
+        EC_SampleSurface(surfNum, a, &v[0]);
+        EC_SampleSurface(surfNum, b2, &v[1]);
+        EC_SampleSurface(surfNum, c, &v[2]);
+    } else {
+        EC_HullSample(surfNum, a, facing, pivot, &v[0]);
+        EC_HullSample(surfNum, b2, facing, pivot, &v[1]);
+        EC_HullSample(surfNum, c, facing, pivot, &v[2]);
+    }
     for (k = 0; k < 3; k++) {
         v[k].lm[0] = lm[0];
         v[k].lm[1] = lm[1];
@@ -5574,8 +5582,179 @@ static void EC_SafetyNets(void) {
         if (!ec.edges[e].dropped && ec.edges[e].stripSurf >= 0)
             EC_StripBackstop(&ec.edges[e], ec.edges[e].stripSurf);
     }
+    for (s = 0; s < ec.w->numsurfaces; s++)
+        ec.builds[s].hullFrom = ec.builds[s].numSafe[1];
     EC_BuildHulls();
     ec_safety = 0;
+}
+
+/*
+The audit (r_edgeChipDebug 16), at load, over every triangle the chips
+added or rebuilt (cut faces, chamfers, sunk faces, Vs, inner hulls):
+- uv: its texture mapping stretched or squeezed more than 3 times against
+  its surface's own (or degenerate): a smear, the streaks of FX-58;
+- outside: its centre in no solid brush (0.1 unit tolerance): it stands in
+  open space, past the brush it came from;
+- unhidden (all but the cut faces): its centre only in brushes that cannot
+  hide it (a sky side, see-through sides, nodraw sides open to the map), so
+  it covers the sky or shows through.
+One line per map ("edgechip audit: ..."), the first few of each with where.
+r_edgeChipDebug 32 builds the hulls as they were before FX-58, to check the
+audit still finds them.
+*/
+#define EC_AUDIT_KINDS 5
+#define EC_AUDIT_STRETCH 3.0f
+static const char* const ec_auditKind[EC_AUDIT_KINDS] = {"face", "chamfer", "sunk face", "V", "hull"};
+
+// the texture's scale along the triangle's plane: largest and smallest st change per world unit
+static qboolean EC_StScale(const float* p0, const float* p1, const float* p2, const float* t0, const float* t1, const float* t2, float* smax, float* smin) {
+    vec3_t e1, e2, n, u, v;
+    float x1, x2, y2, cx[2], cy[2], a, b, c, tr, det, disc;
+    int k;
+
+    VectorSubtract(p1, p0, e1);
+    VectorSubtract(p2, p0, e2);
+    CrossProduct(e1, e2, n);
+    x1 = VectorLength(e1);
+    if (x1 < 1e-3f || VectorLength(n) < 1e-3f)
+        return qfalse;
+    VectorScale(e1, 1.0f / x1, u);
+    CrossProduct(n, u, v);
+    VectorNormalize(v);
+    x2 = DotProduct(e2, u);
+    y2 = DotProduct(e2, v);
+    if (fabs(y2) < 1e-3f)
+        return qfalse;
+    for (k = 0; k < 2; k++) {
+        float d1 = t1[k] - t0[k], d2 = t2[k] - t0[k];
+        cx[k] = d1 / x1;
+        cy[k] = (d2 - d1 * x2 / x1) / y2;
+    }
+    // singular values of [cx cy]
+    a = cx[0] * cx[0] + cx[1] * cx[1];
+    b = cx[0] * cy[0] + cx[1] * cy[1];
+    c = cy[0] * cy[0] + cy[1] * cy[1];
+    tr = a + c;
+    det = a * c - b * b;
+    disc = tr * tr * 0.25f - det;
+    disc = sqrt(MAX(disc, 0.0f));
+    *smax = sqrt(MAX(tr * 0.5f + disc, 0.0f));
+    *smin = sqrt(MAX(tr * 0.5f - disc, 0.0f));
+    return qtrue;
+}
+
+// is p inside a solid brush (tol: how far out of its planes still counts); *hides: one of them can hide geometry
+static qboolean EC_AuditInside(const vec3_t p, float tol, qboolean* hides) {
+    vec3_t mins, maxs;
+    int k, j, in = 0;
+
+    *hides = qfalse;
+    VectorSet(mins, p[0] - 0.5f, p[1] - 0.5f, p[2] - 0.5f);
+    VectorSet(maxs, p[0] + 0.5f, p[1] + 0.5f, p[2] + 0.5f);
+    EC_BrushesInBox(mins, maxs);
+    for (k = 0; k < ecf.numBrushes; k++) {
+        int b = ecf.brush[k];
+        const dbrush_t* brush = &ec.brushes[b];
+        for (j = 0; j < brush->numSides; j++) {
+            const cplane_t* pl = &ec.w->planes[ec.sides[brush->firstSide + j].planeNum];
+            if (DotProduct(p, pl->normal) - pl->dist > tol)
+                break;
+        }
+        if (j < brush->numSides)
+            continue;
+        in = 1;
+        if (EC_HullOk(b)) {
+            *hides = qtrue;
+            break;
+        }
+    }
+    return in;
+}
+
+static void EC_Audit(void) {
+    int bad[3][EC_AUDIT_KINDS], checked = 0, printed = 0, s, kind, i, k;
+    const char* const what[3] = {"uv", "outside", "unhidden"};
+
+    if (!ec_hullOk) {
+        ri.Printf(PRINT_WARNING, "edgechip audit: skipped (out of memory)\n");
+        return;
+    }
+    EC_BuildBrushGrid();
+    Com_Memset(bad, 0, sizeof(bad));
+    for (s = 0; s < ec.w->numsurfaces; s++) {
+        const ecBuild_t* b = &ec.builds[s];
+        const srfBspSurface_t* cv = (const srfBspSurface_t*)ec.w->surfaces[s].data;
+        float srcMax = 0.0f, srcMin = 0.0f, bestArea = -1.0f;
+
+        if (!b->numIndexes)
+            continue;
+        // the surface's own mapping, from its biggest triangle
+        for (i = 0; i + 2 < cv->numIndexes; i += 3) {
+            const srfVert_t* v0 = &cv->verts[cv->indexes[i]];
+            const srfVert_t* v1 = &cv->verts[cv->indexes[i + 1]];
+            const srfVert_t* v2 = &cv->verts[cv->indexes[i + 2]];
+            float area = EC_TriArea2(v0->xyz, v1->xyz, v2->xyz), smax, smin;
+            if (area > bestArea && EC_StScale(v0->xyz, v1->xyz, v2->xyz, v0->st, v1->st, v2->st, &smax, &smin)) {
+                bestArea = area;
+                srcMax = smax;
+                srcMin = smin;
+            }
+        }
+        for (kind = 0; kind < EC_AUDIT_KINDS; kind++) {
+            const int* idx;
+            int from, to;
+
+            switch (kind) {
+            case 0: idx = b->indexes; from = 0; to = b->numFaceIndexes; break;
+            case 1: idx = b->indexes; from = b->numFaceIndexes; to = b->numIndexes; break;
+            case 2: idx = b->safe[0]; from = 0; to = b->numSafe[0]; break;
+            case 3: idx = b->safe[1]; from = 0; to = b->hullFrom; break;
+            default: idx = b->safe[1]; from = b->hullFrom; to = b->numSafe[1]; break;
+            }
+            for (i = from; i + 2 < to; i += 3) {
+                const srfVert_t* v[3] = {&b->verts[idx[i]], &b->verts[idx[i + 1]], &b->verts[idx[i + 2]]};
+                vec3_t c;
+                float smax, smin;
+                int flags = 0;
+                qboolean hides;
+
+                checked++;
+                VectorClear(c);
+                for (k = 0; k < 3; k++)
+                    VectorMA(c, 1.0f / 3.0f, v[k]->xyz, c);
+                // slivers (under a square unit) carry no visible texture
+                if (srcMax > 0.0f && EC_TriArea2(v[0]->xyz, v[1]->xyz, v[2]->xyz) >= 4.0f) {
+                    if (!EC_StScale(v[0]->xyz, v[1]->xyz, v[2]->xyz, v[0]->st, v[1]->st, v[2]->st, &smax, &smin) ||
+                        smax > srcMax * EC_AUDIT_STRETCH || smin * EC_AUDIT_STRETCH < srcMin)
+                        flags |= 1;
+                }
+                if (!EC_AuditInside(c, 0.1f, &hides))
+                    flags |= 2;
+                else if (kind && !hides)
+                    flags |= 4;
+                for (k = 0; k < 3; k++) {
+                    if (!(flags & (1 << k)))
+                        continue;
+                    bad[k][kind]++;
+                    if (printed < 24) {
+                        printed++;
+                        ri.Printf(PRINT_ALL, "edgechip audit: %s %s triangle of surface %d (%s) at %.1f %.1f %.1f\n", what[k], ec_auditKind[kind], s,
+                                  ec.w->surfaces[s].shader->name, c[0], c[1], c[2]);
+                    }
+                }
+            }
+        }
+    }
+    EC_FreeBrushGrid();
+    ri.Printf(PRINT_ALL, "edgechip audit: %s: %d triangles checked; uv %d, outside %d, unhidden %d", ec.w->baseName, checked,
+              bad[0][0] + bad[0][1] + bad[0][2] + bad[0][3] + bad[0][4], bad[1][0] + bad[1][1] + bad[1][2] + bad[1][3] + bad[1][4],
+              bad[2][0] + bad[2][1] + bad[2][2] + bad[2][3] + bad[2][4]);
+    for (k = 0; k < 3; k++) {
+        ri.Printf(PRINT_ALL, " | %s", what[k]);
+        for (kind = 0; kind < EC_AUDIT_KINDS; kind++)
+            ri.Printf(PRINT_ALL, " %s %d", ec_auditKind[kind], bad[k][kind]);
+    }
+    ri.Printf(PRINT_ALL, "\n");
 }
 
 /* r_effectsStatus: surfaces of the loaded map that got chipped edges */
@@ -5790,6 +5969,8 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
     EC_FREE(ec_surfStats);
     tSafety = ri.Milliseconds();
     EC_SafetyNets();
+    if (r_edgeChipDebug->integer & 16)
+        EC_Audit();
 
     EC_FREE(ec_hullInset);
     EC_FREE(ec_hullSurf);

@@ -1240,6 +1240,35 @@ Found in the EV-02 showcase (cine preset v5, 2560x1440). Evidence, stills and pe
   dark. The cine preset should set 1500.
 - **Gauntlet styles on bodies**: see `cg_gauntletWorldScale` above.
 
+## FX-58: edge chips over the sky, and the audit that catches it
+
+Bug (live, CA, `r_edgeChip 1`): large streaked or smeared patches where the sky should be. Cause: the FX-43 inner
+hulls (`r_edgeChipSafety 1`) were built in every solid brush near a chipped stretch, sky brushes included. The sky is
+drawn at infinity, so nothing at a sky side hides what is inside the brush: the hull, 0.25 units in, covered the
+sky, drawn with a neighbouring wall's surface whose texture was projected straight onto hull sides across its
+plane (one texel row smeared along them: the streaks).
+
+Fix (`tr_edgechip.c`, `EC_BrushLook`/`EC_HullOk`): a brush gets a hull only when its sides hide it (no sky side,
+nothing seen through: blended, alpha tested, portal, translucent; a brush of nodraw sides only when none of its
+sides is open to the map). A stretch on a brush that cannot hold a hull, or on one of its planes, stays plain.
+Hull sides are textured after turning them onto their surface's plane (`EC_HullSample`), so their mapping is never
+degenerate.
+
+**Audit** (`r_edgeChipDebug 16`, latched, load time): every triangle the chips added or rebuilt (cut faces,
+chamfers, sunk faces, Vs, hulls) is checked for
+- `uv`: texture scale stretched or squeezed more than 3x against its surface's own, or degenerate;
+- `outside`: its centre in no solid brush (0.1 unit tolerance), i.e. past the brush it came from;
+- `unhidden` (all but cut faces): its centre only in brushes that cannot hide it (sky, see-through, exposed nodraw).
+
+It prints `edgechip audit: <map>: N triangles checked; uv U, outside O, unhidden H | ...` (per kind), plus the
+first 24 offenders with their position and shader. `r_edgeChipDebug 48` (16 + 32) builds the hulls as before
+FX-58, so the audit can be checked to still find them. Regression run over Quake Live's CA and duel pools:
+
+    python3 /mnt/4TB/ioquakelive-videos/tools/edgechip_audit.py --game <game dir> --home <home> --out <dir>/after.json
+    python3 /mnt/4TB/ioquakelive-videos/tools/edgechip_audit.py ... --debug 48 --out <dir>/before.json
+
+A good build reports 0 `unhidden` and 0 `outside` on every map. Results and stills: `/mnt/500ssd/ioquakelive/work/FX-58/`.
+
 ## 11. Debugging
 
 ### Cvars / commands
