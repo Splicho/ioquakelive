@@ -1290,12 +1290,36 @@ static float WFX_HeatUp(int weapon) {
         case WP_GAUNTLET:
             return 1400.0f;
         case WP_CHAINGUN:
-            return 2600.0f;
+            return 6000.0f;
         case WP_HMG:
-            return 3200.0f;
+            return 7500.0f;
         default:
-            return 4200.0f;
+            return 9000.0f;
     }
+}
+
+/* How long the stored heat takes to bleed off when the weapon stops: metal
+   that took long to heat cools slowly too. */
+static float WFX_HeatDown(int weapon) {
+    return weapon == WP_GAUNTLET ? 2600.0f : 5000.0f;
+}
+
+/* The visible glow of a hot barrel for a stored heat 0..1. The stored heat
+   rises fastest right after the trigger is pulled; the glow must not: a short
+   burst leaves the barrel dark, a long one brings up a dull red that deepens
+   slowly and only a sustained stream reaches orange (an S curve: nothing
+   below 0.15, smooth step to 1, eased in once more). */
+static float WFX_BarrelGlow(float h) {
+    float t = (h - 0.15f) / 0.85f;
+
+    if (t <= 0.0f) {
+        return 0.0f;
+    }
+    if (t > 1.0f) {
+        t = 1.0f;
+    }
+    t = t * t * (3.0f - 2.0f * t);
+    return t * sqrt(t);
 }
 
 static float WFX_HeatAt(const wfxEnt_t* e, int t) {
@@ -1307,7 +1331,7 @@ static float WFX_HeatAt(const wfxEnt_t* e, int t) {
     if (e->firing) {
         return 1.0f - (1.0f - e->hChange) * exp(-dt / WFX_HeatUp(e->weapon));
     }
-    return e->hChange * exp(-dt / 2600.0f);
+    return e->hChange * exp(-dt / WFX_HeatDown(e->weapon));
 }
 
 /* Follows the weapon's firing state; returns the heat now, 0..1. */
@@ -1671,7 +1695,7 @@ static void WFX_Bullets(centity_t* cent, playerState_t* ps, int weapon, const re
     if (ps) {
         firing = (qboolean)((cg.predictedPlayerState.eFlags & EF_FIRING) != 0);
     }
-    heat = WFX_UpdateHeat(e, weapon, firing);
+    heat = WFX_BarrelGlow(WFX_UpdateHeat(e, weapon, firing));
 
     // Barrel glow: the barrel model drawn hot, and a few soft glows along
     // the last inches of the barrel.
