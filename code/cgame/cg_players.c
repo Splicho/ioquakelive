@@ -1590,6 +1590,9 @@ static void CG_CarrierLight(const centity_t* cent, float r, float g, float b) {
     if (r_dynamicLight.integer == 2 && cent->currentState.clientNum == cg.snap->ps.clientNum) {
         return;
     }
+    if (CG_PlayerOccluded(cent)) {
+        return; // cg_occludedFx: a hidden carrier's glow would show through walls
+    }
     trap_R_AddLightToScene(cent->lerpOrigin, 200 + (rand() & 31), r, g, b);
 }
 
@@ -1851,6 +1854,10 @@ static qboolean CG_PlayerShadow(centity_t* cent, float* shadowPlane) {
 
     if (cent->currentState.powerups & (1 << PW_INVIS)) {
         return qfalse;
+    }
+
+    if (CG_PlayerOccluded(cent)) {
+        return qfalse; // cg_occludedFx: no blob of a player the viewer cannot see
     }
 
     VectorCopy(cent->lerpOrigin, end);
@@ -2494,6 +2501,9 @@ void CG_Player(centity_t* cent) {
         renderfx |= RF_SHADOW_PLANE;
     }
     renderfx |= RF_LIGHTING_ORIGIN;
+    if (CG_PlayerOccluded(cent)) {
+        renderfx |= RF_OCCLUDED; // drawn, but casts no shadow (cg_occludedFx)
+    }
     if (cgs.gametype == GT_HARVESTER) {
         CG_PlayerTokens(cent, renderfx);
     }

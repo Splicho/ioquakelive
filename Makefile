@@ -2007,6 +2007,7 @@ Q3CGOBJ_ = \
   $(B)/$(BASEGAME)/cgame/cg_smoke.o \
   $(B)/$(BASEGAME)/cgame/cg_ambient.o \
   $(B)/$(BASEGAME)/cgame/cg_lavafx.o \
+  $(B)/$(BASEGAME)/cgame/cg_occlusion.o \
   $(B)/$(BASEGAME)/cgame/cg_players.o \
   $(B)/$(BASEGAME)/cgame/cg_playerstate.o \
   $(B)/$(BASEGAME)/cgame/cg_predict.o \

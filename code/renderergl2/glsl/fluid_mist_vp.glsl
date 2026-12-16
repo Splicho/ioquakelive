@@ -2,7 +2,13 @@
 // facing quad around each gaussian volume; the light at its centre (grid
 // and dynamic lights) is gathered here once.
 
-uniform sampler2D u_Data;   // 3 texels per puff: centre + radius, colour + density, seed, water, age
+uniform sampler2D u_Data;   // 3 texels per puff: centre + radius, colour + density, seed, water, age, look
+
+// FX-32: the dye in water (look 1): light floor, where strong light starts to roll
+// off, and how much more it can add above that
+#define WATER_FLOOR 0.7
+#define WATER_KNEE 1.0
+#define WATER_KNEE_RANGE 0.8
 
 out vec3 var_World;
 flat out vec4 var_Center;
@@ -52,7 +58,23 @@ void main()
 	bool water = d2.y > 0.5;
 	// blood mist is a fine spray: deep red, lit; dye in water is darker
 	vec3 albedo = water ? vec3(0.11, 0.014, 0.012) : vec3(0.08, 0.028, 0.026);
-	var_Color = vec4(albedo * light * d1.rgb, d1.a);
+	vec3 tint = d1.rgb;
+	if (water && d2.w > 0.5)
+	{
+		// FX-32: dye in water scatters what the water around it carries, so
+		// even in a dark pool it keeps a floor of light and reads as red
+		// instead of black; strong light (a powerup carrier swimming by)
+		// rolls off softly past 1, so it stays a dark red cloud and does not
+		// burn to orange
+		float lum = dot(light, vec3(0.2126, 0.7152, 0.0722));
+		float over = max(lum - WATER_KNEE, 0.0);
+		float knee = WATER_KNEE + over / (1.0 + over / WATER_KNEE_RANGE);
+		light *= lum > WATER_KNEE ? knee / lum : 1.0;
+		light = max(light, vec3(WATER_FLOOR));
+		albedo = vec3(0.13, 0.016, 0.013);
+		tint = max(tint, vec3(0.6));
+	}
+	var_Color = vec4(albedo * light * tint, d1.a);
 	var_Center = d0;
 	var_Info = d2;
 }

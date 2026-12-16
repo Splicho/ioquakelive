@@ -972,8 +972,8 @@ const void* RB_DrawSurfs(const void* data) {
             RB_SoftSpritesEndView();
         }
 
-        RB_WaterMask(cmd->drawSurfs, cmd->numDrawSurfs);
-
+        // the water mask for r_waterRefraction: once, it clears its own
+        // depth buffer and draws the water of this view into it
         RB_WaterMask(cmd->drawSurfs, cmd->numDrawSurfs);
 
         if (r_drawSun->integer) {
