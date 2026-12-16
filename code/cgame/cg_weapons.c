@@ -2555,6 +2555,10 @@ void CG_ShotgunFire(entityState_t* es) {
             vec3_t up;
             VectorSubtract(es->origin2, es->pos.trBase, v);
             VectorNormalize(v);
+            // v is only the shot direction here: the puff goes 32 units in front of the muzzle,
+            // as in Quake III (the import dropped these two lines and spawned it at the map origin)
+            VectorScale(v, 32, v);
+            VectorAdd(es->pos.trBase, v, v);
             VectorSet(up, 0, 0, 8);
             CG_SmokePuff(v, up, 32, 1, 1, 1, 0.33f, 900, cg.time, 0, LEF_PUFF_DONT_SCALE, cgs.media.shotgunSmokePuffShader);
         }
