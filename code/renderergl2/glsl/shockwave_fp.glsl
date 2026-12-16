@@ -140,7 +140,7 @@ void main()
 				float m = abs(2.0 * u - 1.0);
 				// As thin as a few pixels far away, never wide right at the eye.
 				float h = radius * ends * smoothstep(0.0, 0.12, tip - m) * (0.35 + 0.65 * sqrt(max(1.0 - m * m, 0.0))) *
-				          clamp(s / 400.0, 1.0, 4.0) * smoothstep(24.0, 120.0, s);
+				          clamp(s / 400.0, 1.0, 2.5) * smoothstep(24.0, 120.0, s);
 				float hp = h * scale;
 
 				// The world beside the slit is pushed aside, by most of the

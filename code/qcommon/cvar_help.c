@@ -417,10 +417,10 @@ static const cvarHelp_t cvarHelp[] = {
     {"cg_railStyle", "rail trail; 3 to 6 follow cg_railTrailTime, 3 and 6 also bend the view with r_shockwave on\n"
                      HV("1") "Beam\n"
                      HV("2") "Spiral\n"
-                     HV("3") "Hypersonic: white-hot core, shock cone, drifting condensation trail\n"
-                     HV("4") "Quantum Spiral: double helix of iridescent sparks that drift off like glowing ash\n"
-                     HV("5") "Frozen Lightning: a branching bolt that freezes, then melts from its tips inwards\n"
-                     HV("6") "Reality Tear: a thin slit splitting the view into colour channels, crystal shards at the impact"},
+                     HV("3") "Hypersonic: white-hot core, shock cone, thin condensation trail lit by the beam\n"
+                     HV("4") "Quantum Spiral: double helix in the rail's two colours, sparks born on its axis that drift off\n"
+                     HV("5") "Frozen Lightning: a thin, erratic bolt that freezes, then melts from its tips inwards\n"
+                     HV("6") "Reality Tear: a hairline slit splitting the view into colour channels, crystal shards at the impact"},
     {"cg_railTrailTime", "milliseconds rail trails last"},
     {"cg_rocketStyle", "rocket trail\n"
                        HV("1") "No plume\n"

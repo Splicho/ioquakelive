@@ -211,10 +211,10 @@ drawn by `code/cgame/cg_railstyles.c`:
 
 | Style | Name | What it does |
 | --- | --- | --- |
-| 3 | Hypersonic | white-hot core in a team-colour glow; a cone of shocked air whose tip sweeps from the muzzle to the impact in 70 ms and bends the view for 460 ms (`r_shockwave`); then a condensation trail of lit puffs (light grid at 9 points along the shot) that curl round the line as one and drift with a per-shot wind |
-| 4 | Quantum Spiral | a double helix that unrolls in 45 ms; its sparks decay and drift off like glowing ash, coloured by a thin-film (soap bubble) function over the team colour that runs through its bands as the film "thins" |
-| 5 | Frozen Lightning | a jagged trunk with branches and twigs; it flickers three times (35 ms each), freezes, holds (a quarter of the trail, at most 220 ms) and then melts from the tips inwards, each melting tip glinting |
-| 6 | Reality Tear | a thin slit along the shot: the world beside it is pushed aside and the gap shows it again split into its colour channels, with glowing edges (`r_shockwave`); it closes from both ends at 45 % of its life, leaving a fading scar; crystal shards spin off the impact surface |
+| 3 | Hypersonic | white-hot core in a team-colour glow; a cone of shocked air whose tip sweeps from the muzzle to the impact in 70 ms and bends the view for 460 ms (`r_shockwave`); then a thin condensation trail that curls round the line as one, drifts with a per-shot wind and evaporates within 0.4 to 0.55 of the trail time (at most 800 ms); its puffs are lit by the world (light grid at 9 points along the shot) and by the beam: tinted towards the rail colour and glowing with it while the beam is bright |
+| 4 | Quantum Spiral | only the rail's two colours: a core and its glow in the core colour, with a tight double helix (one strand per colour) inside the beam that unrolls in 45 ms; sparks of one colour or the other are born on the beam's axis, white-hot, add to the beam for a moment and then drift a few units out from it in random directions as they die |
+| 5 | Frozen Lightning | a thin, erratic trunk (its zigzag keeps detail down to the smallest segments) with very thin, short branches and twigs that stay close to it; it flickers three times (35 ms each), freezes, holds (a quarter of the trail, at most 220 ms) and then melts from the tips inwards, each melting tip glinting |
+| 6 | Reality Tear | a hairline slit along the shot (2 units half-width, up to 2.5 times that far away): the world beside it is pushed aside and the gap shows it again split into its colour channels, with glowing edges (`r_shockwave`); it closes from both ends at 45 % of its life, leaving a fading scar; crystal shards spin off the impact surface |
 
 - Each shot keeps only its ends, colours, birth time and a seed (from the game
   time and the impact point). Every frame it is drawn from scratch out of its

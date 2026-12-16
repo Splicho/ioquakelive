@@ -23,13 +23,13 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // Rail trail styles 3 to 6 (cg_railStyle, FX-46).
 //
 //   3 Hypersonic        a white-hot core, a cone of shocked air bending the
-//                       view along the line (r_shockwave), then a lit
-//                       condensation trail that drifts and curls
-//   4 Quantum Spiral    a double helix of sparks that decay and drift like
-//                       glowing ash, in thin-film colours over the team colour
-//   5 Frozen Lightning  a branching bolt along the shot that freezes, then
+//                       view along the line (r_shockwave), then a thin
+//                       condensation trail lit by the beam that soon evaporates
+//   4 Quantum Spiral    a double helix in the rail's two colours inside the
+//                       beam, sparks born on its axis that drift a little out
+//   5 Frozen Lightning  a thin, erratic bolt along the shot that freezes, then
 //                       melts away from its tips inwards
-//   6 Reality Tear      a thin slit where the view splits into its colour
+//   6 Reality Tear      a hairline slit where the view splits into its colour
 //                       channels (r_shockwave), glowing edges, crystal shards
 //                       at the impact
 //
@@ -520,7 +520,7 @@ static int RFX_Jag(const rfxShot_t* shot, unsigned seed, const vec3_t a, const v
 
     for (step = n; step > 1; step >>= 1) {
         // jagged, but never swinging far off the line: the shot stays readable
-        float amp = MIN(len * rough, 56.0f) * step / (float)n;
+        float amp = MIN(len * rough, 40.0f) * (float)pow(step / (float)n, 0.5f);
 
         for (i = step / 2; i < n; i += step) {
             vec3_t mid;
@@ -556,8 +556,8 @@ static void RFX_BuildBolt(rfxShot_t* shot, int variant) {
     shot->numBoltLines = 0;
     shot->boltVariant = variant;
 
-    levels = len > 1500.0f ? 6 : (len > 400.0f ? 5 : 4);
-    n = RFX_Jag(shot, seed, shot->start, shot->end, levels, 0.05f, qtrue, pts);
+    levels = len > 700.0f ? 6 : (len > 250.0f ? 5 : 4);
+    n = RFX_Jag(shot, seed, shot->start, shot->end, levels, 0.06f, qtrue, pts);
     shot->boltLines[0].first = 0;
     shot->boltLines[0].count = n;
     for (i = 0; i < n; i++) {
@@ -571,28 +571,22 @@ static void RFX_BuildBolt(rfxShot_t* shot, int variant) {
     shot->numBoltPoints = n;
     shot->numBoltLines = 1;
 
-    numBranches = 3 + (int)(len / 260.0f);
-    if (numBranches > 9) {
-        numBranches = 9;
+    numBranches = 4 + (int)(len / 200.0f);
+    if (numBranches > 12) {
+        numBranches = 12;
     }
     for (b = 0; b < numBranches && shot->numBoltLines < RFX_BOLT_LINES; b++) {
         float u = 0.08f + 0.84f * RFX_Rand(seed, b, 10);
         int root = (int)(u * (n - 1) + 0.5f);
-        float blen = len * (0.04f + 0.05f * RFX_Rand(seed, b, 11));
+        float blen = 10.0f + 22.0f * RFX_Rand(seed, b, 11);
         float rootK = shot->bolt[root].k;
         vec3_t bdir, tip;
         int first, bn, twig;
 
-        if (blen > 150.0f) {
-            blen = 150.0f;
-        }
-        if (blen < 24.0f) {
-            blen = 24.0f;
-        }
-        // forward and out, 25 to 55 degrees off the trunk
+        // forward and a little out, hugging the trunk
         VectorScale(shot->dir, 1.0f, bdir);
         {
-            float ang = (20.0f + 25.0f * RFX_Rand(seed, b, 12)) * (float)M_PI / 180.0f;
+            float ang = (14.0f + 18.0f * RFX_Rand(seed, b, 12)) * (float)M_PI / 180.0f;
             float rot = RFX_Rand(seed, b, 13) * 6.2832f;
             vec3_t across;
 
@@ -606,7 +600,7 @@ static void RFX_BuildBolt(rfxShot_t* shot, int variant) {
         if (shot->numBoltPoints + 17 > RFX_BOLT_POINTS) {
             break;
         }
-        bn = RFX_Jag(shot, seed + 31 * b, shot->bolt[root].xyz, tip, 3, 0.16f, qfalse, pts);
+        bn = RFX_Jag(shot, seed + 31 * b, shot->bolt[root].xyz, tip, 3, 0.22f, qfalse, pts);
         first = shot->numBoltPoints;
         for (i = 0; i < bn; i++) {
             rfxBoltPoint_t* p = &shot->bolt[first + i];
@@ -614,7 +608,7 @@ static void RFX_BuildBolt(rfxShot_t* shot, int variant) {
 
             VectorCopy(pts[i], p->xyz);
             p->k = MAX(rootK, 0.5f) + (1.0f - MAX(rootK, 0.5f)) * t;
-            p->width = 0.6f * (1.0f - 0.5f * t);
+            p->width = 0.3f * (1.0f - 0.6f * t);
         }
         shot->boltLines[shot->numBoltLines].first = first;
         shot->boltLines[shot->numBoltLines].count = bn;
@@ -632,10 +626,10 @@ static void RFX_BuildBolt(rfxShot_t* shot, int variant) {
                 continue;
             }
             at = first + 2 + (int)(RFX_Rand(seed, b * 7 + twig, 21) * (bn - 4));
-            tlen = blen * (0.3f + 0.25f * RFX_Rand(seed, b * 7 + twig, 22));
-            tdir[0] = bdir[0] + 0.9f * RFX_SRand(seed, b * 7 + twig, 23);
-            tdir[1] = bdir[1] + 0.9f * RFX_SRand(seed, b * 7 + twig, 24);
-            tdir[2] = bdir[2] + 0.9f * RFX_SRand(seed, b * 7 + twig, 25);
+            tlen = blen * (0.25f + 0.2f * RFX_Rand(seed, b * 7 + twig, 22));
+            tdir[0] = bdir[0] + 0.6f * RFX_SRand(seed, b * 7 + twig, 23);
+            tdir[1] = bdir[1] + 0.6f * RFX_SRand(seed, b * 7 + twig, 24);
+            tdir[2] = bdir[2] + 0.6f * RFX_SRand(seed, b * 7 + twig, 25);
             VectorNormalize(tdir);
             VectorMA(shot->bolt[at].xyz, tlen, tdir, ttip);
             tn = RFX_Jag(shot, seed + 977 * (b + 1) + twig, shot->bolt[at].xyz, ttip, 3, 0.18f, qfalse, pts);
@@ -647,7 +641,7 @@ static void RFX_BuildBolt(rfxShot_t* shot, int variant) {
 
                 VectorCopy(pts[i], p->xyz);
                 p->k = k0 + (1.0f - k0) * t;
-                p->width = 0.35f * (1.0f - 0.5f * t);
+                p->width = 0.2f * (1.0f - 0.6f * t);
             }
             shot->boltLines[shot->numBoltLines].first = tfirst;
             shot->boltLines[shot->numBoltLines].count = tn;
@@ -775,17 +769,20 @@ static void RFX_DrawHypersonic(rfxShot_t* shot, float age) {
         RFX_Line(RFX_BEAM, shot->start, shot->end, radius, c, 48.0f);
     }
 
-    // condensation: lit puffs born just behind the shock, drifting and curling
-    n = (int)(shot->length / 9.0f);
-    n = n < 8 ? 8 : (n > 220 ? 220 : n);
+    // condensation: thin wisps born just behind the shock that curl a little
+    // and evaporate long before the trail is gone.  They are lit by the
+    // world and by the beam itself: tinted by the rail colour, glowing with it
+    // while the beam is bright.
+    n = (int)(shot->length / 8.0f);
+    n = n < 8 ? 8 : (n > 240 ? 240 : n);
     for (i = 0; i < n; i++) {
         float u = (i + 0.5f + 0.4f * RFX_SRand(shot->seed, i, 1)) / n;
         float along = u * shot->length;
         float birth = 25.0f + u * HYPER_SWEEP_MS + 30.0f * RFX_Rand(shot->seed, i, 2);
-        float plife = L * (0.8f + 0.2f * RFX_Rand(shot->seed, i, 3)) - birth;
+        float plife = MIN(L * (0.4f + 0.15f * RFX_Rand(shot->seed, i, 3)), 800.0f) - birth * 0.5f;
         float a = age - birth;
-        float pf, s, theta, rho, radius, cover, lit;
-        vec3_t p, wind;
+        float pf, s, theta, rho, radius, cover, lit, glow;
+        vec3_t p, wind, tint;
         vec4_t col;
 
         if (a < 0.0f || plife <= 0.0f || a >= plife) {
@@ -797,28 +794,32 @@ static void RFX_DrawHypersonic(rfxShot_t* shot, float age) {
         // curls: neighbours share their phase, so the trail turns as one
         theta = 3.1416f * RFX_Wave(shot->seed, along / 140.0f, 1) +
                 (1.4f + 0.8f * RFX_Rand(shot->seed, i, 4)) * s * (RFX_Wave(shot->seed, along / 300.0f, 2) > 0.0f ? 1.0f : -1.0f);
-        rho = (2.0f + 11.0f * (1.0f - (float)exp(-a / 380.0f))) * (0.65f + 0.35f * RFX_Wave(shot->seed, along / 90.0f, 3));
+        rho = (1.0f + 4.5f * (1.0f - (float)exp(-a / 300.0f))) * (0.65f + 0.35f * RFX_Wave(shot->seed, along / 90.0f, 3));
         RFX_PointOnLine(shot, u, p);
         VectorMA(p, rho * (float)cos(theta), shot->side, p);
         VectorMA(p, rho * (float)sin(theta), shot->up, p);
         // a slow wind and a little rise, the same for the whole shot
-        wind[0] = 7.0f * RFX_SRand(shot->seed, 0, 5);
-        wind[1] = 7.0f * RFX_SRand(shot->seed, 0, 6);
-        wind[2] = 5.0f + 3.0f * RFX_Rand(shot->seed, 0, 7);
+        wind[0] = 6.0f * RFX_SRand(shot->seed, 0, 5);
+        wind[1] = 6.0f * RFX_SRand(shot->seed, 0, 6);
+        wind[2] = 4.0f + 3.0f * RFX_Rand(shot->seed, 0, 7);
         VectorMA(p, s, wind, p);
-        p[2] += 3.0f * RFX_Wave(shot->seed, along / 60.0f + s * 1.3f, 4) * s;
+        p[2] += 2.0f * RFX_Wave(shot->seed, along / 60.0f + s * 1.3f, 4) * s;
 
-        radius = (7.0f + 5.0f * RFX_Rand(shot->seed, i, 8)) * (0.35f + 0.65f * (1.0f - (float)exp(-a / 260.0f))) + 10.0f * s;
-        cover = 0.62f * RFX_Smooth(0.0f, 0.08f, pf) * (float)pow(1.0f - pf, 0.8f);
+        radius = (4.5f + 2.5f * RFX_Rand(shot->seed, i, 8)) * (0.45f + 0.55f * (1.0f - (float)exp(-a / 200.0f))) + 6.0f * s;
+        // evaporates: thins out from the start, gone at the end of its life
+        cover = 0.6f * RFX_Smooth(0.0f, 0.08f, pf) * (float)pow(1.0f - pf, 1.4f);
         cover *= RFX_Smooth(16.0f, 64.0f, along) * RFX_NearFade(p, 32.0f, 140.0f);
         if (cover < 0.004f) {
             continue;
         }
         lit = RFX_LightAt(shot, u) * (0.88f + 0.12f * RFX_Rand(shot->seed, i, 9));
-        // a cool white, a touch of the team colour while it is fresh
-        col[0] = lit * (0.92f + 0.08f * shot->color[0] * (1.0f - pf)) * cover;
-        col[1] = lit * (0.95f + 0.05f * shot->color[1] * (1.0f - pf)) * cover;
-        col[2] = lit * 1.0f * cover;
+        // the light the beam gives off, as bright as its glow, more for the
+        // wisps still close to it
+        glow = (1.6f * (float)exp(-age / 260.0f) + 0.35f * fade) * (1.2f - 0.08f * rho);
+        RFX_Mix3(white, shot->color, 0.45f, tint);
+        col[0] = (lit * 0.75f * tint[0] + glow * shot->color[0]) * cover;
+        col[1] = (lit * 0.75f * tint[1] + glow * shot->color[1]) * cover;
+        col[2] = (lit * 0.75f * tint[2] + glow * shot->color[2]) * cover;
         col[3] = cover;
         RFX_AddPuff(p, radius, RFX_Rand(shot->seed, i, 10) * 6.2832f + s * RFX_SRand(shot->seed, i, 11), col);
     }
@@ -832,16 +833,8 @@ static void RFX_DrawHypersonic(rfxShot_t* shot, float age) {
 ===============================================================================
 */
 
-#define SPIRAL_PITCH 84.0f
+#define SPIRAL_PITCH 60.0f
 #define SPIRAL_SWEEP_MS 45.0f
-
-// Thin-film interference: a soap-bubble colour for a film this thick (in
-// waves of red); red, green and blue go round at their own rates.
-static void RFX_ThinFilm(float thickness, vec3_t out) {
-    out[0] = 0.5f + 0.5f * (float)cos(6.2832f * thickness * 1.00f);
-    out[1] = 0.5f + 0.5f * (float)cos(6.2832f * thickness * 1.22f + 0.6f);
-    out[2] = 0.5f + 0.5f * (float)cos(6.2832f * thickness * 1.45f + 1.2f);
-}
 
 static void RFX_SpiralPoint(const rfxShot_t* shot, float along, float theta, float rho, vec3_t out) {
     VectorMA(shot->start, along, shot->dir, out);
@@ -849,100 +842,107 @@ static void RFX_SpiralPoint(const rfxShot_t* shot, float along, float theta, flo
     VectorMA(out, rho * (float)sin(theta), shot->up, out);
 }
 
+/*
+Only the rail's two colours: the core colour and the ring colour.  The beam
+carries a tight double helix of both inside it, and sparks of one colour or
+the other are born right on its axis, add to the beam for a moment, then
+drift a little way out from it in random directions and die out.
+*/
 static void RFX_DrawSpiral(rfxShot_t* shot, float age) {
     const float L = shot->life;
     float f = age / L;
     float spin = RFX_Rand(shot->seed, 0, 30) < 0.5f ? -1.0f : 1.0f;
     float phase = RFX_Rand(shot->seed, 0, 31) * 6.2832f;
     float ds, s = age / 1000.0f;
+    const float* tones[2];
     vec3_t c;
     int strand, i, n;
 
-    // a thin core in the team colour
-    VectorScale(shot->color, 0.15f + 0.85f * (float)exp(-age / 140.0f), c);
-    VectorScale(c, RFX_Clamp01(1.0f - f / 0.45f), c);
-    RFX_Line(RFX_BEAM, shot->start, shot->end, 1.8f, c, 24.0f);
+    tones[0] = shot->color;
+    tones[1] = shot->color2;
 
-    // the helix itself while it is fresh
+    // the core in the main colour
+    VectorScale(shot->color, (0.9f + 1.6f * (float)exp(-age / 180.0f)) * RFX_Clamp01(1.0f - f / 0.6f), c);
+    RFX_Line(RFX_BEAM, shot->start, shot->end, 2.2f, c, 24.0f);
+    // and a soft glow of it round the beam
+    VectorScale(shot->color, (0.22f + 0.55f * (float)exp(-age / 250.0f)) * RFX_Clamp01(1.0f - f / 0.6f), c);
+    RFX_Line(RFX_BEAM, shot->start, shot->end, 6.0f, c, 32.0f);
+
+    // the twist inside it, one strand per colour
     if (age < 0.6f * L) {
-        float g = (float)exp(-age / 300.0f) * (1.0f - age / (0.6f * L));
+        float g = (float)exp(-age / 320.0f) * (1.0f - age / (0.6f * L));
 
         for (strand = 0; strand < 2; strand++) {
             rfxPt_t pts[RFX_MAX_RIBBON];
-            int np = (int)(shot->length / 10.0f) + 2;
-            float rho = 6.0f + 6.0f * (1.0f - (float)exp(-age / 500.0f));
+            int np = (int)(shot->length / 8.0f) + 2;
+            float rho = 1.6f + 0.8f * (1.0f - (float)exp(-age / 400.0f));
 
             if (np > RFX_MAX_RIBBON) {
                 np = RFX_MAX_RIBBON;
             }
             for (i = 0; i < np; i++) {
                 float along = shot->length * i / (float)(np - 1);
-                float theta = along / SPIRAL_PITCH * 6.2832f + strand * 3.1416f + phase + spin * 0.9f * s;
-                vec3_t film;
+                float theta = along / SPIRAL_PITCH * 6.2832f + strand * 3.1416f + phase + spin * 2.0f * s;
                 float reveal = RFX_Smooth(0.0f, 1.0f, (age - along / shot->length * SPIRAL_SWEEP_MS) / 20.0f);
+                float k = g * reveal * RFX_Smooth(16.0f, 48.0f, along);
 
                 RFX_SpiralPoint(shot, along, theta, rho, pts[i].xyz);
-                RFX_ThinFilm(1.3f + along / 400.0f + 0.4f * strand, film);
-                pts[i].halfWidth = 1.7f;
-                pts[i].c[0] = (0.5f * shot->color[0] + 0.7f * film[0]) * g * reveal * RFX_Smooth(16.0f, 48.0f, along);
-                pts[i].c[1] = (0.5f * shot->color[1] + 0.7f * film[1]) * g * reveal * RFX_Smooth(16.0f, 48.0f, along);
-                pts[i].c[2] = (0.5f * shot->color[2] + 0.7f * film[2]) * g * reveal * RFX_Smooth(16.0f, 48.0f, along);
+                pts[i].halfWidth = 1.0f;
+                VectorScale(tones[strand], 1.9f * k, pts[i].c);
                 pts[i].c[3] = 1.0f;
             }
             RFX_Ribbon(RFX_BEAM, pts, np);
         }
     }
 
-    // the ash: sparks on two strands that drift off, cool and shift colour
-    ds = shot->length * 2.0f / 320.0f;
-    if (ds < 4.0f) {
-        ds = 4.0f;
+    // the sparks: born on the axis, out a few units, then gone
+    ds = shot->length / 300.0f;
+    if (ds < 3.0f) {
+        ds = 3.0f;
     }
     n = (int)(shot->length / ds);
-    for (strand = 0; strand < 2; strand++) {
-        for (i = 0; i < n; i++) {
-            int id = strand * 4096 + i;
-            float along = (i + 0.5f + 0.3f * RFX_SRand(shot->seed, id, 1)) * ds;
-            float birth = along / shot->length * SPIRAL_SWEEP_MS;
-            float plife = L * (0.7f + 0.3f * RFX_Rand(shot->seed, id, 2)) - birth;
-            float a = age - birth;
-            float pf, ps, theta, rho, size, bright, flicker;
-            vec3_t p, film, col3;
-            vec4_t col;
+    for (i = 0; i < n; i++) {
+        float along = (i + 0.5f + 0.45f * RFX_SRand(shot->seed, i, 1)) * ds;
+        float birth = along / shot->length * SPIRAL_SWEEP_MS + 0.35f * L * RFX_Rand(shot->seed, i, 12) * RFX_Rand(shot->seed, i, 13);
+        float plife = L * (0.35f + 0.4f * RFX_Rand(shot->seed, i, 2));
+        float a = age - birth;
+        float pf, ps, ang, out, size, bright, flicker, hot;
+        const float* tone = tones[RFX_Rand(shot->seed, i, 14) < 0.5f ? 0 : 1];
+        vec3_t p, col3;
+        vec4_t col;
 
-            if (a < 0.0f || plife <= 0.0f || a >= plife) {
-                continue;
-            }
-            pf = a / plife;
-            ps = a / 1000.0f;
-
-            theta = along / SPIRAL_PITCH * 6.2832f + strand * 3.1416f + phase + spin * 0.9f * ps +
-                    0.35f * RFX_SRand(shot->seed, id, 3) * ps;
-            rho = 6.0f + 10.0f * (1.0f - (float)exp(-a / 600.0f)) + 6.0f * RFX_Rand(shot->seed, id, 4) * pf;
-            RFX_SpiralPoint(shot, along, theta, rho, p);
-            // ash rises and wanders
-            p[2] += (6.0f + 10.0f * RFX_Rand(shot->seed, id, 5)) * ps * ps + 2.5f * RFX_Wave(shot->seed, along / 50.0f + ps * 2.0f, 6) * ps;
-            VectorMA(p, 4.0f * RFX_Wave(shot->seed, along / 70.0f + ps * 1.7f, 7) * ps, shot->side, p);
-
-            flicker = 0.7f + 0.3f * (float)sin(a * (0.018f + 0.02f * RFX_Rand(shot->seed, id, 8)) + 6.2832f * RFX_Rand(shot->seed, id, 9));
-            bright = 2.2f * flicker * (float)pow(1.0f - pf, 0.6f) * (1.0f + 1.2f * (float)exp(-a / 90.0f));
-            bright *= RFX_Smooth(12.0f, 40.0f, along) * RFX_NearFade(p, 24.0f, 90.0f);
-            if (bright < 0.01f) {
-                continue;
-            }
-
-            // the film thins as it cools: the colour runs through the bands
-            RFX_ThinFilm(0.6f + 1.4f * (1.0f - pf) + 0.5f * RFX_Rand(shot->seed, id, 10) + 0.15f * (float)sin(theta), film);
-            col3[0] = 0.45f * shot->color[0] + 0.75f * film[0];
-            col3[1] = 0.45f * shot->color[1] + 0.75f * film[1];
-            col3[2] = 0.45f * shot->color[2] + 0.75f * film[2];
-            size = (4.0f + 2.5f * RFX_Rand(shot->seed, id, 11)) * (1.0f - 0.45f * pf);
-            col[0] = col3[0] * bright;
-            col[1] = col3[1] * bright;
-            col[2] = col3[2] * bright;
-            col[3] = 1.0f;
-            RFX_Sprite(RFX_GLOW, p, size, 0.0f, col);
+        if (a < 0.0f || birth + plife > L) {
+            plife = L - birth;
         }
+        if (a < 0.0f || plife <= 0.0f || a >= plife) {
+            continue;
+        }
+        pf = a / plife;
+        ps = a / 1000.0f;
+
+        // a random way out from the axis, never far
+        ang = RFX_Rand(shot->seed, i, 3) * 6.2832f + 0.8f * RFX_Wave(shot->seed, ps * 2.0f + i * 0.37f, 6);
+        out = (2.0f + 7.0f * RFX_Rand(shot->seed, i, 4)) * (1.0f - (float)exp(-a / 350.0f));
+        RFX_SpiralPoint(shot, along + 6.0f * RFX_SRand(shot->seed, i, 5) * ps, ang, out, p);
+        p[2] += (2.0f + 4.0f * RFX_Rand(shot->seed, i, 7)) * ps * ps;
+
+        flicker = 0.75f + 0.25f * (float)sin(a * (0.02f + 0.02f * RFX_Rand(shot->seed, i, 8)) + 6.2832f * RFX_Rand(shot->seed, i, 9));
+        bright = 2.6f * flicker * (float)pow(1.0f - pf, 0.8f);
+        bright *= RFX_Smooth(12.0f, 40.0f, along) * RFX_NearFade(p, 24.0f, 90.0f);
+        if (bright < 0.01f) {
+            continue;
+        }
+        // white-hot as it leaves the beam, then its own colour
+        hot = (float)exp(-a / 80.0f);
+        col3[0] = tone[0] + (1.0f - tone[0]) * 0.6f * hot;
+        col3[1] = tone[1] + (1.0f - tone[1]) * 0.6f * hot;
+        col3[2] = tone[2] + (1.0f - tone[2]) * 0.6f * hot;
+        size = (3.4f + 2.4f * RFX_Rand(shot->seed, i, 11)) * (1.0f - 0.5f * pf);
+        col[0] = col3[0] * bright;
+        col[1] = col3[1] * bright;
+        col[2] = col3[2] * bright;
+        col[3] = 1.0f;
+        RFX_Sprite(RFX_GLOW, p, size, 0.0f, col);
     }
 }
 
@@ -972,8 +972,8 @@ static void RFX_BoltLine(const rfxShot_t* shot, const rfxBoltLine_t* line, float
         if (n < RFX_MAX_RIBBON) {                                               \
             VectorCopy(p, halo[n].xyz);                                         \
             VectorCopy(p, hot[n].xyz);                                          \
-            halo[n].halfWidth = 6.0f * (w);                                     \
-            hot[n].halfWidth = 1.5f * (w) + 0.5f;                               \
+            halo[n].halfWidth = 3.5f * (w);                                     \
+            hot[n].halfWidth = 0.9f * (w) + 0.25f;                               \
             VectorScale(ice, glow * RFX_NearFade(p, 24.0f, 160.0f), halo[n].c); \
             hot[n].c[0] = (0.55f + 0.45f * ice[0]) * core;                      \
             hot[n].c[1] = (0.55f + 0.45f * ice[1]) * core;                      \
@@ -1023,7 +1023,7 @@ static void RFX_BoltLine(const rfxShot_t* shot, const rfxBoltLine_t* line, float
             spark[1] = (0.6f + 0.4f * ice[1]) * core * 1.2f;
             spark[2] = (0.6f + 0.4f * ice[2]) * core * 1.2f;
             spark[3] = 1.0f;
-            RFX_Sprite(RFX_GLOW, cut, 3.0f + 2.0f * a->width, 0.0f, spark);
+            RFX_Sprite(RFX_GLOW, cut, 2.0f + 2.0f * a->width, 0.0f, spark);
         } else if (n) {
             BOLT_FLUSH();
         }
@@ -1088,7 +1088,7 @@ static void RFX_DrawFrozen(rfxShot_t* shot, float age) {
 ===============================================================================
 */
 
-#define TEAR_HALF_WIDTH 4.5f
+#define TEAR_HALF_WIDTH 2.0f
 
 // how wide the tear is at u (0 to 1 along it), as the shader works it out
 // (shockwave_fp.glsl); depth is the view distance there
@@ -1098,7 +1098,7 @@ static float RFX_TearHalfWidth(const rfxShot_t* shot, float u, float open, float
     float ends = RFX_Smooth(0.0f, 40.0f, along) * RFX_Smooth(0.0f, 24.0f, shot->length - along);
 
     return TEAR_HALF_WIDTH * open * ends * RFX_Smooth(0.0f, 0.12f, zip - m) *
-           (0.35f + 0.65f * (float)sqrt(MAX(1.0f - m * m, 0.0f))) * Com_Clamp(1.0f, 4.0f, depth / 400.0f) *
+           (0.35f + 0.65f * (float)sqrt(MAX(1.0f - m * m, 0.0f))) * Com_Clamp(1.0f, 2.5f, depth / 400.0f) *
            RFX_Smooth(24.0f, 120.0f, depth);
 }
 
@@ -1136,7 +1136,7 @@ static void RFX_DrawTear(rfxShot_t* shot, float age) {
             VectorCopy(shot->start, re.origin);
             VectorCopy(shot->end, re.oldorigin);
             re.radius = TEAR_HALF_WIDTH * open;
-            re.width = 10.0f;
+            re.width = 6.0f;
             re.shaderTexCoord[0] = 1.0f;
             re.shaderTexCoord[1] = zip;
             re.shaderRGBA[0] = (byte)(255.0f * RFX_Clamp01(0.6f * shot->color[0] + 0.25f));
@@ -1160,14 +1160,14 @@ static void RFX_DrawTear(rfxShot_t* shot, float age) {
             vis = RFX_Smooth(0.0f, 0.4f, h);
             VectorMA(mid, h, across, e1[i].xyz);
             VectorMA(mid, -h, across, e2[i].xyz);
-            e1[i].halfWidth = e2[i].halfWidth = 0.9f + 0.12f * h;
+            e1[i].halfWidth = e2[i].halfWidth = 0.55f + 0.08f * h;
             VectorScale(edge, flick * vis * hot, e1[i].c);
             VectorCopy(e1[i].c, e2[i].c);
             e1[i].c[3] = e2[i].c[3] = 1.0f;
 
             // a glow round the whole slit in the team colour
             VectorCopy(mid, halo[i].xyz);
-            halo[i].halfWidth = 2.5f * h + 4.0f;
+            halo[i].halfWidth = 1.5f * h + 2.0f;
             VectorScale(shot->color, 0.35f * vis * hot, halo[i].c);
             halo[i].c[3] = 1.0f;
 
