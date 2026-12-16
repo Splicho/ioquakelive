@@ -153,7 +153,7 @@ void R_TaaInit(void) {
     r_taa = ri.Cvar_Get("r_taa", "0", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_taa, "Temporal anti-aliasing: the view is drawn a fraction of a pixel off each frame and the frames are blended along the motion of what is on screen.\n0 off, 1 always, 2 only while a demo is playing.\nIf no render target was made when the renderer started (r_hdr 0 and no other effect), enabling it needs one vid_restart.");
 
-    r_taaSharpen = ri.Cvar_Get("r_taaSharpen", "0.25", CVAR_ARCHIVE);
+    r_taaSharpen = ri.Cvar_Get("r_taaSharpen", "0.45", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_taaSharpen, "Sharpening after the temporal anti-aliasing, 0 to 1, to make up for the softening of the history.");
 
     r_taaFeedback = ri.Cvar_Get("r_taaFeedback", "0.9", CVAR_ARCHIVE);

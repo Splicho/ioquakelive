@@ -101,7 +101,7 @@ Cvars for simple rendering features:
                                    edges and less shimmer, more trailing on
                                    what moves. (default 0.9)
 
-*  `r_taaSharpen`                   - Sharpening after the resolve, 0 to 1.
+*  `r_taaSharpen`                   - Sharpening after the resolve, 0 to 1 (default 0.45).
                                    The history is never sharpened, only the
                                    image passed on. (default 0.25)
 
