@@ -124,6 +124,80 @@ other renderers 0 (the cgame then draws the FX-16/FX-25 polygons and sprites).
   wall). What is left is the layer itself: the pixels of big overlapping
   floor pools.
 
+## Weapon effects (FX-52)
+
+`code/cgame/cg_weaponfx.c`, shaders in `scripts/ioql_weaponfx.shader`, sprites
+from `code/tools/gen_weaponfx_textures.py` (`gfx/misc/wfx_atlas.png`,
+`wfx_glow.png`, `wfx_energy.png`). Optional,
+cosmetic looks for the weapons the style cvars of FX-45/46/47 (lightning, rail,
+plasma) do not cover. Nothing hides a player.
+
+| cvar | default | what |
+|---|---|---|
+| `cg_gauntletStyle` | 0 | 0 stock blade, 1 Plasma Saw (energy disc with hooked teeth, blurred copies while it spins fast, afterimages behind a moving third person gauntlet), 2 Arc Disc (blue charge, three or four arcs crawling round the rim every 35 ms, crackle sparks off it), 3 Inferno (blade glowing like a coal, seven flames round the rim, embers) |
+| `cg_gauntletFx` | 0 | hot sparks that bounce off whatever the blade grinds (wall or player), the blade glowing hotter while it attacks (stock blade; the styles tint it their own way), a thin wisp of smoke off it afterwards |
+| `cg_bfgFx` | 0 | lightning tendrils from the ball to surfaces within 170 units (three traces every 70 ms), green ionised vapour along the exact trajectory; impact: an expanding energy dome (a sphere on a player), a green scorch glow that cools over 5 s, arcs crackling over the ground for 1.6 s, green sparks |
+| `cg_grenadeFx` | 0 | fuse light blinking faster as the 2.5 s fuse runs down, a warm casing, sparks at every bounce (`EV_GRENADE_BOUNCE`) |
+| `cg_bulletFx` | 0 | MG, HMG, CG: barrel heat that builds with sustained fire (barrel model drawn hot, glows along the muzzle), a tracer that really flies every few rounds (25 %, HMG 34 %, CG 22 %, at 7000 u/s), the chaingun's spin-up ring, hot brass |
+| `cg_shotgunFx` | 0 | an 85 ms cone of light through the dust in front of the muzzle with motes in it, sparks off metal and a dust puff off everything else where pellets land, hot shells |
+| `cg_nailFx` | 0 | glowing nails with a short tracer, sparks where they land, nails left sticking out of the wall, cooling in about 2 s (detail 1: the newest 16 for 3 s; detail 2: 48 for 9 s) |
+| `cg_proxFx` | 0 | armed mines pulse in their team colour and a faint sensor glint runs out of their face |
+| `cg_weaponFxDetail` | 1 | 0 lite, the cheaper option: half the particles, no BFG dome shell (only its core flash), no halo round arcs, a single saw disc without blur copies or afterimages; 1 live play; 2 video: half as many particles again, a green light while the BFG dome grows, heat shimmer over hot barrels (with `r_shockwave`, not on the view weapon), the hot model overlay on every weapon, brass and nail (live play: only on the view weapon, a glow sprite elsewhere) and more stuck nails |
+| `cg_gauntletDiscRadius`, `cg_gauntletDiscOffset` | 5, 1 | size of the style discs and how far in front of `tag_barrel` they sit, for other gauntlet models |
+| `cg_weaponFxProfile` | 0 | 1: CPU time, counts and frame times; 2: also the A/B cost of drawing (drawn in every other block of 8 frames); `weaponFxProfile [reset]` prints them, so does the end of a demo |
+
+The `*Fx` switches are 0 off, 1 on, 2 only during demo playback, like `cg_eventFx*`.
+`weaponFxTest <bfg|grind|nail|grenade|shotgun|tracer> [count] [seconds]` spawns
+the effect on what the view looks at, again every 400 ms (demo or sv_cheats).
+
+How it works:
+
+- **Determinism.** Every random choice is a hash of the entity, the snapshot's
+  `serverTime` and the place, never `rand()`; emitters tick on fixed game time
+  steps (BFG vapour every 16 ms evaluated on the missile's own trajectory,
+  tendrils every 70 ms, gauntlet grind every 55 ms, crawling arcs every 35 ms).
+  Particles are closed-form paths (gravity, linear drag) from birth; the first
+  bounce off the world is traced once at birth (three traces along the curve,
+  at most 96 traces a frame in all). Frozen demo frames stay still, timescale
+  works, a seek back clears everything.
+- **Drawing.** Everything is camera facing or flat quads collected in one array
+  and sent with `trap_R_AddPolysToScene` at the end of the frame
+  (`CG_WeaponFxFrame`, right after the view weapon): sparks, smoke, arcs,
+  scorches, the shotgun cone and what sits on a weapon (discs, barrel glow, spin
+  ring). Every sprite lives in one texture, `gfx/misc/wfx_atlas.png`, drawn by
+  one premultiplied shader (additive sprites carry vertex alpha 0, smoke its
+  coverage), so a frame is one batch, two while a BFG dome (its own wrapping
+  texture) grows. That matters: opengl2 makes every batch or refEntity its own
+  draw call of dynamic geometry, and on macOS (GL over Metal) that measured
+  0.15 to 0.25 ms each; with ten shaders and sprite refEntities four players
+  with Arc Discs cost 30 ms a frame, now about 0.5 ms. The view weapon's
+  sprites are pulled towards the eye when a trace finds a wall in front of the
+  muzzle: scaling about the eye keeps the picture and puts them in front of the
+  wall, as the depth hack does for the gun. The only refEntities are the hot
+  model overlays (the model again with `wfxHeat`; in live play only on the view
+  weapon) and the stuck nails. No new render pass: the only pass touched is the
+  existing shock wave pass, by the barrel shimmer at detail 2.
+- **Hooks.** `CG_AddPlayerWeapon` (discs, heat, spin), `CG_Missile` (BFG ball,
+  grenade, nail, prox), `CG_MissileHitWall` (impacts), `CG_ShotgunFire` (cone),
+  `CG_Bullet` (tracers), `CG_AddFragment` (hot brass), `EV_GRENADE_BOUNCE`.
+- **Which weapon emits.** A player's weapon is drawn twice for the player we look
+  through (the unseen body and the view weapon); sparks, embers and crackles are
+  emitted from the one that is seen.
+
+Perf (Corvus, M5 Pro, GL over Metal, 1600x900, `perf.md` of the FX-52
+evidence has the tables): drawing cost measured in-process (A/B blocks of
+frames, robust to other programs' load), live play, detail 1, median of 3:
+first person tour +0.01 ms, six bots with Arc Discs +0.21 ms (p99 +0.22),
+chaingun +0.22, BFG +0.31 (p99 +0.32), BFG stress (six impacts every 400 ms)
++0.43 (p99 +0.35); under the 0.5 ms average / 1.5 ms p99 budget everywhere.
+With every switch off the build is as fast as the base (timedemo, within 1 %).
+`cg_weaponFxDetail 0` is the cheaper option (BFG stress +0.20 ms).
+`cg_weaponFxProfile 2` repeats the A/B measurement in any demo.
+
+Prototypes: the grenade, MG / HMG / chaingun, nailgun and prox looks are the
+lighter prototypes the ticket asked for; the gauntlet styles and the BFG are
+the full ones.
+
 ## Muzzle flash light with cg_lightFx (FX-26)
 
 Stock adds the muzzle flash's dynamic light only while the flash model shows

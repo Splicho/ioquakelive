@@ -1667,6 +1667,25 @@ static const cvarHelp_t cvarHelp[] = {
     {"cl_videoRecording", "set by the game: 1 while " HC("video") " is recording"},
     {"com_build", "build mode, kept from Quake Live: skips the Steam Workshop items at startup"},
     {"com_pid", "set by the game: its process id"},
+    {"cg_gauntletStyle", "gauntlet blade\n"
+                         HV("0") "Stock\n"
+                         HV("1") "Plasma Saw: an energy disc with hooked teeth\n"
+                         HV("2") "Arc Disc: arcs crawl round the rim\n"
+                         HV("3") "Inferno: a burning disc shedding embers"},
+    {"cg_gauntletFx", "hot sparks off what the gauntlet grinds, the blade glowing while it attacks, smoke after; 0 off, 1 on, 2 only in demos"},
+    {"cg_bfgFx", "BFG: tendrils to nearby surfaces, green vapour trail, energy dome, cooling scorch and crackle on impact; 0 off, 1 on, 2 only in demos"},
+    {"cg_grenadeFx", "grenades: blinking fuse light, warm casing, sparks at each bounce; 0 off, 1 on, 2 only in demos"},
+    {"cg_bulletFx", "machinegun, heavy machinegun, chaingun: barrel heat, tracers, chaingun spin glow, hot brass; 0 off, 1 on, 2 only in demos"},
+    {"cg_shotgunFx", "shotgun: light cone through the dust, sparks and dust where pellets land, hot shells; 0 off, 1 on, 2 only in demos"},
+    {"cg_nailFx", "nailgun: glowing nails with tracers, sparks, nails left in the wall cooling down; 0 off, 1 on, 2 only in demos"},
+    {"cg_proxFx", "proximity mines: armed mines pulse and their sensor glints; 0 off, 1 on, 2 only in demos"},
+    {"cg_weaponFxDetail", "weapon effects (cg_*Fx)\n"
+                          HV("0") "Lite: half the particles, no BFG dome shell, no arc halos, no saw blur copies or afterimages\n"
+                          HV("1") "Live play\n"
+                          HV("2") "Video: more particles, BFG light, barrel heat shimmer with r_shockwave, hot overlays on every weapon, more stuck nails (each one a draw call)"},
+    {"cg_weaponFxProfile", "measures the weapon effects and the frame times (2: also the A/B cost of drawing them); weaponFxProfile prints them"},
+    {"cg_gauntletDiscRadius", "radius of the cg_gauntletStyle discs, in model units"},
+    {"cg_gauntletDiscOffset", "how far in front of the blade's tag the cg_gauntletStyle discs sit"},
     {"fs_copyfiles", "kept from Quake Live (no effect in this build)"},
     {"fs_restrict", "kept from Quake Live (no effect in this build)"},
     {"fs_skipWorkshop", "skips the Steam Workshop items at startup; set it on the command line"},

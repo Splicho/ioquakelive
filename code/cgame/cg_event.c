@@ -1191,6 +1191,7 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
             } else {
                 trap_S_StartSound(NULL, es->number, CHAN_AUTO, cgs.media.hgrenb2aSound);
             }
+            CG_WeaponFxGrenadeBounce(es);
             break;
 
         case EV_PROXIMITY_MINE_STICK:
