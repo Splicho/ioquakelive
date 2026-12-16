@@ -138,7 +138,7 @@ cvar_t* r_fluidSkip;
 static cvar_t* cg_goreQuality;
 
 #define FLUID_MAX_DROPS 2048
-#define FLUID_MAX_MIST 512
+#define FLUID_MAX_MIST 1024  // FX-32: 512 filled up with a body's dissolving drops and dye in water
 #define FLUID_MAX_WET 2048
 #define FLUID_WET_GROUPS 32     // stain shapes (mask textures) at once
 #define FLUID_DROP_TEXELS 4
@@ -808,7 +808,7 @@ void R_FluidAddEntity(const refEntity_t* ent) {
         d[8] = (float)(ent->skinNum & 1023) * 0.913f;
         d[9] = ent->oldframe ? 1.0f : 0.0f;
         d[10] = ent->shaderTime;
-        d[11] = 0.0f;
+        d[11] = ent->oldframe >= 2 ? 1.0f : 0.0f;  // FX-32: the dye look with a light floor and knee
     } else if (ent->frame == FLUID_WET) {
         double t0 = Fluid_Us();
         int slot = ent->skinNum;

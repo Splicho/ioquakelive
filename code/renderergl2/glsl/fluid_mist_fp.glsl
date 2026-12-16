@@ -53,9 +53,11 @@ void main()
 		discard;
 
 	bool water = var_Info.y > 0.5;
+	// FX-32: dye in water (look 1) is torn into wisps and strands, not a ball
+	bool wisps = water && var_Info.w > 0.5;
 	float seed = var_Info.x;
 	float age = var_Info.z;
-	float freq = (water ? 0.05 : 0.08) * 12.0 / max(s, 4.0);
+	float freq = (water ? (wisps ? 0.075 : 0.05) : 0.08) * 12.0 / max(s, 4.0);
 	vec3 drift = vec3(0.0, 0.0, -age * (water ? 0.15 : 0.35)) + seed;
 
 #ifdef HIGH_QUALITY
@@ -71,7 +73,7 @@ void main()
 		vec3 q = p - var_Center.xyz;
 		float dens = exp(-dot(q, q) / (2.0 * s * s));
 		float n = Fbm3(p * freq + drift);
-		dens *= clamp(0.45 + 1.5 * n, 0.0, 2.2);
+		dens *= wisps ? clamp(0.2 + 2.1 * n, 0.0, 2.4) : clamp(0.45 + 1.5 * n, 0.0, 2.2);
 		sum += dens * dt;
 	}
 	float integral = sum;
@@ -79,7 +81,8 @@ void main()
 	float k = 0.70710678 / s;
 	float integral = g * s * 1.2533141 * (Erf((t1 - tc) * k) - Erf((t0 - tc) * k));
 	vec3 pc = u_ViewOrigin + rd * clamp(tc, t0, t1);
-	integral *= clamp(0.5 + 1.25 * Fbm3(pc * freq + drift), 0.05, 2.0);
+	float n = Fbm3(pc * freq + drift);
+	integral *= wisps ? clamp(0.3 + 1.8 * n, 0.03, 2.2) : clamp(0.5 + 1.25 * n, 0.05, 2.0);
 #endif
 
 	// a ray through the middle of a puff of density 1 gets about 2.5

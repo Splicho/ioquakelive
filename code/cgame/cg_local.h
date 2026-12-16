@@ -1754,6 +1754,7 @@ extern vmCvar_t cg_goreMask;
 extern vmCvar_t cg_goreMarkTime;
 extern vmCvar_t cg_goreRun;
 extern vmCvar_t cg_goreWater;
+extern vmCvar_t cg_goreWaterLook;
 extern vmCvar_t cg_goreQuality;
 extern vmCvar_t cg_goreMaxDrops;
 extern vmCvar_t cg_goreMaxStains;
