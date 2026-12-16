@@ -770,7 +770,7 @@ static void LFX_Leader(lfxBeam_t* b) {
     int cycle = (cg.time + b->ent * 37) / LEADER_CYCLE;
     int leaderEnd = LEADER_STEPS * LEADER_STEP_MS;
     float stroke = 0.0f, closeIn = b->own ? 0.9f : 0.0f;
-    int i, n, k;
+    int n, k;
 
     if (phase >= leaderEnd) {
         stroke = (float)exp(-(phase - leaderEnd) / 12.0f);

@@ -507,7 +507,7 @@ segments.  The offsets lie across dir, smaller near the ends (taper).
 static int RFX_Jag(const rfxShot_t* shot, unsigned seed, const vec3_t a, const vec3_t b, int levels, float rough,
                    qboolean taperStart, vec3_t* out) {
     int n = 1 << levels;
-    int step, i, k = 0;
+    int step, i;
     vec3_t d, s, u;
     float len;
 
@@ -533,7 +533,6 @@ static int RFX_Jag(const rfxShot_t* shot, unsigned seed, const vec3_t a, const v
             mid[2] = 0.5f * (out[i - step / 2][2] + out[i + step / 2][2]);
             VectorMA(mid, amp * taper * RFX_SRand(seed, i + step * 977, 1), s, mid);
             VectorMA(mid, amp * taper * RFX_SRand(seed, i + step * 977, 2), u, out[i]);
-            k++;
         }
     }
     (void)shot;
