@@ -160,10 +160,11 @@ typedef enum {
 #define FLUID_WET_SCENE 4
 
 // RT_BEAMFX looks (frame)
-#define BEAMFX_LINE 0    // a soft line, no end caps (arcs, sparks, rings)
-#define BEAMFX_CORE 1    // a white hot core with a coloured halo, capped
+#define BEAMFX_LINE 0    // a soft line, no end caps (arcs, sparks, rings): axis[1] x 1 keeps white out of its middle
+#define BEAMFX_CORE 1    // a white hot core with a coloured halo, capped: axis[1] x 1 tints the core
 #define BEAMFX_PLASMA 2  // a ray marched liquid plasma tube: axis[1] x flow speed, y wobble
 #define BEAMFX_ION 3     // a hard core with packets: axis[1] x speed, y spacing, z packet length
+#define BEAMFX_SCATTER 4 // light scattered by the air around the beam, a wide soft 1/distance glow
 
 // RT_BEAMFX flags (axis[2][2])
 #define BEAMFXF_OWN 1    // the viewer's own beam: dimmed around the crosshair

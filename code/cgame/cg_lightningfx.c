@@ -30,6 +30,14 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 //                                      air keeps glowing where the beam swept
 //   cg_lightningStyle 18  Ion Beam     hard core, energy packets running to
 //                                      the target, muzzle rings, streaks
+//   cg_lightningStyle 19  Stepped Leader  a hair thin channel: a stepped
+//                                      leader crawls down it, then a return
+//                                      stroke flashes it, ~11 times a second
+//   cg_lightningStyle 20  Lumen Beam   a thin beam whose pulses light the
+//                                      walls, floor and players along it, with
+//                                      the light it scatters in the air
+//   cg_lightningStyle 21  Neon Filament  a neon filament with pulses running
+//                                      down it and faint chromatic fringes
 //
 // Everything is drawn by the renderer's energy beam pass (RT_BEAMFX,
 // tr_beamfx.c in renderergl2) when r_beamFxCaps says it is there; anywhere
@@ -59,6 +67,9 @@ enum {
     LFX_PLASMAJET,
     LFX_TESLA,
     LFX_ION,
+    LFX_LEADER,
+    LFX_LUMEN,
+    LFX_NEON,
     LFX_NUM_STYLES
 };
 
@@ -190,7 +201,7 @@ static void LFX_Dot(const vec3_t p, float radius, const vec3_t color, float inte
 }
 
 static void LFX_Polyline(vec3_t* pts, int n, float radius, const vec3_t color, float intensity, int flags,
-                         qboolean taperEnds) {
+                         qboolean taperEnds, float soft) {
     float along = 0.0f;
     int i;
 
@@ -202,7 +213,7 @@ static void LFX_Polyline(vec3_t* pts, int n, float radius, const vec3_t color, f
             k = sin(M_PI * f);
             k = 0.25f + 0.75f * k;
         }
-        LFX_Seg(pts[i], pts[i + 1], radius, BEAMFX_LINE, color, intensity * k, along, flags, 0, 0, 0, i);
+        LFX_Seg(pts[i], pts[i + 1], radius, BEAMFX_LINE, color, intensity * k, along, flags, soft, 0, 0, i);
         along += Distance(pts[i], pts[i + 1]);
     }
 }
@@ -448,19 +459,20 @@ static void LFX_ImpactSparks(lfxBeam_t* b, int perTick, const vec3_t hot, const 
 }
 
 static void LFX_ArcStorm(lfxBeam_t* b) {
-    static const vec3_t coreColor = {0.35f, 0.55f, 1.6f};
-    static const vec3_t arcColor = {0.5f, 0.7f, 1.7f};
-    static const vec3_t forkColor = {0.4f, 0.55f, 1.5f};
+    static const vec3_t coreColor = {0.2f, 0.6f, 1.6f};
+    static const vec3_t arcColor = {0.12f, 0.55f, 1.6f};
+    static const vec3_t forkColor = {0.1f, 0.45f, 1.4f};
     static const vec3_t sparkHot = {2.0f, 2.0f, 2.2f};
     static const vec3_t sparkCold = {1.4f, 0.45f, 0.08f};
     vec3_t pts[(1 << LFX_ARC_LEVELS) + 1];
     lfxRng_t r;
     int flags = LFX_OwnFlags(b);
     int i, n, arcs;
-    float amp = MIN(b->len * 0.08f, 20.0f), flick;
+    float amp = MIN(b->len * 0.035f, 7.0f), flick;
 
     // the core
-    LFX_Seg(b->start, b->end, 1.3f, BEAMFX_CORE, coreColor, 1.0f * b->opacity, 0.0f, flags, 0, 0, 0, b->ent);
+    // a thin core: near white only in its very middle
+    LFX_Seg(b->start, b->end, 0.6f, BEAMFX_CORE, coreColor, 0.9f * b->opacity, 0.0f, flags, 0.75f, 0, 0, b->ent);
 
     // arcs along the whole beam, new ones every step
     arcs = b->cheap ? 2 : 3;
@@ -468,22 +480,22 @@ static void LFX_ArcStorm(lfxBeam_t* b) {
         float k;
 
         LFX_Seed(&r, b->ent, b->tick, 10 + i);
-        k = 0.6f + 0.9f * LFX_Rand(&r);
+        k = 0.5f + 0.7f * LFX_Rand(&r);
         n = LFX_Arc(pts, b->start, b->end, LFX_ARC_LEVELS, amp, b->own ? 0.9f : 0.0f, 60.0f, &r);
-        LFX_Polyline(pts, n, 0.6f, arcColor, k * b->opacity, flags, qfalse);
+        LFX_Polyline(pts, n, 0.28f, arcColor, k * b->opacity, flags, qfalse, 0.8f);
 
         // a fork leaving the arc for a short way
         if (!b->cheap && LFX_Rand(&r) < 0.7f) {
             vec3_t fork[(1 << 3) + 1], end, out;
             int at = 4 + (int)(LFX_Rand(&r) * (n - 12));
-            float flen = 14.0f + 26.0f * LFX_Rand(&r);
+            float flen = 6.0f + 10.0f * LFX_Rand(&r);
 
             LFX_RandDir(&r, out);
-            VectorMA(out, 0.8f, b->dir, out);
+            VectorMA(out, 1.6f, b->dir, out);   // forks lean forward, close to the path
             VectorNormalize(out);
             VectorMA(pts[at], flen, out, end);
-            LFX_Polyline(fork, LFX_Arc(fork, pts[at], end, 3, flen * 0.25f, 0.0f, 0.0f, &r), 0.35f, forkColor,
-                         0.7f * k * b->opacity, flags | BEAMFXF_TAPER, qtrue);
+            LFX_Polyline(fork, LFX_Arc(fork, pts[at], end, 3, flen * 0.25f, 0.0f, 0.0f, &r), 0.22f, forkColor,
+                         0.6f * k * b->opacity, flags | BEAMFXF_TAPER, qtrue, 0.9f);
         }
     }
 
@@ -502,7 +514,7 @@ static void LFX_ArcStorm(lfxBeam_t* b) {
                 LFX_RandDir(&r, dirv);
                 VectorMA(dirv, -DotProduct(dirv, b->dir) * 0.7f, b->dir, dirv);
                 VectorNormalize(dirv);
-                VectorMA(from, 90.0f, dirv, to);
+                VectorMA(from, 56.0f, dirv, to);
                 trap_CM_BoxTrace(&tr, from, to, NULL, NULL, 0, MASK_SOLID);
                 if (tr.fraction < 1.0f && tr.fraction > 0.05f && !tr.startsolid) {
                     b->cl->jumpT[b->cl->numJumps] = t;
@@ -519,8 +531,8 @@ static void LFX_ArcStorm(lfxBeam_t* b) {
             VectorMA(b->start, b->cl->jumpT[i] * b->len, b->dir, from);
             d = Distance(from, b->cl->jumpEnd[i]);
             n = LFX_Arc(pts, from, b->cl->jumpEnd[i], 4, d * 0.22f, 0.0f, 0.0f, &r);
-            LFX_Polyline(pts, n, 0.45f, arcColor, (0.6f + 0.6f * LFX_Rand(&r)) * b->opacity, flags, qfalse);
-            LFX_Dot(b->cl->jumpEnd[i], 2.5f, arcColor, 0.8f * b->opacity, flags);
+            LFX_Polyline(pts, n, 0.22f, arcColor, (0.4f + 0.4f * LFX_Rand(&r)) * b->opacity, flags, qfalse, 0.8f);
+            LFX_Dot(b->cl->jumpEnd[i], 1.5f, arcColor, 0.6f * b->opacity, flags);
         }
     }
 
@@ -528,10 +540,10 @@ static void LFX_ArcStorm(lfxBeam_t* b) {
     LFX_Seed(&r, b->ent, b->tick, 60);
     flick = 0.6f + 0.4f * LFX_Rand(&r);
     if (b->hit) {
-        LFX_Dot(b->end, 3.5f, arcColor, 1.2f * flick * b->opacity, flags);
+        LFX_Dot(b->end, 2.2f, arcColor, 0.9f * flick * b->opacity, flags);
     }
-    LFX_ImpactSparks(b, b->cheap ? 1 : 3, sparkHot, sparkCold, 260.0f, 520, SPARK_BOUNCE, 0.45f, 700.0f, 61);
-    trap_R_AddLightToScene(b->end, 120.0f + 120.0f * flick, 0.45f, 0.6f, 1.0f);
+    LFX_ImpactSparks(b, b->cheap ? 1 : 2, sparkHot, sparkCold, 240.0f, 480, SPARK_BOUNCE, 0.3f, 700.0f, 61);
+    trap_R_AddLightToScene(b->end, 110.0f + 90.0f * flick, 0.25f, 0.6f, 1.0f);
 }
 
 static void LFX_PlasmaJet(lfxBeam_t* b) {
@@ -540,10 +552,10 @@ static void LFX_PlasmaJet(lfxBeam_t* b) {
     static const vec3_t dropCold = {0.05f, 0.45f, 1.1f};
     int flags = LFX_OwnFlags(b);
     lfxRng_t r;
-    float radius = b->own ? 3.2f : 4.2f;
+    float radius = b->own ? 2.0f : 2.3f;
     int i;
 
-    LFX_Seg(b->start, b->end, radius, BEAMFX_PLASMA, jetColor, 1.0f * b->opacity, 0.0f, flags, 650.0f, 0.55f, 0.0f,
+    LFX_Seg(b->start, b->end, radius, BEAMFX_PLASMA, jetColor, 0.6f * b->opacity, 0.0f, flags, 650.0f, 0.55f, 0.0f,
             b->ent & 1023);
 
     // heat haze around the stream (renderers with the distortion pass)
@@ -569,7 +581,7 @@ static void LFX_PlasmaJet(lfxBeam_t* b) {
 
     if (b->hit) {
         LFX_Seed(&r, b->ent, b->tick, 70);
-        LFX_Dot(b->end, 5.0f, jetColor, (0.7f + 0.3f * LFX_Rand(&r)) * b->opacity, flags);
+        LFX_Dot(b->end, 3.2f, jetColor, (0.5f + 0.25f * LFX_Rand(&r)) * b->opacity, flags);
     }
     // droplets that splash off and stick where they land
     LFX_ImpactSparks(b, b->cheap ? 1 : 3, dropHot, dropCold, 220.0f, 700, SPARK_STICK, 0.9f, 650.0f, 71);
@@ -589,7 +601,7 @@ static void LFX_Tesla(lfxBeam_t* b) {
     float t0 = cg.time * 0.001f;
     int i, k, n, slot;
 
-    LFX_Seg(b->start, b->end, 0.9f, BEAMFX_CORE, coreColor, 0.75f * b->opacity, 0.0f, flags, 0, 0, 0, b->ent);
+    LFX_Seg(b->start, b->end, 0.5f, BEAMFX_CORE, coreColor, 0.5f * b->opacity, 0.0f, flags, 0.5f, 0, 0, b->ent);
 
     // two arcs twisting round the core: one turn every 64 units, spinning,
     // jittered every step
@@ -601,7 +613,7 @@ static void LFX_Tesla(lfxBeam_t* b) {
             float t = (float)i / (n - 1);
             float along = t * b->len;
             float phi = along * (2.0f * M_PI / 64.0f) + t0 * 14.0f + k * M_PI;
-            float rad = 4.5f;
+            float rad = 2.6f;
             vec3_t p;
 
             if (b->own) {
@@ -612,11 +624,11 @@ static void LFX_Tesla(lfxBeam_t* b) {
                 rad *= 0.3f;
             }
             VectorMA(b->start, along, b->dir, p);
-            VectorMA(p, rad * cos(phi) + LFX_Crand(&r) * 1.1f, b->right, p);
-            VectorMA(p, rad * sin(phi) + LFX_Crand(&r) * 1.1f, b->up, p);
+            VectorMA(p, rad * cos(phi) + LFX_Crand(&r) * 0.6f, b->right, p);
+            VectorMA(p, rad * sin(phi) + LFX_Crand(&r) * 0.6f, b->up, p);
             VectorCopy(p, pts[i]);
         }
-        LFX_Polyline(pts, n, 0.45f, helixColor, (0.8f + 0.4f * LFX_Rand(&r)) * b->opacity, flags, qfalse);
+        LFX_Polyline(pts, n, 0.26f, helixColor, (0.5f + 0.25f * LFX_Rand(&r)) * b->opacity, flags, qfalse, 0.5f);
     }
 
     // the air the beam swept keeps glowing: remember the beam every step
@@ -634,8 +646,8 @@ static void LFX_Tesla(lfxBeam_t* b) {
             continue;
         }
         f = 1.0f - (float)age / LFX_GLOW_TIME;
-        LFX_Seg(cl->histStart[i], cl->histEnd[i], b->own ? 1.0f : 1.6f, BEAMFX_LINE, ghostColor,
-                (b->own ? 0.15f : 0.3f) * f * f * b->opacity, 0.0f, flags | BEAMFXF_TAPER, 1.0f, 0, 0, i);
+        LFX_Seg(cl->histStart[i], cl->histEnd[i], b->own ? 0.7f : 1.1f, BEAMFX_LINE, ghostColor,
+                (b->own ? 0.08f : 0.18f) * f * f * b->opacity, 0.0f, flags | BEAMFXF_TAPER, 1.0f, 0, 0, i);
     }
 
     // crackle: short sparks hanging in the air along the beam
@@ -677,7 +689,7 @@ static void LFX_Ring(const vec3_t center, const vec3_t right, const vec3_t up, f
         VectorMA(center, radius * cos(a), right, pts[i]);
         VectorMA(pts[i], radius * sin(a), up, pts[i]);
     }
-    LFX_Polyline(pts, 17, width, color, intensity, flags, qfalse);
+    LFX_Polyline(pts, 17, width, color, intensity, flags, qfalse, 0.0f);
 }
 
 static void LFX_Ion(lfxBeam_t* b) {
@@ -737,6 +749,163 @@ static void LFX_Ion(lfxBeam_t* b) {
 }
 
 /*
+A lightning channel as it really forms, sped up: a stepped leader leaves the
+gun in jumps of a few milliseconds, branching at its tip, and once it reaches
+the target a return stroke lights the whole channel, which then glows down
+until the next leader.  A 90 ms cycle (phase offset per entity), all of it
+from game time.  A hair thin core stays on all the time so the beam reads
+like any lightning gun.
+*/
+#define LEADER_CYCLE 90
+#define LEADER_STEPS 6
+#define LEADER_STEP_MS 6
+static void LFX_Leader(lfxBeam_t* b) {
+    static const vec3_t coreColor = {0.15f, 0.65f, 1.7f};
+    static const vec3_t channelColor = {0.1f, 0.5f, 1.6f};
+    static const vec3_t tipColor = {0.5f, 0.9f, 1.8f};
+    vec3_t pts[(1 << 4) + 1], front, a, z;
+    lfxRng_t r;
+    int flags = LFX_OwnFlags(b);
+    int phase = (cg.time + b->ent * 37) % LEADER_CYCLE;
+    int cycle = (cg.time + b->ent * 37) / LEADER_CYCLE;
+    int leaderEnd = LEADER_STEPS * LEADER_STEP_MS;
+    float stroke = 0.0f, closeIn = b->own ? 0.9f : 0.0f;
+    int i, n, k;
+
+    if (phase >= leaderEnd) {
+        stroke = (float)exp(-(phase - leaderEnd) / 12.0f);
+    }
+
+    // the channel: always there, thin; brightest right after the stroke
+    LFX_Seg(b->start, b->end, 0.35f, BEAMFX_CORE, coreColor, (0.5f + 1.2f * stroke) * b->opacity, 0.0f, flags, 0.6f,
+            0, 0, b->ent);
+
+    if (phase < leaderEnd) {
+        // the leader: a jagged channel from the gun to its front, which moves
+        // on a step at a time; a forked tip at the front
+        int step = phase / LEADER_STEP_MS + 1;
+        float reach = b->len * step / LEADER_STEPS;
+
+        VectorMA(b->start, reach, b->dir, front);
+        LFX_Seed(&r, b->ent, cycle * LEADER_STEPS + step, 120);
+        n = LFX_Arc(pts, b->start, front, 4, MIN(reach * 0.02f, 3.0f), closeIn, 40.0f, &r);
+        LFX_Polyline(pts, n, 0.22f, channelColor, 0.55f * b->opacity, flags, qfalse, 0.8f);
+        for (k = 0; k < (b->cheap ? 1 : 3); k++) {
+            vec3_t tip[(1 << 2) + 1], out, end;
+            float tlen = 4.0f + 8.0f * LFX_Rand(&r);
+
+            LFX_RandDir(&r, out);
+            VectorMA(out, 2.0f, b->dir, out);
+            VectorNormalize(out);
+            VectorMA(front, tlen, out, end);
+            LFX_Polyline(tip, LFX_Arc(tip, front, end, 2, tlen * 0.3f, 0.0f, 0.0f, &r), 0.2f, tipColor,
+                         0.8f * b->opacity, flags | BEAMFXF_TAPER, qtrue, 0.6f);
+        }
+        LFX_Dot(front, 0.9f, tipColor, 0.9f * b->opacity, flags);
+    } else if (stroke > 0.02f) {
+        // the return stroke: the whole jagged channel lit at once, fading
+        LFX_Seed(&r, b->ent, cycle, 121);
+        n = LFX_Arc(pts, b->start, b->end, 4, MIN(b->len * 0.02f, 3.0f), closeIn, 40.0f, &r);
+        LFX_Polyline(pts, n, 0.26f, channelColor, 1.1f * stroke * b->opacity, flags, qfalse, 0.6f);
+    }
+
+    // micro-arcs crawling down the channel, new ones every step
+    for (k = 0; k < (b->cheap ? 2 : 5); k++) {
+        vec3_t mp[(1 << 2) + 1];
+        float along = (float)fmod(cg.time * 0.7f + k * b->len / 5.0f, b->len);
+        float mlen = 8.0f + 6.0f * ((k * 7 + b->tick) % 5) / 4.0f;
+
+        if (along + mlen > b->len) {
+            continue;
+        }
+        VectorMA(b->start, along, b->dir, a);
+        VectorMA(a, mlen, b->dir, z);
+        LFX_Seed(&r, b->ent, b->tick, 130 + k);
+        n = LFX_Arc(mp, a, z, 2, 1.6f, 0.0f, 0.0f, &r);
+        LFX_Polyline(mp, n, 0.2f, tipColor, 0.5f * b->opacity, flags | BEAMFXF_TAPER, qtrue, 0.6f);
+    }
+
+    if (b->hit) {
+        LFX_Dot(b->end, 1.6f, tipColor, (0.5f + 0.8f * stroke) * b->opacity, flags);
+    }
+    trap_R_AddLightToScene(b->end, 90.0f + 150.0f * stroke, 0.25f, 0.65f, 1.0f);
+}
+
+/*
+A beam that lights what is around it: pulses run down it from the gun, each
+one a dynamic light, so walls, floor and players get a cyan light moving
+along the beam (the way cg_lightFxRailBeam lights a rail), and the air
+around the beam glows with the light it scatters.
+*/
+static void LFX_Lumen(lfxBeam_t* b) {
+    static const vec3_t coreColor = {0.15f, 0.7f, 1.6f};
+    static const vec3_t airColor = {0.03f, 0.25f, 0.6f};
+    static const vec3_t pulseColor = {0.35f, 0.9f, 1.8f};
+    int flags = LFX_OwnFlags(b);
+    int pulses = b->cheap ? 2 : 4;
+    float t0 = cg.time * 0.001f;
+    vec3_t p, a, z;
+    int k;
+
+    LFX_Seg(b->start, b->end, 0.4f, BEAMFX_CORE, coreColor, 0.7f * b->opacity, 0.0f, flags, 0.6f, 0, 0, b->ent);
+    LFX_Seg(b->start, b->end, b->own ? 2.0f : 3.2f, BEAMFX_SCATTER, airColor, 0.9f * b->opacity, 0.0f, flags, 0, 0, 0,
+            b->ent);
+
+    for (k = 0; k < pulses; k++) {
+        float along = (float)fmod(t0 * 560.0f + (float)k * b->len / pulses + (b->ent & 7) * 13.0f, b->len);
+        float fade = MIN(along / 40.0f, 1.0f);   // born at the muzzle
+
+        VectorMA(b->start, along, b->dir, p);
+        VectorMA(p, -10.0f, b->dir, a);
+        VectorMA(p, 2.0f, b->dir, z);
+        LFX_Seg(a, z, 0.45f, BEAMFX_LINE, pulseColor, 0.9f * fade * b->opacity, 0.0f, flags | BEAMFXF_TAPER, 0.5f, 0, 0,
+                k);
+        // the light the pulse throws on the world
+        trap_R_AddLightToScene(p, 240.0f * fade, 0.1f, 0.65f, 1.0f);
+    }
+
+    if (b->hit) {
+        LFX_Dot(b->end, 1.8f, pulseColor, 0.7f * b->opacity, flags);
+    }
+    trap_R_AddLightToScene(b->end, 130.0f, 0.15f, 0.6f, 1.0f);
+}
+
+/*
+A neon filament: a hair thin core with pulses running down it, and faint
+red and blue fringes either side of it on screen, as a lens that does not
+bring all colours to one point would draw a very bright thin line.
+*/
+static void LFX_Neon(lfxBeam_t* b) {
+    static const vec3_t filamentColor = {0.12f, 0.75f, 1.6f};
+    static const vec3_t redFringe = {0.55f, 0.04f, 0.3f};
+    static const vec3_t blueFringe = {0.04f, 0.2f, 1.1f};
+    int flags = LFX_OwnFlags(b);
+    lfxRng_t r;
+    float hum, off = b->own ? 0.45f : 0.9f;
+    vec3_t a, z;
+
+    LFX_Seed(&r, b->ent, b->tick, 140);
+    hum = 0.9f + 0.1f * LFX_Rand(&r);
+    LFX_Seg(b->start, b->end, 0.35f, BEAMFX_ION, filamentColor, 0.85f * hum * b->opacity, 0.0f, flags, 900.0f, 140.0f,
+            10.0f, b->ent);
+
+    if (!b->cheap) {
+        // the fringes sit across the view, as chromatic aberration does
+        VectorMA(b->start, off, cg.refdef.viewaxis[1], a);
+        VectorMA(b->end, off, cg.refdef.viewaxis[1], z);
+        LFX_Seg(a, z, 0.35f, BEAMFX_LINE, redFringe, 0.3f * b->opacity, 0.0f, flags, 1.0f, 0, 0, 0);
+        VectorMA(b->start, -off, cg.refdef.viewaxis[1], a);
+        VectorMA(b->end, -off, cg.refdef.viewaxis[1], z);
+        LFX_Seg(a, z, 0.35f, BEAMFX_LINE, blueFringe, 0.3f * b->opacity, 0.0f, flags, 1.0f, 0, 0, 1);
+    }
+
+    if (b->hit) {
+        LFX_Dot(b->end, 1.6f, filamentColor, 0.8f * b->opacity, flags);
+    }
+    trap_R_AddLightToScene(b->end, 120.0f, 0.15f, 0.65f, 1.0f);
+}
+
+/*
 Draws the beam of entity ent from start to end in the style
 CG_LightningFxStyle returned.  tr is the beam's trace.
 */
@@ -784,8 +953,17 @@ void CG_LightningFx(int style, int ent, const vec3_t start, const vec3_t forward
         case LFX_TESLA:
             LFX_Tesla(&b);
             break;
-        default:
+        case LFX_ION:
             LFX_Ion(&b);
+            break;
+        case LFX_LEADER:
+            LFX_Leader(&b);
+            break;
+        case LFX_LUMEN:
+            LFX_Lumen(&b);
+            break;
+        default:
+            LFX_Neon(&b);
             break;
     }
 }

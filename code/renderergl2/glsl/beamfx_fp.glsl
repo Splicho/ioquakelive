@@ -2,7 +2,8 @@
 // to the segment.  Additive into the (HDR) scene target.
 //
 // kinds (BEAMFX_* in tr_types.h): 0 a soft line, 1 a hot core with a halo,
-// 2 a liquid plasma tube (ray marched), 3 an ion beam with packets
+// 2 a liquid plasma tube (ray marched), 3 an ion beam with packets,
+// 4 light scattered by the air around a beam
 
 uniform sampler2D u_Data;
 uniform vec4 u_ViewOrigin;
@@ -10,6 +11,7 @@ uniform vec4 u_Pixel;       // x: size of a pixel one unit away
 uniform vec4 u_Crosshair;   // xy: middle of the view (window pixels), z: calm radius, w: dimmest
 
 in vec3 var_World;
+in float var_Side;
 flat in int var_Id;
 
 out vec4 out_Color;
@@ -108,7 +110,8 @@ void main()
 		float flicker = 0.75 + 0.5 * n;
 		float core = exp(-x * x * 6.0) * 1.7;
 		float halo = exp(-x * 1.3) * 0.45 * flicker * nearK;
-		col = vec3(core) + color * (halo + core * 0.35);
+		// d4.x tints the core: 0 white hot, 1 the beam's colour
+		col = mix(vec3(core), color * core, clamp(d4.x, 0.0, 1.0)) + color * (halo + core * 0.35);
 	}
 	else if (kind == 2)
 	{
@@ -152,6 +155,15 @@ void main()
 		col = acc + color * halo;
 		intensity = d2.a;
 	}
+	else if (kind == 4)
+	{
+		// light the beam scatters off the air: an infinite line light in a
+		// thin homogeneous medium shows a glow falling as 1 / distance; it
+		// fades out before the edge of the quad
+		float scatter = 1.0 / (1.0 + x * 1.5);
+		scatter *= 1.0 - smoothstep(4.5, 8.5, x);
+		col = color * scatter * nearK;
+	}
 	else
 	{
 		// ion beam: a hard core with packets running down to the target
@@ -163,6 +175,10 @@ void main()
 		float wide = exp(-x * 0.55) * 0.1 * pk * nearK;
 		col = vec3(core) + color * (halo + wide + core * 0.3);
 	}
+
+	// whatever the glow, nothing at the edge of the quad: close to the eye
+	// the quad's width and the glow's reach can part
+	intensity *= 1.0 - smoothstep(kind == 4 ? 0.5 : 0.85, 1.0, abs(var_Side));
 
 	if ((flags & FLAG_TAPER) != 0)
 		intensity *= pow(clamp(sin(3.14159 * clamp(t, 0.0, 1.0)), 0.0, 1.0), 0.6);

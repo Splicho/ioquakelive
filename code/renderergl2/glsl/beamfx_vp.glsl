@@ -10,6 +10,7 @@ uniform vec4 u_ViewUp;
 uniform vec4 u_Pixel;       // x: size of a pixel one unit away
 
 out vec3 var_World;
+out float var_Side;   // -1 .. 1 across the quad
 flat out int var_Id;
 
 void main()
@@ -31,7 +32,7 @@ void main()
 	else                  c = vec2(0.0,  1.0);
 
 	// how far the glow reaches, in radii
-	float spread = kind == 0 ? 4.0 : (kind == 2 ? 2.0 : 6.0);
+	float spread = kind == 0 ? 4.0 : (kind == 2 ? 2.0 : (kind == 4 ? 9.0 : 6.0));
 
 	vec3 a = d0.xyz, b = d1.xyz;
 	vec3 p = c.x < 0.5 ? a : b;
@@ -59,12 +60,13 @@ void main()
 		else
 			side /= sl;
 		// lines stop at their ends so the stretches of an arc do not overlap;
-		// the rest get round caps
-		float ext = kind == 0 ? 0.0 : w;
+		// the rest get round caps (the scatter glow a short one)
+		float ext = kind == 0 ? 0.0 : (kind == 4 ? w * 0.4 : w);
 		world = p + dir * ext * (c.x * 2.0 - 1.0) + side * c.y * w;
 	}
 
 	var_World = world;
+	var_Side = c.y;
 	var_Id = id;
 	gl_Position = u_MVP * vec4(world, 1.0);
 }
