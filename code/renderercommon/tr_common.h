@@ -157,6 +157,7 @@ qboolean GLimp_ApplyVideoMode(int* width, int* height);
 void GLimp_Shutdown(void);
 void GLimp_EndFrame(void);
 void GLimp_UpdateFullscreen(void);
+qboolean GLimp_IsHeadless(void);
 qboolean GLimp_SpawnRenderThread(void (*function)(void));
 void GLimp_ShutdownRenderThread(void);
 qboolean GLimp_IsRenderThread(void);
