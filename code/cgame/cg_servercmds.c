@@ -1378,6 +1378,7 @@ static void CG_MapRestart(void) {
     CG_InitLocalEntities();
     CG_ClearRailStyles();
     CG_InitMarkPolys();
+    CG_PlasmaClear();
     CG_ClearParticles();
     CG_AmbientReset();
 

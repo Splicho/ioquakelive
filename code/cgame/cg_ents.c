@@ -908,6 +908,10 @@ static void CG_Missile(centity_t* cent) {
     VectorAdd(cent->lerpOrigin, leadOffset, ent.origin);
     VectorCopy(ent.origin, ent.oldorigin);
 
+    if (cent->currentState.weapon == WP_PLASMAGUN && CG_PlasmaStyle() >= 0) {
+        CG_PlasmaBolt(cent, ent.origin);
+        return;
+    }
     if (cent->currentState.weapon == WP_PLASMAGUN) {
         ent.reType = RT_SPRITE;
         ent.radius = 16;

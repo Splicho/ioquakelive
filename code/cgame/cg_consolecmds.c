@@ -1029,6 +1029,7 @@ static consoleCommand_t commands[] = {
     {"gorespray", CG_GoreSpray_f},
     {"shockwavetest", CG_ShockwaveTest_f},
     {"railstyletest", CG_RailStyleTest_f},
+    {"plasmatest", CG_PlasmaTest_f},
     {"lightfxtest", CG_LightFxTest_f},
     {"lightfxstats", CG_LightFxStats_f},
     {"eventfxreload", CG_EventFxReload_f},

@@ -155,6 +155,16 @@ typedef enum {
     // along the beam where the segment starts (noise continuity), z flags
     // BEAMFXF_*, shaderTime: game time in seconds, skinNum: seed.
     RT_BEAMFX,
+    // A plasma bolt for the screen space plasma pass of renderergl2 (FX-47;
+    // only sent when r_plasmaCaps is 1, other renderers never see it).
+    // origin: centre, radius: size, oldorigin: direction of flight scaled by
+    // how much the bolt stretches (0..1), axis[0]: the surface normal at an
+    // impact, frame: style (0 goo, 1 star, 2 jelly, 3 mercury, 4 void),
+    // oldframe: 1 for an impact (shaderTime is then the time since it),
+    // shaderTime: age in seconds (game time), skinNum: seed (0..1023),
+    // shaderRGBA: tint, shaderTexCoord[0]: lens strength (0..2, faded),
+    // shaderTexCoord[1]: wobble (0..1.5).
+    RT_PLASMA,
 
     RT_MAX_REF_ENTITY_TYPE
 } refEntityType_t;

@@ -87,6 +87,7 @@ void CG_DemoRewind(int snapshotNum, int serverCommandSequence) {
     CG_InitLocalEntities();
     CG_ClearRailStyles();
     CG_InitMarkPolys();
+    CG_PlasmaClear();
     CG_ClearParticles();
     CG_InitTeamChat();
     trap_S_ClearLoopingSounds(qtrue);

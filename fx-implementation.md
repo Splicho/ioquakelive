@@ -410,6 +410,54 @@ cvar (0 off by default, 1 on, 2 demos only):
   units ahead moved the view 98 px (of 1280) in a demo at mode 2, 18 px in a
   devmap game at mode 1, and 0 px in the game at mode 2 and the demo at 0.
 
+## Plasma bolts (FX-47)
+
+`cg_plasmaStyle` 3..7 replaces the plasma sprite with a ray-marched blob:
+3 goo (the main style), 4 star core, 5 electric jelly, 6 liquid mercury,
+7 void shard (4..7 are prototypes). 1 and 2 are unchanged.
+
+- cgame (code/cgame/cg_plasma.c): CG_Missile hands WP_PLASMAGUN to
+  CG_PlasmaBolt, which sends one `RT_PLASMA` refEntity per bolt (fields in
+  tr_types.h). CG_MissileHitWall / CG_MissileHitPlayer call CG_PlasmaImpact:
+  an impact record (also sent as RT_PLASMA with oldframe 1 for the
+  implosion and pop), marks, a light pulse unless cg_lightFx already gave
+  one, and particles. Particles (droplets, sparks, beads, splash, infall)
+  are evaluated in closed form from their birth, seeded by entity number or
+  impact position and time, and trail drops are born at fixed game-time
+  steps, so a demo replays and seeks the same. A seek back clears them
+  (CG_PlasmaClear from CG_DemoRewind). Jelly arcs are camera-facing strips.
+- The cgame sends RT_PLASMA only when the ROM cvar `r_plasmaCaps` is 1;
+  otherwise (opengl1, Vulkan, no FBOs, `r_plasma 0`) it draws additive and
+  darkening sprites (CG_PlasmaFallbackBolt) with the same particles and marks.
+- Renderer (code/renderergl2/tr_plasma.c, glsl/plasma_*.glsl): bolts are
+  gathered per scene (max 64) and drawn by RB_PlasmaBolts after the heat
+  haze and before sunrays/bokeh/DOF/film. One blit copies the union of the
+  bolts' screen boxes to screenScratchFbo, then one draw call covers every
+  bolt quad; per-bolt data goes in `u_Blobs[64]` (mat4) and
+  `u_BlobInfos[64]`, indexed by position.z. A per-bolt FBO switch or VAO
+  upload cost ~0.1 ms per bolt on Apple's tiled GPU; the batch does not.
+- The shader marches a signed distance per style (20 steps, 8 with
+  `r_plasmaQuality 0`), shades it, and bends the copied scene around the
+  bolt (lensing at theta - thetaE^2/theta). The bend is depth-gated: a pixel
+  whose scene depth is in front of the bolt is never moved or sampled, so a
+  player in front is never hidden or smeared.
+- Every style shares a neon emissive layer (`Neon()` in plasma_fp.glsl):
+  a white-hot centre and a halo in the tint out to GLOW_K (3.4) radii, and
+  never smaller than 1.8% of the view height on screen, so a far bolt reads
+  at least as well as the classic sprite. The pass runs after the tone map,
+  so the halo is the bloom: it does not depend on r_hdr. The void keeps its
+  core black inside a neon rim, and its disk's tilt, precession, spin and
+  particles come from the bolt's seed. The flight direction always reaches
+  the renderer (a stretch of at least 0.002). Mercury's beads glow through
+  a second, additive stage in plasmaFx/bead.
+- `R_ScenePassWanted` asks for the render target when `r_plasma` is on and
+  cg_plasmaStyle >= 3, so a config with r_enablePostProcess 0 still gets the
+  pass after a vid_restart (the cgame prints a hint once).
+- Measuring: `r_plasmaProfile N` (GPU timer of the pass, noisy on macOS),
+  `r_frameStats N` (frame times), `cg_plasmaStats 1` (counts per frame) and
+  `plasmatest [count] [style] [dist] [seconds]` (fixed load in a demo).
+  Numbers in perf.md.
+
 ## Current repair status (2026-11-21)
 
 This section supersedes the historical notes below, including the old DLL-size
