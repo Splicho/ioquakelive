@@ -443,7 +443,8 @@ void R_RenderDlightShadowMaps(const refdef_t* fd) {
         }
         if (numFaces && faceViews[numFaces - 1].dlightShadowLight == order[i] && dl->shadowSlot < 0) {
             dl->shadowSlot = numLights++;
-            VectorCopy(dl->origin, dsPrevOrigins[dsNumPrev++]);
+            VectorCopy(dl->origin, dsPrevOrigins[dsNumPrev]);  // a macro: no ++ inside
+            dsNumPrev++;
         }
     }
     if (!numFaces) {
