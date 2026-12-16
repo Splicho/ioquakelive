@@ -1565,6 +1565,12 @@ typedef struct {
     frontEndCounters_t pc;
     int frontEndMsec;
 
+    // this frame so far: a scene that only simulated (RDF_SIMULATE), and
+    // anything really drawn (a scene, 2D); a frame with the first and not
+    // the second is not presented
+    qboolean frameSimulated;
+    qboolean frameDrawn;
+
     model_t* models[MAX_MOD_KNOWN];
     int numModels;
 
@@ -2209,6 +2215,7 @@ typedef struct {
 
 typedef struct {
     int commandId;
+    qboolean present;   // qfalse: a frame that only simulated (RDF_SIMULATE) and drew nothing
 } swapBuffersCommand_t;
 
 typedef struct {
@@ -2288,6 +2295,10 @@ typedef struct {
     int commandId;
 } exportCubemapsCommand_t;
 
+typedef struct {
+    int commandId;
+} smokeSimulateCommand_t;
+
 typedef enum {
     RC_END_OF_LIST,
     RC_SET_COLOR,
@@ -2301,6 +2312,7 @@ typedef enum {
     RC_CLEARDEPTH,
     RC_CAPSHADOWMAP,
     RC_POSTPROCESS,
+    RC_SMOKE_SIMULATE,
     RC_EXPORT_CUBEMAPS,
     RC_BLOOM_SCENE,
     RC_BLOOM,
@@ -2354,6 +2366,8 @@ void R_SmokeBeginScene(const trRefdef_t* refdef);
 void RB_Smoke(FBO_t* fbo, ivec4_t box);
 int RB_SmokeOpaqueSurfs(const drawSurf_t* drawSurfs, int numDrawSurfs);
 void RB_SmokeMidScene(void);
+void R_AddSmokeSimulateCmd(void);
+const void* RB_SmokeSimulate(const void* data);
 qboolean R_SmokeLightGrid(GLuint tex[3], vec3_t scale, vec3_t offset);
 
 // tr_fluid.c

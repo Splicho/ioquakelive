@@ -522,6 +522,7 @@ void RE_StretchRaw(int x, int y, int w, int h, int cols, int rows, const byte* d
     if (!tr.registered) {
         return;
     }
+    tr.frameDrawn = qtrue;
     R_IssuePendingRenderCommands();
 
     if (tess.numIndexes) {
@@ -1147,11 +1148,18 @@ const void* RB_SwapBuffers(const void* data) {
         RB_EndSurface();
     }
 
+    cmd = (const swapBuffersCommand_t*)data;
+
+    // A frame that only simulated (the smoke prewarm of a demo seek) and drew
+    // nothing has nothing to show: no blit, no swap.  The fence ring below
+    // still keeps the CPU from running far ahead of the card.
+    if (!cmd->present) {
+        goto queued;
+    }
+
     if (r_showImages->integer) {
         RB_ShowImages();
     }
-
-    cmd = (const swapBuffersCommand_t*)data;
 
     if (r_measureOverdraw->integer) {
         int i;
@@ -1212,7 +1220,8 @@ const void* RB_SwapBuffers(const void* data) {
     default, at most MAX_FRAME_FENCES), which waits no longer than a capture
     waits for its own readback.
     */
-    if ((r_maxQueuedFrames->integer > 0 || GLimp_IsHeadless()) && qglFenceSync) {
+queued:
+    if ((r_maxQueuedFrames->integer > 0 || GLimp_IsHeadless() || !cmd->present) && qglFenceSync) {
         int depth = r_maxQueuedFrames->integer > 0 ? r_maxQueuedFrames->integer
                                                    : (int)Com_Clamp(3, MAX_FRAME_FENCES, r_videoReadbackBuffers->integer);
         int slot;
@@ -1233,7 +1242,9 @@ const void* RB_SwapBuffers(const void* data) {
 
     GLimp_LogComment("***************** RB_SwapBuffers *****************\n\n\n");
 
-    GLimp_EndFrame();
+    if (cmd->present) {
+        GLimp_EndFrame();
+    }
 
     backEnd.projection2D = qfalse;
 
@@ -1577,6 +1588,9 @@ void RB_ExecuteRenderCommands(const void* data) {
                 break;
             case RC_POSTPROCESS:
                 data = RB_PostProcess(data);
+                break;
+            case RC_SMOKE_SIMULATE:
+                data = RB_SmokeSimulate(data);
                 break;
             case RC_EXPORT_CUBEMAPS:
                 data = RB_ExportCubemaps(data);

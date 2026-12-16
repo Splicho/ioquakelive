@@ -285,6 +285,7 @@ extern cvar_t* cl_freezeDemo;
 
 void CL_DemoSeekApply(void);
 qboolean CL_DemoFastSeeking(void);
+qboolean CL_DemoPrewarmSimulating(void);
 qboolean CL_DemoSeekFrame(void);
 void CL_DemoDrawSeekFrame(void);
 qboolean CL_DemoReadMessages(qboolean seekStep);

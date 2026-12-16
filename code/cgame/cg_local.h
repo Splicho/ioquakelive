@@ -765,6 +765,7 @@ typedef struct {
     qboolean soundBufferLocked;
     qboolean seeking;
     qboolean seekStep;   // inside CG_DemoSeekStep: no event is played
+    qboolean prewarmSimulate;   // a smoke prewarm frame that only simulates: the scene goes as RDF_SIMULATE, no 2D
     int joinMenuCloseTime;
 
     int voiceChatTime;

@@ -45,6 +45,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #define RDF_NOWORLDMODEL 0x0001
 #define RDF_HYPERSPACE 0x0004
+// A world scene that only runs what simulates over time (the missile smoke
+// volume) and draws nothing: the smoke prewarm of a demo seek.  A frame whose
+// only scene is one of these, with no 2D drawn either, is not presented.
+// Renderers that do not know it draw the scene as usual.
+#define RDF_SIMULATE 0x0040
 
 typedef struct {
     vec3_t xyz;

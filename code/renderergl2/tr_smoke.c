@@ -159,6 +159,7 @@ cvar_t* r_smokeTurbulence;
 cvar_t* r_smokeSelfShadow;
 cvar_t* r_smokeTemporal;
 cvar_t* r_smokePrewarm;
+cvar_t* r_smokePrewarmDrawn;
 cvar_t* r_smokeDepth;
 static cvar_t* cg_smoke;
 
@@ -173,7 +174,9 @@ extern cvar_t* r_directedScale;
 #define SMOKE_MAX_SOURCES 32
 #define SMOKE_MAX_DLIGHTS 16
 #define SMOKE_STEP_MSEC 16
-#define SMOKE_MAX_STEPS 160   // 2.5 s: enough to catch up after a short demo seek
+#define SMOKE_MAX_STEPS 160   // 2.5 s: further behind than this, the smoke starts over
+#define SMOKE_MAX_CATCHUP 4   // steps a frame runs at most; the rest of the time due folds into the last
+#define SMOKE_FOLD_MSEC 48    // the most game time a folded step moves the smoke
 #define SMOKE_SIM_LAG 30   // the volume runs this far behind so every trail event of a step has arrived
 #define SMOKE_TRAIL_GAP 250
 #define SMOKE_QUERY_FRAMES 4
@@ -378,6 +381,9 @@ typedef struct {
 } smokeImpulse_t;
 
 typedef struct {
+    float dt;     // s the smoke moves in this step
+    float span;   // s of game time it covers (more than dt in a folded catch-up step): what decays
+    float time;   // s, its start, for the noise
     int numSources;
     vec4_t sources[SMOKE_MAX_SOURCES * 3];
     int numMovers;
@@ -793,6 +799,9 @@ void R_SmokeInit(void) {
     r_smokePrewarm = ri.Cvar_Get("r_smokePrewarm", "3", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_smokePrewarm, "Seconds of a demo played again before the target of a seek, in short steps, so lit and volumetric missile smoke (cg_smoke 1 and 2) is already there when it gets there, 0 to 5. 0: a seek starts without smoke.");
     ri.Cvar_CheckRange(r_smokePrewarm, 0, 5, qfalse);
+    r_smokePrewarmDrawn = ri.Cvar_Get("r_smokePrewarmDrawn", "0.5", CVAR_ARCHIVE);
+    ri.Cvar_SetDescription(r_smokePrewarmDrawn, "Seconds at the end of the smoke prewarm (r_smokePrewarm) of a demo seek drawn in full, so what builds up over frames (exposure, reflections, the smoke's own history) is settled when the seek lands. The rest only runs the smoke, without drawing: much faster. 5: draw it all (the old, slow prewarm).");
+    ri.Cvar_CheckRange(r_smokePrewarmDrawn, 0, 5, qfalse);
 
     cg_smoke = ri.Cvar_Get("cg_smoke", "0", CVAR_ARCHIVE);
 
@@ -3143,16 +3152,30 @@ static void Smoke_PlanVolume(const trRefdef_t* refdef) {
         smoke.frameGridMin[i] = origin[i] * sq->voxel;
     }
 
+    /*
+    A frame runs the steps that came due, SMOKE_MAX_CATCHUP at most.  Behind
+    by more (a slow frame, a stall), the last one takes the rest of the way:
+    the trails of all that time go in, what fades fades for all of it, and
+    the smoke moves no more than SMOKE_FOLD_MSEC.  Without the cap a stall
+    meant as many steps the next frame, a longer frame and more steps
+    (PERF-08).  Captures and smooth play run one or two steps a frame.
+    */
     smoke.frameStepTime = (smoke.simTime % 1000000) * 0.001f;
-    while (smoke.simTime + SMOKE_STEP_MSEC <= target) {
-        if (n == SMOKE_MAX_STEPS) {
-            // too far behind (a slow frame): skip ahead rather than stall
-            smoke.simTime = target - (target % SMOKE_STEP_MSEC);
-            break;
+    {
+        int start = smoke.simTime;
+        int end = target - (target % SMOKE_STEP_MSEC);
+
+        while (smoke.simTime < end) {
+            smokeStep_t* st = &smoke.steps[n];
+            int t1 = n == SMOKE_MAX_CATCHUP - 1 ? end : smoke.simTime + SMOKE_STEP_MSEC;
+
+            Smoke_BuildStep(st, smoke.simTime, t1);
+            st->span = (t1 - smoke.simTime) * 0.001f;
+            st->dt = MIN(t1 - smoke.simTime, SMOKE_FOLD_MSEC) * 0.001f;
+            st->time = smoke.frameStepTime + (smoke.simTime - start) * 0.001f;
+            smoke.simTime = t1;
+            n++;
         }
-        Smoke_BuildStep(&smoke.steps[n], smoke.simTime, smoke.simTime + SMOKE_STEP_MSEC);
-        smoke.simTime += SMOKE_STEP_MSEC;
-        n++;
     }
     smoke.frameNumSteps = n;
     Smoke_ActiveBounds(smoke.simTime);
@@ -3791,7 +3814,6 @@ occupancy of the part of the grid the steps wrote.
 static void Smoke_RunSteps(void) {
     const smokeQuality_t* sq = &smokeQualities[smoke.quality];
     const smokeProgram_t* p;
-    float dt = SMOKE_STEP_MSEC * 0.001f;
     static const int noShift[3] = {0, 0, 0};
     static const int zero[3] = {0, 0, 0};
     qboolean project = smoke.frameBoxMax[0] > smoke.frameBoxMin[0] && sq->jacobi + sq->fineJacobi > 0;
@@ -3858,14 +3880,17 @@ static void Smoke_RunSteps(void) {
             Smoke_SetInt(p, SU_NUMMOVERS, 0);
             Smoke_SetInt(p, SU_NUMIMPULSES, 0);
         } else {
-            Smoke_SetVec4(p, SU_STEP, dt, smoke.frameStepTime + i * dt, exp(-1.0f * dt), exp(-11.0f * dt));
+            // what fades, fades over the whole span of the step
+            float span = st->span;
+
+            Smoke_SetVec4(p, SU_STEP, st->dt, st->time, exp(-1.0f * span), exp(-11.0f * span));
             // keep per step: density lasts about 2.5 s, heat about a fifth of a second
-            Smoke_SetVec4(p, SU_FORCES, 160.0f, 6.0f, 90.0f, exp(-1.2f * dt));
+            Smoke_SetVec4(p, SU_FORCES, 160.0f, 6.0f, 90.0f, exp(-1.2f * span));
             // z: what is left per step of smoke on its way out, ~2% after the fade
-            Smoke_SetVec4(p, SU_INTERACT, project ? 0.35f : 0.0f, interact, exp(-4.0f * SMOKE_STEP_MSEC / (float)SMOKE_BOX_FADE), 0.0f);
+            Smoke_SetVec4(p, SU_INTERACT, project ? 0.35f : 0.0f, interact, exp(-4.0f * span * 1000.0f / (float)SMOKE_BOX_FADE), 0.0f);
             // x: turbulence, y: what is left per step of the youth of new
             // smoke (velocity w), which fades over about half a second
-            Smoke_SetVec4(p, SU_TURBULENCE, turbulence, turbulence > 0.0f ? exp(-dt / 0.5f) : 0.0f, 0.0f, 0.0f);
+            Smoke_SetVec4(p, SU_TURBULENCE, turbulence, turbulence > 0.0f ? exp(-span / 0.5f) : 0.0f, 0.0f, 0.0f);
             Smoke_SetInt(p, SU_NUMSOURCES, st->numSources);
             Smoke_SetVec4Array(p, SU_SOURCES, st->sources, st->numSources * 3);
             Smoke_SetInt(p, SU_NUMMOVERS, interact > 0.0f ? st->numMovers : 0);
@@ -4395,6 +4420,29 @@ void RB_SmokeMidScene(void) {
 
     FBO_Bind(fbo);
     GL_State(GLS_DEFAULT);
+}
+
+/*
+A scene that only simulates (RDF_SIMULATE, the smoke prewarm of a demo seek):
+the steps that came due, and nothing drawn.  The smoke's history was drawn
+from another place and time: the next drawn frame starts it over.
+*/
+const void* RB_SmokeSimulate(const void* data) {
+    const smokeSimulateCommand_t* cmd = data;
+
+    if (tess.numIndexes)
+        RB_EndSurface();
+
+    if (smoke.framePending && smoke.frameMode == 2 && tr.world && Smoke_InitGL() && Smoke_InitVolume()) {
+        smoke.statSteps += smoke.frameNumSteps;
+        Smoke_RunSteps();
+        smoke.histValid = qfalse;
+    }
+    smoke.framePending = qfalse;
+    smoke.frameNumSteps = 0;
+    smoke.frameClear = qfalse;
+    VectorClear(smoke.frameShift);
+    return (const void*)(cmd + 1);
 }
 
 void RB_Smoke(FBO_t* fbo, ivec4_t box) {
