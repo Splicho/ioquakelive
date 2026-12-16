@@ -5722,14 +5722,19 @@ static void EC_SafetyNets(void) {
 /*
 The audit (r_edgeChipDebug 16), at load, over every triangle the chips
 added or rebuilt (cut faces, chamfers, sunk faces, Vs, inner hulls):
-- uv: its texture mapping stretched or squeezed more than 3 times against
-  its surface's own, over more than 16 units of it: a smear, the streaks
-  of FX-58 (a chamfer's few units of projected face texture are not);
-- outside: its centre in no solid brush (0.1 unit tolerance): it stands in
-  open space, past the brush it came from;
+- uv (chamfers, Vs, hulls): its texture mapping stretched or squeezed more
+  than 3 times against its surface's own, over more than 16 units of it: a
+  smear, the streaks of FX-58 (a chamfer's few units of projected face
+  texture are not);
+- outside (all but the cut faces): its centre in no solid brush (0.1 unit
+  tolerance): it stands in open space, past the brush it came from;
 - unhidden (all but the cut faces): its centre only in brushes that cannot
   hide it (a sky side, see-through sides, nodraw sides open to the map), so
   it covers the sky or shows through.
+The cut faces are pieces of the map's own faces, where they were, with
+their texture; the sunk faces are copies of them, texture included: what
+they could flag is the map's (faces of nonsolid brushes, surfaces mapped
+unevenly), so they are left out of uv, and the cut faces of outside.
 One line per map ("edgechip audit: ..."), the first 8 of each check with where.
 r_edgeChipDebug 32 builds the hulls as they were before FX-58, to check the
 audit still finds them.
@@ -5859,11 +5864,11 @@ static void EC_Audit(void) {
                     VectorMA(c, 1.0f / 3.0f, v[k]->xyz, c);
                 // a smear (or squeeze) shows when it runs farther than EC_AUDIT_RUN: a chamfer's few units of
                 // projected face texture do not
-                if (kind && srcMax > 0.0f && EC_StScale(v[0]->xyz, v[1]->xyz, v[2]->xyz, v[0]->st, v[1]->st, v[2]->st, &smax, &smin, ext)) {
+                if (kind != 0 && kind != 2 && srcMax > 0.0f && EC_StScale(v[0]->xyz, v[1]->xyz, v[2]->xyz, v[0]->st, v[1]->st, v[2]->st, &smax, &smin, ext)) {
                     if ((smax > srcMax * EC_AUDIT_STRETCH && ext[0] > EC_AUDIT_RUN) || (smin * EC_AUDIT_STRETCH < srcMin && ext[1] > EC_AUDIT_RUN))
                         flags |= 1;
                 }
-                if (!EC_InBrushes(c, 0.1f, qtrue, &hides))
+                if (kind && !EC_InBrushes(c, 0.1f, qtrue, &hides))
                     flags |= 2;
                 else if (kind && !hides)
                     flags |= 4;
