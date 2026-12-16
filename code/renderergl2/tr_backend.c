@@ -1505,6 +1505,9 @@ const void* RB_PostProcess(const void* data) {
 	}
 #endif
 
+    // r_dlightShadowsDebug: the dynamic light shadow atlas in a corner
+    RB_DlightShadowDebug(dstFbo);
+
     if (0 && R_SUNLIGHT_MODE()) {
         ivec4_t dstBox;
         VectorSet4(dstBox, 0, glConfig.vidHeight - 128, 128, 128);

@@ -97,6 +97,7 @@ cvar_t* r_dlightShadowsSlopeBias;
 cvar_t* r_dlightShadowsNormalBias;
 cvar_t* r_dlightShadowsCasterGap;
 cvar_t* r_dlightShadowsNear;
+cvar_t* r_dlightShadowsDebug;
 cvar_t* r_dlightShadowsProfile;
 
 static int dsTileSize;  // texels of a face, as the atlas was made
@@ -164,6 +165,8 @@ void R_DlightShadowsRegister(void) {
     ri.Cvar_SetDescription(r_dlightShadowsNear,
                            "Near plane of the dynamic light shadow faces, world units: nothing this close to a light along an axis casts. An impact's light sits "
                            "14 units off the wall it hit, which in a corner or on a step can be inside the next brush.");
+    r_dlightShadowsDebug = ri.Cvar_Get("r_dlightShadowsDebug", "0", CVAR_TEMP);
+    ri.Cvar_SetDescription(r_dlightShadowsDebug, "1: show the dynamic light shadow atlas (6 faces a row, a light a row) and print the shadowed lights.");
     r_dlightShadowsProfile = ri.Cvar_Get("r_dlightShadowsProfile", "0", CVAR_TEMP);
     ri.Cvar_SetDescription(r_dlightShadowsProfile, "Print the GPU time of the dynamic light shadow pass over this many frames that drew one.");
 }
@@ -510,6 +513,12 @@ void R_RenderDlightShadowMaps(const refdef_t* fd) {
     }
     dsCurrentOrigin = NULL;
     dsLastLights = numSlots;
+    if (r_dlightShadowsDebug->integer) {
+        for (j = 0; j < numSlots; j++) {
+            ri.Printf(PRINT_ALL, "dlight shadow %d: (%.0f %.0f %.0f) radius %.0f faces 0x%02x\n", j, slotOrigin[j][0], slotOrigin[j][1], slotOrigin[j][2],
+                      slotRadius[j], slotFaces[j]);
+        }
+    }
     dsLastFaces = i;
 
     // every light of a slot reads its faces, with its depth range
@@ -629,4 +638,22 @@ void RB_DlightShadowViewEnd(void) {
     dsQueryPending[dsQueryIndex] = qtrue;
     dsQueryIndex = (dsQueryIndex + 1) % DSHADOW_QUERIES;
     dsQueryOpen = qfalse;
+}
+
+/*
+r_dlightShadowsDebug: the atlas, raw depth (near black, far white), in the
+top left corner of the screen.  The comparison is turned off for the blit.
+*/
+void RB_DlightShadowDebug(FBO_t* dstFbo) {
+    ivec4_t box;
+    int h;
+
+    if (!r_dlightShadowsDebug || !r_dlightShadowsDebug->integer || !tr.dlightShadowImage) {
+        return;
+    }
+    h = glConfig.vidHeight * 3 / 4;
+    VectorSet4(box, 0, glConfig.vidHeight - h, h * 6 / 8, h);
+    qglTextureParameterfEXT(tr.dlightShadowImage->texnum, GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+    FBO_BlitFromTexture(tr.dlightShadowImage, NULL, NULL, dstFbo, box, NULL, NULL, 0);
+    qglTextureParameterfEXT(tr.dlightShadowImage->texnum, GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_R_TO_TEXTURE);
 }

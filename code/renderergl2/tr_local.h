@@ -2564,6 +2564,8 @@ qboolean R_DlightShadowSkipEntity(const trRefEntity_t* ent);
 void RB_DlightShadowUniforms(shaderProgram_t* sp, const dlight_t* dl);
 void RB_DlightShadowViewBegin(void);
 void RB_DlightShadowViewEnd(void);
+void RB_DlightShadowDebug(FBO_t* dstFbo);
+extern cvar_t* r_dlightShadowsDebug;
 extern const char* fallbackShader_dshadow_common;
 
 /* ambient occlusion (tr_ao.c) */
