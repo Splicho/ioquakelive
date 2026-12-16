@@ -98,6 +98,13 @@ cvar_t* cl_allowConsoleChat;
 cvar_t* com_allowConsole;
 
 int time_game;
+qboolean com_frameTimeLogging;
+int64_t com_cgameUs;
+int64_t com_sceneUs;
+static cvar_t* com_frameTimeLog;
+static fileHandle_t com_frameTimeFile;
+static int64_t com_frameTimeLast;
+static int com_frameTimeFrames;
 int time_frontend;
 int time_backend;
 
@@ -2152,6 +2159,8 @@ void Com_Init(char* commandLine) {
     Cvar_Get("r_maskMinidriver", "0", CVAR_LATCH);
     com_workers = Cvar_Get("com_workers", "-1", CVAR_ARCHIVE | CVAR_LATCH);
     com_preciseFrameTiming = Cvar_Get("com_preciseFrameTiming", "1", CVAR_ARCHIVE);
+    com_frameTimeLog = Cvar_Get("com_frameTimeLog", "", CVAR_TEMP);
+    Cvar_SetDescription(com_frameTimeLog, "Writes one line per frame (frame, cgame and scene microseconds) to this file in the homepath; \"\" closes it.");
 
     Com_JobsInit();
     Cvar_Get("com_errorMessage", "", CVAR_ROM | CVAR_NORESTART);
@@ -2472,8 +2481,63 @@ static void Com_FrameTimes_f(void) {
     Com_Printf("frametimes: measuring %i frames...\n", wanted);
 }
 
+/*
+com_frameTimeLog <file>: one text line per frame into <homepath>/<game>/<file>, for tools/bench.py (PERF-06):
+  <frame us> <cgame us> <scene us>
+frame us is the time from the previous frame's start to this one's (what the player sees, swap and waits
+included); cgame us is CG_DRAW_ACTIVE_FRAME without the renderer front end of its scenes; scene us is that
+front end (RE_RenderScene). Setting the cvar to "" closes the file. Unlike frametimes, it has no frame cap.
+*/
+static void Com_FrameTimeLogClose(void) {
+    if (com_frameTimeFile) {
+        FS_FCloseFile(com_frameTimeFile);
+        com_frameTimeFile = 0;
+        Com_Printf("frametimelog: closed after %i frames\n", com_frameTimeFrames);
+    }
+    com_frameTimeLogging = qfalse;
+    com_frameTimeLast = 0;
+}
+
+static void Com_FrameTimeLogFrame(void) {
+    char line[64];
+    int64_t now;
+    int len;
+
+    if (com_frameTimeLog->modified) {
+        com_frameTimeLog->modified = qfalse;
+        Com_FrameTimeLogClose();
+        if (com_frameTimeLog->string[0]) {
+            com_frameTimeFile = FS_FOpenFileWrite(com_frameTimeLog->string);
+            if (!com_frameTimeFile) {
+                Com_Printf(S_COLOR_YELLOW "frametimelog: can't write %s\n", com_frameTimeLog->string);
+                return;
+            }
+            Q_strncpyz(line, "# openql frametimelog v1: frame_us cgame_us scene_us\n", sizeof(line));
+            FS_Write(line, strlen(line), com_frameTimeFile);
+            com_frameTimeFrames = 0;
+            com_frameTimeLogging = qtrue;
+            com_cgameUs = com_sceneUs = 0;
+            Com_Printf("frametimelog: writing %s\n", com_frameTimeLog->string);
+        }
+    }
+    if (!com_frameTimeFile) {
+        return;
+    }
+    now = Sys_Microseconds();
+    if (com_frameTimeLast) {
+        len = Com_sprintf(line, sizeof(line), "%lld %lld %lld\n", (long long)(now - com_frameTimeLast),
+                          (long long)(com_cgameUs - com_sceneUs), (long long)com_sceneUs);
+        FS_Write(line, len, com_frameTimeFile);
+        com_frameTimeFrames++;
+    }
+    com_frameTimeLast = now;
+    com_cgameUs = com_sceneUs = 0;
+}
+
 static void Com_FrameTimeSample(void) {
     int64_t now;
+
+    Com_FrameTimeLogFrame();
 
     if (!com_ftWanted) {
         return;
@@ -2884,6 +2948,7 @@ void Com_Frame(void) {
 }
 
 void Com_Shutdown(void) {
+    Com_FrameTimeLogClose();
     Steam_Shutdown();
     ZMQ_Shutdown();
     if (logfile) {

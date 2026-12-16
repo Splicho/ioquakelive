@@ -674,7 +674,14 @@ static intptr_t CL_CgameSystemCallsInner(intptr_t* args) {
             re.AddAdditiveLightToScene(VMA(1), VMF(2), VMF(3), VMF(4), VMF(5));
             return 0;
         case CG_R_RENDERSCENE:
-            re.RenderScene(VMA(1));
+            if (com_frameTimeLogging) {
+                int64_t start = Sys_Microseconds();
+
+                re.RenderScene(VMA(1));
+                com_sceneUs += Sys_Microseconds() - start;
+            } else {
+                re.RenderScene(VMA(1));
+            }
             return 0;
         case CG_R_BEGINBLOOMSCENE:
             re.BeginBloomScene();
@@ -913,7 +920,12 @@ qboolean CL_GameCommand(void) {
 }
 
 void CL_CGameRendering(stereoFrame_t stereo) {
+    int64_t start = com_frameTimeLogging ? Sys_Microseconds() : 0;
+
     VM_Call(cgvm, CG_DRAW_ACTIVE_FRAME, cl.serverTime, stereo, clc.demoplaying, (int)(cl.serverTimeFraction * 1000.0f));
+    if (com_frameTimeLogging) {
+        com_cgameUs += Sys_Microseconds() - start;
+    }
     VM_Debug(0);
 }
 

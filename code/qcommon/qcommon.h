@@ -644,6 +644,12 @@ extern int time_game;
 extern int time_frontend;
 extern int time_backend;
 
+// com_frameTimeLog (PERF-06): per-frame microseconds spent in cgame's CG_DRAW_ACTIVE_FRAME and in the
+// renderer front end of its scenes, filled by the client only while the log is open
+extern qboolean com_frameTimeLogging;
+extern int64_t com_cgameUs;
+extern int64_t com_sceneUs;
+
 extern int com_frameTime;
 
 extern qboolean com_errorEntered;
