@@ -6,6 +6,11 @@ uniform vec3      u_LightRight;
 uniform vec4      u_LightOrigin;
 uniform float     u_LightRadius;
 uniform vec4      u_EffectParams;  // x: blur radius in shadow map space, y: darkest opacity
+#if defined(USE_CONTACT_SHADOW)
+// the contact shadows (tr_contactshadow.c) the main pass already applied
+uniform sampler2D u_ContactShadowMap;
+uniform vec4      u_ContactShadowParams;  // x 1 where they apply, y share of the light they act on
+#endif
 varying vec3      var_Position;
 varying vec3      var_Normal;
 
@@ -75,6 +80,20 @@ void main()
 	// shadow keeps its weight instead of thinning out.
 	intensity *= smoothstep(0.0, 0.6, part / 16.0);
 
+	float darkness = clamp(intensity, 0.0, 1.0) * u_EffectParams.y;
+
+#if defined(USE_CONTACT_SHADOW)
+	// The surface was already scaled by the contact shadow, m: blend so the
+	// result is the darker of the two shadows, not both on top of each other.
+	if (u_ContactShadowParams.x > 0.5)
+	{
+		float m = mix(1.0, texture2D(u_ContactShadowMap, gl_FragCoord.xy * r_FBufScale).r, u_ContactShadowParams.y);
+		darkness = clamp(1.0 - (1.0 - darkness) / max(m, 0.001), 0.0, 1.0);
+		if (darkness <= 0.0)
+			discard;
+	}
+#endif
+
 	gl_FragColor.rgb = vec3(0);
-	gl_FragColor.a = clamp(intensity, 0.0, 1.0) * u_EffectParams.y;
+	gl_FragColor.a = darkness;
 }
