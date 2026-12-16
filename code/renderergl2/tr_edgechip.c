@@ -79,7 +79,7 @@ void R_EdgeChipInit(void) {
     r_edgeChipProfile = ri.Cvar_Get("r_edgeChipProfile", "0", CVAR_TEMP);
     ri.Cvar_SetDescription(r_edgeChipProfile, "Measuring aid: prints the GPU time, back end CPU time and frame interval of the next N frames (best, median, worst), then goes back to 0.");
     r_edgeChipDebug = ri.Cvar_Get("r_edgeChipDebug", "0", CVAR_TEMP | CVAR_LATCH);
-    ri.Cvar_SetDescription(r_edgeChipDebug, "Checking aid (bits, needs vid_restart): 1 prints the load times, every stretch held back (a face covered by another brush or not drawn) and every cut left whole, and writes edgechip/<map>_leaks<pass>.txt, 4 checks the seal without dropping a stretch, 8 leaves the stretches near r_edgeChipDebugPoint plain, 16 audits every chip, net and hull triangle (texture stretched, outside every brush, in a brush that cannot hide it: sky, see-through) and prints the counts, 32 builds the inner hulls as before FX-58 (to check the audit finds them), 2 writes edgechip/<map>_cams.txt, camera views of the chipped edges, and keeps what edgechip_sweep needs.");
+    ri.Cvar_SetDescription(r_edgeChipDebug, "Checking aid (bits, needs vid_restart): 1 prints the load times, every stretch held back (a face covered by another brush or not drawn) and every cut left whole, and writes edgechip/<map>_leaks<pass>.txt, 4 checks the seal without dropping a stretch, 8 leaves the stretches near r_edgeChipDebugPoint plain, 16 audits every chip, net and hull triangle (texture stretched, outside every brush, in a brush that cannot hide it: sky, see-through) and prints the counts, 32 builds the safety nets and inner hulls as before FX-58 (to check the audit finds them), 2 writes edgechip/<map>_cams.txt, camera views of the chipped edges, and keeps what edgechip_sweep needs.");
     r_edgeChipVerify = ri.Cvar_Get("r_edgeChipVerify", "0", CVAR_ARCHIVE | CVAR_LATCH);
     ri.Cvar_SetDescription(r_edgeChipVerify, "r_edgeChip: at load, prove every chip sealed (no open edge the plain map did not have) and leave plain the stretches that are not; slower to load. 0 off (the inner hulls and safety nets stand behind the chips), 1 on. Needs vid_restart.");
     r_edgeChipSafety = ri.Cvar_Get("r_edgeChipSafety", "1", CVAR_ARCHIVE | CVAR_LATCH);
@@ -2754,6 +2754,78 @@ static int EC_BuildVert(ecBuild_t* b, const ecVert_t* v, const vec3_t normal, fl
     return b->numVerts - 1;
 }
 
+// is p inside a solid brush (tol: how far out of its planes still counts); *hides: one of them can hide geometry
+// (gather: find the brushes near p first; otherwise the ones EC_BrushesInBox found last)
+static qboolean EC_InBrushes(const vec3_t p, float tol, qboolean gather, qboolean* hides) {
+    vec3_t mins, maxs;
+    int k, j, in = 0;
+
+    *hides = qfalse;
+    if (gather) {
+        VectorSet(mins, p[0] - 0.5f, p[1] - 0.5f, p[2] - 0.5f);
+        VectorSet(maxs, p[0] + 0.5f, p[1] + 0.5f, p[2] + 0.5f);
+        EC_BrushesInBox(mins, maxs);
+    }
+    for (k = 0; k < ecf.numBrushes; k++) {
+        int b = ecf.brush[k];
+        const dbrush_t* brush = &ec.brushes[b];
+        for (j = 0; j < brush->numSides; j++) {
+            const cplane_t* pl = &ec.w->planes[ec.sides[brush->firstSide + j].planeNum];
+            if (DotProduct(p, pl->normal) - pl->dist > tol)
+                break;
+        }
+        if (j < brush->numSides)
+            continue;
+        in = 1;
+        if (EC_HullOk(b)) {
+            *hides = qtrue;
+            break;
+        }
+    }
+    return in;
+}
+
+
+/*
+A safety net triangle (sunk face, V, hull) stands only where a brush that
+can hide it holds it: its corners and centre each inside one (a tenth of a
+unit of slack).  Elsewhere it would stand in the open (a V under an edge of
+a brush thinner than the V, a sunk face past its brush) or cover the sky.
+Needs the brush grid (EC_BuildBrushGrid); without it every net is kept.
+*/
+static int ec_netTrisCut;
+
+static qboolean EC_NetTriHidden(const ecBuild_t* b, int i0, int i1, int i2) {
+    const float* p[3] = {b->verts[i0].xyz, b->verts[i1].xyz, b->verts[i2].xyz};
+    vec3_t mins, maxs, c;
+    qboolean hides;
+    int k;
+
+    if (!ecb.stamp || (r_edgeChipDebug->integer & 32))
+        return qtrue;
+    ClearBounds(mins, maxs);
+    VectorClear(c);
+    for (k = 0; k < 3; k++) {
+        AddPointToBounds(p[k], mins, maxs);
+        VectorMA(c, 1.0f / 3.0f, p[k], c);
+    }
+    for (k = 0; k < 3; k++) {
+        mins[k] -= 0.5f;
+        maxs[k] += 0.5f;
+    }
+    ecf.failed = qfalse;
+    EC_BrushesInBox(mins, maxs);
+    if (ecf.failed)
+        return qtrue;
+    for (k = 0; k < 4; k++) {
+        if (!EC_InBrushes(k < 3 ? p[k] : c, 0.1f, qfalse, &hides) || !hides) {
+            ec_netTrisCut++;
+            return qfalse;
+        }
+    }
+    return qtrue;
+}
+
 static int ec_safety;  // 0: chipped geometry, 1: sunk faces, 2: V under the stretches
 
 static void EC_BuildTri(ecBuild_t* b, int i0, int i1, int i2) {
@@ -2761,6 +2833,8 @@ static void EC_BuildTri(ecBuild_t* b, int i0, int i1, int i2) {
         return;
     if (ec_safety) {
         int k = ec_safety - 1;
+        if (!EC_NetTriHidden(b, i0, i1, i2))
+            return;
         EC_GROW(b->safe[k], b->numSafe[k], b->maxSafe[k], 3);
         b->safe[k][b->numSafe[k]++] = i0;
         b->safe[k][b->numSafe[k]++] = i1;
@@ -2792,6 +2866,8 @@ static float EC_TriArea2(const float* a, const float* b, const float* c) {
     return DotProduct(n, n);
 }
 
+static void EC_SampleTri(int surfNum, int tri, const float* bary, const vec3_t p, ecVert_t* out);
+
 // attributes of a point next to a surface, extrapolated from its original triangles
 static void EC_SampleSurface(int surfNum, const vec3_t p, ecVert_t* out) {
     const msurface_t* surf = &ec.w->surfaces[surfNum];
@@ -2818,6 +2894,52 @@ static void EC_SampleSurface(int surfNum, const vec3_t p, ecVert_t* out) {
         }
     }
 
+    EC_SampleTri(surfNum, bestTri, bestBary, p, out);
+}
+
+// the largest triangle of a surface (its index in cv->indexes): one affine mapping for a whole net or hull side
+static int ec_bigTriSurf = -1, ec_bigTri;
+
+static int EC_SurfaceBigTri(int surfNum) {
+    const srfBspSurface_t* cv = (const srfBspSurface_t*)ec.w->surfaces[surfNum].data;
+    float best = -1.0f;
+    int i;
+
+    if (ec_bigTriSurf == surfNum)
+        return ec_bigTri;
+    ec_bigTri = 0;
+    for (i = 0; i + 2 < cv->numIndexes; i += 3) {
+        float a = EC_TriArea2(cv->verts[cv->indexes[i]].xyz, cv->verts[cv->indexes[i + 1]].xyz, cv->verts[cv->indexes[i + 2]].xyz);
+        if (a > best) {
+            best = a;
+            ec_bigTri = i;
+        }
+    }
+    ec_bigTriSurf = surfNum;
+    return ec_bigTri;
+}
+
+// attributes of a point next to a surface, extrapolated from one of its triangles
+static void EC_SampleSurfaceOn(int surfNum, int tri, const vec3_t p, ecVert_t* out) {
+    const srfBspSurface_t* cv = (const srfBspSurface_t*)ec.w->surfaces[surfNum].data;
+    const float* n = cv->cullPlane.normal;
+    float bary[3] = {1.0f, 0.0f, 0.0f};
+    vec3_t q;
+    int a0, a1;
+
+    VectorMA(p, -(DotProduct(p, n) - cv->cullPlane.dist), n, q);
+    EC_PlaneAxes(n, &a0, &a1);
+    if (!EC_Bary(cv->verts[cv->indexes[tri]].xyz, cv->verts[cv->indexes[tri + 1]].xyz, cv->verts[cv->indexes[tri + 2]].xyz, q, a0, a1, bary)) {
+        bary[0] = 1.0f;
+        bary[1] = bary[2] = 0.0f;
+    }
+    EC_SampleTri(surfNum, tri, bary, p, out);
+}
+
+static void EC_SampleTri(int surfNum, int tri, const float* bary, const vec3_t p, ecVert_t* out) {
+    const srfBspSurface_t* cv = (const srfBspSurface_t*)ec.w->surfaces[surfNum].data;
+    int bestTri = tri;
+    const float* bestBary = bary;
     {
         ecVert_t v[3];
         int k;
@@ -2965,6 +3087,8 @@ static int ec_stripsBuilt, ec_stripsSkipped, ec_stripsPatched, ec_stripTris, ec_
 #define EC_STRIP_PATCHED 2
 #define EC_STRIP_SKIPPED 4
 
+static void EC_HullSample(int surfNum, const vec3_t p, const vec3_t facing, const vec3_t pivot, ecVert_t* out);
+
 // emits a triangle wound to face dir (in the surface's winding)
 static void EC_BackstopTri(int surfNum, const vec3_t a, const vec3_t b2, const vec3_t c, const vec3_t facing) {
     ecBuild_t* b = &ec.builds[surfNum];
@@ -2980,9 +3104,16 @@ static void EC_BackstopTri(int surfNum, const vec3_t a, const vec3_t b2, const v
     VectorNormalize(n);
     if (DotProduct(n, facing) < 0.0f)
         VectorScale(n, -1.0f, n);
-    EC_SampleSurface(surfNum, a, &v[0]);
-    EC_SampleSurface(surfNum, b2, &v[1]);
-    EC_SampleSurface(surfNum, c, &v[2]);
+    if (r_edgeChipDebug->integer & 32) {
+        // checking aid: projected straight, as before FX-58
+        EC_SampleSurface(surfNum, a, &v[0]);
+        EC_SampleSurface(surfNum, b2, &v[1]);
+        EC_SampleSurface(surfNum, c, &v[2]);
+    } else {
+        EC_HullSample(surfNum, a, n, a, &v[0]);
+        EC_HullSample(surfNum, b2, n, a, &v[1]);
+        EC_HullSample(surfNum, c, n, a, &v[2]);
+    }
     for (k = 0; k < 3; k++)
         idx[k] = EC_BuildVert(b, &v[k], n, 1.0f);
     // n faces the way asked; (a, b, c) winds counter clockwise about it when its cross product agrees
@@ -3027,7 +3158,7 @@ static void EC_HullSample(int surfNum, const vec3_t p, const vec3_t facing, cons
         VectorCopy(d, q);
     }
     VectorAdd(pivot, q, q);
-    EC_SampleSurface(surfNum, q, out);
+    EC_SampleSurfaceOn(surfNum, EC_SurfaceBigTri(surfNum), q, out);
     VectorCopy(p, out->xyz);
 }
 
@@ -5672,34 +5803,6 @@ static qboolean EC_StScale(const float* p0, const float* p1, const float* p2, co
     return qtrue;
 }
 
-// is p inside a solid brush (tol: how far out of its planes still counts); *hides: one of them can hide geometry
-static qboolean EC_AuditInside(const vec3_t p, float tol, qboolean* hides) {
-    vec3_t mins, maxs;
-    int k, j, in = 0;
-
-    *hides = qfalse;
-    VectorSet(mins, p[0] - 0.5f, p[1] - 0.5f, p[2] - 0.5f);
-    VectorSet(maxs, p[0] + 0.5f, p[1] + 0.5f, p[2] + 0.5f);
-    EC_BrushesInBox(mins, maxs);
-    for (k = 0; k < ecf.numBrushes; k++) {
-        int b = ecf.brush[k];
-        const dbrush_t* brush = &ec.brushes[b];
-        for (j = 0; j < brush->numSides; j++) {
-            const cplane_t* pl = &ec.w->planes[ec.sides[brush->firstSide + j].planeNum];
-            if (DotProduct(p, pl->normal) - pl->dist > tol)
-                break;
-        }
-        if (j < brush->numSides)
-            continue;
-        in = 1;
-        if (EC_HullOk(b)) {
-            *hides = qtrue;
-            break;
-        }
-    }
-    return in;
-}
-
 static void EC_Audit(void) {
     int bad[3][EC_AUDIT_KINDS], printed[3] = {0, 0, 0}, checked = 0, s, kind, i, k;
     const char* const what[3] = {"uv", "outside", "unhidden"};
@@ -5708,7 +5811,10 @@ static void EC_Audit(void) {
         ri.Printf(PRINT_WARNING, "edgechip audit: skipped (out of memory)\n");
         return;
     }
-    EC_BuildBrushGrid();
+    if (!ecb.stamp) {
+        ri.Printf(PRINT_WARNING, "edgechip audit: skipped (no brush grid)\n");
+        return;
+    }
     Com_Memset(bad, 0, sizeof(bad));
     for (s = 0; s < ec.w->numsurfaces; s++) {
         const ecBuild_t* b = &ec.builds[s];
@@ -5753,11 +5859,11 @@ static void EC_Audit(void) {
                     VectorMA(c, 1.0f / 3.0f, v[k]->xyz, c);
                 // a smear (or squeeze) shows when it runs farther than EC_AUDIT_RUN: a chamfer's few units of
                 // projected face texture do not
-                if (srcMax > 0.0f && EC_StScale(v[0]->xyz, v[1]->xyz, v[2]->xyz, v[0]->st, v[1]->st, v[2]->st, &smax, &smin, ext)) {
+                if (kind && srcMax > 0.0f && EC_StScale(v[0]->xyz, v[1]->xyz, v[2]->xyz, v[0]->st, v[1]->st, v[2]->st, &smax, &smin, ext)) {
                     if ((smax > srcMax * EC_AUDIT_STRETCH && ext[0] > EC_AUDIT_RUN) || (smin * EC_AUDIT_STRETCH < srcMin && ext[1] > EC_AUDIT_RUN))
                         flags |= 1;
                 }
-                if (!EC_AuditInside(c, 0.1f, &hides))
+                if (!EC_InBrushes(c, 0.1f, qtrue, &hides))
                     flags |= 2;
                 else if (kind && !hides)
                     flags |= 4;
@@ -5774,7 +5880,6 @@ static void EC_Audit(void) {
             }
         }
     }
-    EC_FreeBrushGrid();
     ri.Printf(PRINT_ALL, "edgechip audit: %s: %d triangles checked; uv %d, outside %d, unhidden %d", ec.w->baseName, checked,
               bad[0][0] + bad[0][1] + bad[0][2] + bad[0][3] + bad[0][4], bad[1][0] + bad[1][1] + bad[1][2] + bad[1][3] + bad[1][4],
               bad[2][0] + bad[2][1] + bad[2][2] + bad[2][3] + bad[2][4]);
@@ -5894,8 +5999,7 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
             }
         }
     }
-    EC_MarkHulls();
-    EC_FreeBrushGrid();
+    EC_MarkHulls();  // the brush grid stays for the safety nets (EC_NetTriHidden) and the audit
     // which bands touch which surface
     ec.surfFirstBand = malloc(sizeof(int) * (w->numsurfaces + 1));
     ec.surfNumBands = malloc(sizeof(int) * (w->numsurfaces + 1));
@@ -5997,9 +6101,12 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
     EC_FREE(ec_redoCells);
     EC_FREE(ec_surfStats);
     tSafety = ri.Milliseconds();
+    ec_netTrisCut = 0;
+    ec_bigTriSurf = -1;
     EC_SafetyNets();
     if (r_edgeChipDebug->integer & 16)
         EC_Audit();
+    EC_FreeBrushGrid();
 
     EC_FREE(ec_hullInset);
     EC_FREE(ec_hullSurf);
@@ -6067,8 +6174,8 @@ void R_EdgeChipWorld(world_t* w, const byte* fileBase, int fileLen, const dheade
                   ec.numLeaksLeft ? " (LEAKS LEFT)" : "");
     if (r_edgeChipDebug->integer & 1)
         ri.Printf(PRINT_ALL, "edgechip: %d stretches overlapped one along the same line\n", ec.numEdgesOverlap);
-    ri.Printf(PRINT_ALL, "r_edgeChip: %d inner hulls (%d triangles), %d stretches left plain for a brush too thin for its hull, %d on a brush that cannot hide one (sky, see-through)\n",
-              ec.numHulls, ec.numHullTris, ec.numHullDropped, ec.numHullUnsafe);
+    ri.Printf(PRINT_ALL, "r_edgeChip: %d inner hulls (%d triangles), %d stretches left plain for a brush too thin for its hull, %d on a brush that cannot hide one (sky, see-through); %d safety net triangles left out where no brush hides them\n",
+              ec.numHulls, ec.numHullTris, ec.numHullDropped, ec.numHullUnsafe, ec_netTrisCut);
 
     // free
     EC_FREE(ecv_verts);
