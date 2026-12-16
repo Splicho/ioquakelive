@@ -84,6 +84,34 @@ Cvars for simple rendering features:
                                      1-16 - Some.
                                      17+  - Too much!
 
+*  `r_taa`                          - Temporal anti-aliasing.  The view is
+                                   drawn a fraction of a pixel off each frame
+                                   (Halton 2,3, 8 phases) and the frames are
+                                   blended along the motion of what is on
+                                   screen.  Needs a render target: if r_hdr
+                                   is 0 and no other effect made one when the
+                                   renderer started, it takes a vid_restart.
+                                   Works with or without multisampling.
+                                     0 - Off. (default)
+                                     1 - Always.
+                                     2 - Only while a demo is playing.
+
+*  `r_taaFeedback`                  - How much of the history is kept each
+                                   frame, 0.5 to 0.98.  Higher: smoother
+                                   edges and less shimmer, more trailing on
+                                   what moves. (default 0.9)
+
+*  `r_taaSharpen`                   - Sharpening after the resolve, 0 to 1.
+                                   The history is never sharpened, only the
+                                   image passed on. (default 0.25)
+
+*  `r_taaDebug`                     - 1: the motion buffer (red/green the
+                                   motion, blue the speed).  2: what each
+                                   pixel is (red the view weapon, green an
+                                   entity, blue the distance).  3: print each
+                                   history reset (seek, camera jump, new map,
+                                   view size, off).
+
 *  `r_ssao`                         - Enable screen-space ambient occlusion.
                                    Currently eats framerate and has some
                                    visible artifacts.

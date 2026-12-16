@@ -1343,7 +1343,12 @@ void R_RenderView(viewParms_t* parms) {
 
     R_SetupProjection(&tr.viewParms, r_zproj->value, tr.viewParms.zFar, qtrue);
 
+    // r_taa: the main view is drawn a fraction of a pixel off
+    R_TaaJitterView(&tr.viewParms);
+
     R_GenerateDrawSurfs();
+
+    R_TaaEndView(&tr.viewParms);
 
     numDrawSurfs = tr.refdef.numDrawSurfs;
     if (numDrawSurfs > MAX_DRAWSURFS) {

@@ -1408,7 +1408,8 @@ qboolean R_ScenePassWanted(void) {
     if (r_plasma && r_plasma->integer && ri.Cvar_VariableIntegerValue("cg_plasmaStyle") >= 3) {
         return qtrue;
     }
-    return r_film->integer || r_dof->integer || r_waterRefraction->integer || r_shockwave->integer || r_heatHaze->integer || r_ao->integer;
+    return r_film->integer || r_dof->integer || r_waterRefraction->integer || r_shockwave->integer || r_heatHaze->integer || r_ao->integer ||
+           (r_taa && r_taa->integer);
 }
 
 void R_Register(void) {
@@ -1489,6 +1490,7 @@ void R_Register(void) {
     R_AoInit();
     R_SoftSpritesInit();
     R_EdgeChipInit();
+    R_TaaInit();
 
     r_normalMapping = ri.Cvar_Get("r_normalMapping", "0", CVAR_ARCHIVE | CVAR_LATCH);
     r_specularMapping = ri.Cvar_Get("r_specularMapping", "0", CVAR_ARCHIVE | CVAR_LATCH);
@@ -1836,6 +1838,7 @@ void RE_Shutdown(qboolean destroyWindow) {
         R_HeatHazeShutdown();
         R_SunShaftsShutdown();
         R_SsrShutdown();
+        R_TaaShutdown();
         R_LavaShutdown();
         R_AoShutdown();
         R_SoftSpritesShutdown();

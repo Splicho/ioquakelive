@@ -124,6 +124,107 @@ other renderers 0 (the cgame then draws the FX-16/FX-25 polygons and sprites).
   wall). What is left is the layer itself: the pixels of big overlapping
   floor pools.
 
+## Temporal anti-aliasing, r_taa (FX-36)
+
+`r_taa 1` (or `2`, demos only) in renderergl2, `code/renderergl2/tr_taa.c`,
+shaders `glsl/taa_*.glsl` (full screen passes) and `glsl/taavelocity_*.glsl`
+(entity motion). Cvars: `r_taaFeedback` (0.9), `r_taaSharpen` (0.25),
+`r_taaDebug` (1 motion, 2 pixel kind and depth, 3 print history resets).
+
+**Jitter.** Only the first scene of a frame that has the world in it is
+jittered (`R_TaaBeginScene` from `RE_RenderScene`, `R_TaaJitterView` right
+after `R_SetupProjection` in `R_RenderView`): Halton (2,3), 8 phases, added to
+`projectionMatrix[8]` and `[9]` of that view only. Portals, mirrors, cube map
+faces, shadow views, `RDF_NOWORLDMODEL` scenes (the HUD's 3D models) and 2D
+are never jittered. The view weapon is jittered with the view (it shares its
+projection) and is anti-aliased with it.
+
+**Motion buffer** (`RB_TaaMotion`, end of the main view in `RB_DrawSurfs`,
+after the opaque, translucent, smoke, gore, soft sprites and flares are in
+the depth): RGBA16F, full size, two of them (this frame and the one before).
+
+| channel | content |
+|---|---|
+| rg | motion in viewport uv: position now minus position in the frame before, both without the jitter |
+| b | kind: 0 world, 0.5 entity, 1 view weapon (`RF_DEPTHHACK`) |
+| a | view distance (world units, along the view axis) |
+
+1. Camera pass (full screen): the depth taken back to the world with this
+   frame's jittered view-projection and projected with the frame before's
+   unjittered one. It is exact for the world.
+2. Entity pass: the opaque `RT_MODEL` surfaces of the view drawn again with
+   `backEnd.velocityFill` (like the SSR material pass), depth tested against
+   the scene's depth (LEQUAL plus a polygon offset; with MSAA the depth is
+   resolved first). Each vertex goes through the jittered MVP (same pixels as
+   the scene), the unjittered MVP, and the frame before's camera times the
+   entity's matrix then. Depth hack keeps its 0..0.3 range, so the weapon
+   lands on its own pixels.
+   * The renderer gets no entity numbers, so the front end finds each entity
+     in the frame before: same model, skin, shader and first or third person
+     flags, the nearest one within `64 + 3 * dt_ms + camera move` units.
+   * MD3 vertex animation: the pose before is rebuilt from the two frames
+     bound now (same frames: the old lerp; one frame on: the old frame;
+     another animation: the current pose).
+   * IQM skeletal models: no pose of the frame before; the skeleton moves
+     rigidly with the entity's matrix. Limitation, see below.
+
+**Resolve** (`RB_Taa`, `RB_PostProcess`): after reflections, smoke, sun
+shafts, lava smoke and haze, before the tone mapping. So auto exposure, tone
+map, water refraction, shock waves, heat haze, bokeh/blur, DOF and film all
+get the resolved image, and film grain never enters the history. Soft
+sprites, smoke, gore and the AO/SSAO are already in the scene. Bloom (QL post)
+runs later on the display image. The HUD and 2D are drawn after the post
+process.
+
+* 3x3 neighbourhood of the new frame in YCoCg, colours compressed by
+  `c / (1 + max(c))` (HDR safe), variance clip (gamma 1, 0.75 on the weapon,
+  0.5 where uncovered) also bounded by min/max, clipped towards the box
+  centre.
+* Motion taken from the nearest pixel of the 3x3 (dilation: edges move with
+  what is in front).
+* History fetched with a 5-tap Catmull-Rom.
+* Disocclusion: none of the 3x3 of the frame before's motion buffer around
+  the reprojected spot agrees in depth (within 10% + camera move + 8 units)
+  and in "is the weapon": history weight drops to 0.25.  The 3x3 matters:
+  the jitter moves every silhouette by up to a pixel a frame, so testing the
+  one pixel took every outline for uncovered and left players, the weapon
+  and object edges as aliased as with no AA (found on Titan, EV-36).
+* Feedback `r_taaFeedback`, 0.75 at most on the weapon (it sways on its own),
+  down 20% at 40 px/frame of motion, 0 when off screen or reset.
+* Sharpen (5 taps, clamped to the neighbours so no halos) from the history
+  into the scene; the history itself stays unsharpened.
+
+**History resets**: seek (time goes back or jumps more than 1 s), new map,
+camera jump (faster than 4000 u/s and more than 64 units: teleport, respawn,
+follow another player), view size change, r_taa off, vid_restart (targets
+and programs rebuilt). The demo seek prewarm (`RDF_SIMULATE`) draws nothing
+and does not touch it; the prewarm frames that are drawn rebuild it.
+
+**Capture**: works with `video` (CAP-05 readback reads the final image after
+2D, unaffected). With timescale slow motion each drawn frame is a new jitter
+phase and the motion is small: it converges better than at normal speed.
+
+**Motion blur later**: `R_TaaMotionTexture()` returns this frame's motion
+buffer (0 if no anti-aliased view this frame), valid from the end of the main
+view's `RB_DrawSurfs` until the swap. A motion blur pass would go after
+`RB_Taa` in `RB_PostProcess`, sample along `-rg * viewport size` (scaled by
+shutter / frame time), use `a` for the depth-aware tile max / neighbour max
+(McGuire 2012), and treat `b == 1` (weapon) separately (no blur, or its own).
+The buffer is produced whenever `r_taa` is on; a motion blur without TAA would
+call `RB_TaaMotion` for the view without jittering (`taaJitter` 0).
+
+**Limitations**
+* IQM skeletal animation: rigid motion only (no previous bone matrices).
+* Alpha-tested holes in opaque entities take the entity's motion; GPU
+  deformVertexes on entities are not replayed in the motion pass.
+* Translucent things (sprites, beams, particles, smoke) have no motion of
+  their own: they take what is behind them; the clip keeps them from
+  trailing, at the cost of a little shimmer.
+* Portals and mirrors are drawn unjittered and reprojected with the main
+  camera: their content is clipped hard, not anti-aliased.
+* Entities are matched by model and distance: two identical models crossing
+  in one frame can swap (one frame of wrong motion, clipped).
+
 ## Weapon effects (FX-52)
 
 `code/cgame/cg_weaponfx.c`, shaders in `scripts/ioql_weaponfx.shader`, sprites
