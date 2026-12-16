@@ -1067,6 +1067,12 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
             break;
         }
 
+        if (backEnd.velocityFill) {
+            // r_taa: the motion of the entity, once for the batch (tr_taa.c)
+            RB_TaaMotionStage(input);
+            break;
+        }
+
         if (backEnd.ssrFill) {
             // the material pass of the screen space reflections (tr_ssr.c) draws
             // only what may reflect; it tests against the prepass depth, so

@@ -463,6 +463,9 @@ void RE_RenderScene(const refdef_t* fd) {
 
     VectorCopy(fd->vieworg, parms.pvsOrigin);
 
+    // r_taa: whether this is the anti-aliased view of the frame
+    parms.taaView = R_TaaBeginScene(fd);
+
     if (!(fd->rdflags & RDF_NOWORLDMODEL) && R_DEPTH_PREPASS() && ((r_forceSun->integer) || tr.sunShadows)) {
         parms.flags = VPF_USESUNLIGHT;
     }

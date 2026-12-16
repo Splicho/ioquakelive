@@ -1012,6 +1012,10 @@ const void* RB_DrawSurfs(const void* data) {
         }
     }
 
+    // r_taa: the motion buffer of the view, now that its depth is complete
+    if (!isShadowView)
+        RB_TaaMotion(cmd->drawSurfs, cmd->numDrawSurfs);
+
     if (glRefConfig.framebufferObject && tr.renderCubeFbo && backEnd.viewParms.targetFbo == tr.renderCubeFbo) {
         cubemap_t* cubemap = &tr.cubemaps[backEnd.viewParms.targetFboCubemapIndex];
 
@@ -1149,6 +1153,8 @@ const void* RB_SwapBuffers(const void* data) {
     }
 
     cmd = (const swapBuffersCommand_t*)data;
+
+    RB_TaaEndFrame();
 
     // A frame that only simulated (the smoke prewarm of a demo seek) and drew
     // nothing has nothing to show: no blit, no swap.  The fence ring below
@@ -1328,6 +1334,12 @@ const void* RB_PostProcess(const void* data) {
     // Smoke over lava sits in the air like the sun shafts, under the haze.
     RB_LavaSmoke(srcFbo, srcBox);
     RB_DepthHaze(srcFbo, srcBox);
+
+    // Temporal anti-aliasing: last of the scene-referred passes, so the
+    // exposure, bloom, refraction, blur, depth of field and film all work on
+    // the resolved image and the grain never gets into its history.
+    if (cmd)
+        RB_Taa(srcFbo, srcBox);
 
     if (srcFbo) {
         if (r_hdr->integer && (r_toneMap->integer || r_forceToneMap->integer)) {

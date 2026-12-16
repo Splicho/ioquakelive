@@ -118,6 +118,12 @@ typedef struct {
     vec3_t ambientLight;
     int ambientLightInt;
     vec3_t directedLight;
+
+    // r_taa (tr_taa.c): the entity in the frame before, when it was found
+    qboolean taaPrevValid;
+    vec3_t taaPrevOrigin;
+    vec3_t taaPrevAxis[3];
+    float taaPrevLerp;    // its vertex blend between this frame's two frames, < 0: as now
 } trRefEntity_t;
 
 typedef struct {
@@ -835,6 +841,14 @@ typedef struct {
     float zFar;
     float zNear;
     stereoFrame_t stereoFrame;
+
+    // r_taa (tr_taa.c): the anti-aliased view of the frame, its jitter
+    // (added to projectionMatrix[8] and [9]) and the camera of the frame before
+    qboolean taaView;
+    qboolean taaReset;
+    float taaJitter[2];
+    float taaCameraMove;
+    float taaPrevViewProj[16];
 } viewParms_t;
 
 typedef byte color4ub_t[4];
@@ -1399,6 +1413,7 @@ typedef struct {
     qboolean waterMask;      /* the depth fill in progress draws water surfaces only */
     qboolean waterMaskDrawn; /* and it found some */
     qboolean ssrFill;        /* the depth fill in progress is the material pass of the screen space reflections */
+    qboolean velocityFill;   /* the depth fill in progress is the entity motion of r_taa */
     qboolean softSprites;    /* tr.softDepthImage holds this view's opaque depth: sprites fade into it */
 
     GLsync frameFences[MAX_FRAME_FENCES];
@@ -2466,6 +2481,23 @@ void RB_AoBindResult(void);
 void RB_AoEndView(void);
 void RB_AoPass(FBO_t* viewFbo);
 void RB_AoDebug(FBO_t* fbo);
+
+/* temporal anti-aliasing (tr_taa.c) */
+extern cvar_t* r_taa;
+extern cvar_t* r_taaSharpen;
+extern cvar_t* r_taaFeedback;
+extern cvar_t* r_taaDebug;
+void R_TaaInit(void);
+void R_TaaShutdown(void);
+const char* R_TaaFailure(void);
+qboolean R_TaaBeginScene(const refdef_t* fd);
+void R_TaaJitterView(viewParms_t* parms);
+void R_TaaEndView(viewParms_t* parms);
+GLuint R_TaaMotionTexture(void);
+void RB_TaaMotionStage(const shaderCommands_t* input);
+void RB_TaaMotion(drawSurf_t* drawSurfs, int numDrawSurfs);
+void RB_Taa(FBO_t* fbo, ivec4_t box);
+void RB_TaaEndFrame(void);
 
 /* screen space reflections (tr_ssr.c) */
 void R_SsrInit(void);

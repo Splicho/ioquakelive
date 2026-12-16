@@ -253,6 +253,17 @@ void R_EffectsStatus_f(void) {
         EF_Line("ssr", EF_ON, "r_ssr", r_ssr->string, "on");
     }
 
+    if (!r_taa->integer) {
+        EF_Line("taa", EF_OFF, "r_taa", r_taa->string, "off");
+    } else if ((why = R_TaaFailure()) != NULL) {
+        EF_Line("taa", EF_FAIL, "r_taa", r_taa->string, "%s", why);
+    } else if (!scene) {
+        EF_Line("taa", EF_FAIL, "r_taa", r_taa->string, "no scene post process (r_postProcess 0 or no framebuffer objects)");
+    } else {
+        EF_Line("taa", EF_ON, "r_taa", r_taa->string, "%s, feedback %.2f, sharpen %.2f%s", r_taa->integer == 2 ? "demos only" : "on",
+                r_taaFeedback->value, r_taaSharpen->value, r_ext_framebuffer_multisample->integer ? ", with MSAA" : "");
+    }
+
     /* the air */
     if (!r_sunShafts->integer) {
         EF_Line("sunshafts", EF_OFF, "r_sunShafts", r_sunShafts->string, "off");
