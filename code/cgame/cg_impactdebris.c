@@ -30,6 +30,7 @@ shotgun pellets.  Purely cosmetic and client side.
                           shotgun impacts throw a few too (when the above is on)
   cg_impactDebrisScale    1: how many particles, 0.25..2
   cg_impactDebrisProfile  1: CPU time and counts; impactDebrisProfile prints
+                          2: also a line per impact (to find moments in demos)
 
 What it looks like:
 
@@ -827,6 +828,11 @@ void CG_ImpactDebris(int weapon, const vec3_t origin, const vec3_t dir, int soun
                   CG_WfxHash(CG_WfxHash((unsigned)(int)(origin[0] * 4.0f), (unsigned)(int)(origin[1] * 4.0f),
                                         (unsigned)(int)(origin[2] * 4.0f)),
                              (unsigned)t0, (unsigned)weapon));
+        if (cg_impactDebrisProfile.integer > 1) {
+            Com_Printf("impactdebris: impact at %d, weapon %d, %s, %.0f units away, at %.0f %.0f %.0f\n", t0,
+                       weapon, dbrMats[mat].name, Distance(origin, cg.refdef.vieworg), origin[0], origin[1],
+                       origin[2]);
+        }
     }
     if (cg_impactDebrisProfile.integer) {
         dbrProf.cpuUs += DBR_Clock() - c0;
