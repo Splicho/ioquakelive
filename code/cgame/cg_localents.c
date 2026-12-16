@@ -261,6 +261,18 @@ void CG_ReflectVelocity(localEntity_t* le, trace_t* trace) {
     }
 }
 
+/*
+A gib or a brass shell: one the viewer cannot see casts no shadow
+(cg_occludedFx), or the gibs of a hidden kill would show through the walls.
+*/
+static void CG_AddFragmentEntity(localEntity_t* le) {
+    le->refEntity.renderfx &= ~RF_OCCLUDED;
+    if (CG_PointOccluded(le->refEntity.origin)) {
+        le->refEntity.renderfx |= RF_OCCLUDED;
+    }
+    trap_R_AddRefEntityToScene(&le->refEntity);
+}
+
 void CG_AddFragment(localEntity_t* le) {
     vec3_t newOrigin;
     trace_t trace;
@@ -275,10 +287,10 @@ void CG_AddFragment(localEntity_t* le) {
             le->refEntity.renderfx |= RF_LIGHTING_ORIGIN;
             oldZ = le->refEntity.origin[2];
             le->refEntity.origin[2] -= 16 * (1.0 - (float)t / SINK_TIME);
-            trap_R_AddRefEntityToScene(&le->refEntity);
+            CG_AddFragmentEntity(le);
             le->refEntity.origin[2] = oldZ;
         } else {
-            trap_R_AddRefEntityToScene(&le->refEntity);
+            CG_AddFragmentEntity(le);
         }
 
         return;
@@ -297,7 +309,7 @@ void CG_AddFragment(localEntity_t* le) {
             AnglesToAxis(angles, le->refEntity.axis);
         }
 
-        trap_R_AddRefEntityToScene(&le->refEntity);
+        CG_AddFragmentEntity(le);
 
         if (le->leMarkType == LEMT_ELECTROGIB) {
             CG_ElectroGibTrail(le);
@@ -321,7 +333,7 @@ void CG_AddFragment(localEntity_t* le) {
 
     CG_ReflectVelocity(le, &trace);
 
-    trap_R_AddRefEntityToScene(&le->refEntity);
+    CG_AddFragmentEntity(le);
 }
 
 void CG_AddFadeRGB(localEntity_t* le) {
