@@ -404,6 +404,8 @@ vmCvar_t cg_ambient;
 vmCvar_t ch_gameEvents;
 vmCvar_t ch_recordMessage;
 vmCvar_t cg_lightningOpacity;
+vmCvar_t cg_lightningFxQuality;
+vmCvar_t cg_lightningFxStats;
 vmCvar_t cg_enemyLightningOpacity;
 vmCvar_t cg_demoSkipPauses;
 vmCvar_t cg_demoRecording;
@@ -773,7 +775,7 @@ static cvarTable_t cvarTable[] = {
     {&cg_bigFont, "ui_bigFont", "0.4", CVAR_ROM},
 
     {&cg_trueLightning, "cg_trueLightning", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
-    {&cg_lightningStyle, "cg_lightningStyle", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "1", "14"},
+    {&cg_lightningStyle, "cg_lightningStyle", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "1", "21"},
     {&cg_screenDamage, "cg_screenDamage", "0x700000C8", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
     {&cg_kickScale, "cg_kickScale", "0.25", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
 
@@ -879,6 +881,8 @@ static cvarTable_t cvarTable[] = {
     {&ch_gameEvents, "ch_gameEvents", "1", CVAR_ARCHIVE},
     {&ch_recordMessage, "ch_recordMessage", "1", CVAR_ARCHIVE},
     {&cg_lightningOpacity, "cg_lightningOpacity", "1", CVAR_ARCHIVE, "0", "1"},
+    {&cg_lightningFxQuality, "cg_lightningFxQuality", "1", CVAR_ARCHIVE, "0", "1"},
+    {&cg_lightningFxStats, "cg_lightningFxStats", "0", CVAR_TEMP, "0", "1"},
     {&cg_enemyLightningOpacity, "cg_enemyLightningOpacity", "1", CVAR_ARCHIVE},
     {&cg_demoSkipPauses, "cg_demoSkipPauses", "1", CVAR_ARCHIVE},
     {&cg_demoRecording, "cl_demorecording", "0", CVAR_ROM},

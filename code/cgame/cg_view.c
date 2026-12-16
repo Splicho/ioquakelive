@@ -1243,6 +1243,7 @@ void CG_DrawActiveFrame(int serverTime, stereoFrame_t stereoView, qboolean demoP
         CG_AddLavaFx();
         CG_AddAmbientParticles();
         CG_AddLocalEntities();
+        CG_LightningFxFrame();
         CG_AddShockwaves();
         CG_AddLightFx();
         CG_EventFxProfileFrame();

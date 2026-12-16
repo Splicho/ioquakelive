@@ -138,6 +138,17 @@ typedef enum {
     // oldframe 1: forget them all first.
     RT_FLUID,
 
+    // An energy beam segment for the beam pass of renderergl2 (only sent
+    // when r_beamFxCaps is set; other renderers never see it).  Drawn
+    // additively, in HDR, with depth test, by a shader that works out the
+    // eye ray's distance to the segment per pixel.  origin to oldorigin:
+    // the segment (the same point: a glowing dot), radius: its radius in
+    // world units, frame: the look, BEAMFX_*, axis[0]: colour (may go
+    // over 1), axis[1]: look parameters, axis[2]: x intensity, y distance
+    // along the beam where the segment starts (noise continuity), z flags
+    // BEAMFXF_*, shaderTime: game time in seconds, skinNum: seed.
+    RT_BEAMFX,
+
     RT_MAX_REF_ENTITY_TYPE
 } refEntityType_t;
 
@@ -147,6 +158,18 @@ typedef enum {
 #define FLUID_MIST 2
 #define FLUID_WET 3
 #define FLUID_WET_SCENE 4
+
+// RT_BEAMFX looks (frame)
+#define BEAMFX_LINE 0    // a soft line, no end caps (arcs, sparks, rings): axis[1] x 1 keeps white out of its middle
+#define BEAMFX_CORE 1    // a white hot core with a coloured halo, capped: axis[1] x 1 tints the core
+#define BEAMFX_PLASMA 2  // a ray marched liquid plasma tube: axis[1] x flow speed, y wobble
+#define BEAMFX_ION 3     // a hard core with packets: axis[1] x speed, y spacing, z packet length
+#define BEAMFX_SCATTER 4 // light scattered by the air around the beam, a wide soft 1/distance glow
+
+// RT_BEAMFX flags (axis[2][2])
+#define BEAMFXF_OWN 1    // the viewer's own beam: dimmed around the crosshair
+#define BEAMFXF_TAPER 2  // fades towards both ends
+#define BEAMFXF_CHEAP 4  // fewer ray march steps
 
 typedef struct {
     refEntityType_t reType;

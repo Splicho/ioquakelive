@@ -439,10 +439,22 @@ static const cvarHelp_t cvarHelp[] = {
                           HV("12") "OSP 6, lightning5\n"
                           HV("13") "OSP 7, lightning6\n"
                           HV("14") "OSP 8, lightning7\n"
-                          "The OSP beams are only drawn when their shader and textures are installed."},
+                          HV("15") "Arc Storm: white hot core, fractal arcs that fork and jump to nearby walls, bouncing sparks\n"
+                          HV("16") "Plasma Jet: a flowing liquid plasma stream, heat haze, glowing droplets splashing at the hit\n"
+                          HV("17") "Tesla Helix: two arcs twisting round the core, the air glows where the beam swept\n"
+                          HV("18") "Ion Beam: hard core, energy packets running to the target, muzzle rings, streaks\n"
+                          HV("19") "Stepped Leader: a hair thin channel, a stepped leader crawls down it and a return stroke flashes it\n"
+                          HV("20") "Lumen Beam: thin beam whose travelling pulses light the walls, floor and players along it, glowing air\n"
+                          HV("21") "Neon Filament: thin neon filament with pulses running down it and faint chromatic fringes\n"
+                          "The OSP beams are only drawn when their shader and textures are installed.\n"
+                          "15 to 21 need the OpenGL2 renderer (r_beamFx 1); elsewhere they draw style 1."},
     {"cg_trueLightning", "how closely the lightning beam follows your aim: 1 exactly, 0 as the server sees it,\n"
                          "values in between mix the two"},
     {"cg_lightningImpact", "draws where the lightning beam hits"},
+    {"cg_lightningFxQuality", "detail of the lightning styles 15 to 21\n"
+                              HV("0") "Cheap: fewer arcs, no arcs to walls, no heat haze, fewer sparks, a lighter plasma march, fewer lights and fringes\n"
+                              HV("1") "Full"},
+    {"cg_lightningFxStats", "prints the beams, segments and sparks of the lightning styles 15 to 21 every frame"},
     {"cg_trueShotgun", "shotgun impacts\n"
                        HV("0") "A fancy spread\n"
                        HV("1") "Where the server's pellets land"},
@@ -1116,7 +1128,7 @@ static const cvarHelp_t cvarHelp[] = {
     {"com_preciseFrameTiming", "the game times each frame itself instead of leaving it to the system"},
     {"com_protocol", "protocol the game speaks to the servers; read when the game starts"},
     {"com_showtrace", "prints how many traces the game runs each frame"},
-    {"com_speeds", "prints how long each part of a frame takes"},
+    {"com_speeds", "prints how long each part of a frame takes; 2 also the time from one frame to the next in microseconds"},
     {"com_unfocused", "set by the game: 1 while another window is the one in front"},
     {"com_workers", "worker threads the game uses; -1 is one per core bar the main one"},
     {"protocol", "set by the game: the protocol this build speaks"},

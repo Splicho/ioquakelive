@@ -971,6 +971,9 @@ const void* RB_DrawSurfs(const void* data) {
             RB_SoftSpritesEndView();
         }
 
+        // energy beams: additive, over everything drawn so far
+        RB_BeamFx();
+
         RB_WaterMask(cmd->drawSurfs, cmd->numDrawSurfs);
 
         RB_WaterMask(cmd->drawSurfs, cmd->numDrawSurfs);
