@@ -144,6 +144,7 @@ plasma) do not cover. Nothing hides a player.
 | `cg_proxFx` | 0 | armed mines pulse in their team colour and a faint sensor glint runs out of their face |
 | `cg_weaponFxDetail` | 1 | 0 lite, the cheaper option: half the particles, no BFG dome shell (only its core flash), no halo round arcs, a single saw disc without blur copies or afterimages; 1 live play; 2 video: half as many particles again, a green light while the BFG dome grows, heat shimmer over hot barrels (with `r_shockwave`, not on the view weapon), the hot model overlay on every weapon, brass and nail (live play: only on the view weapon, a glow sprite elsewhere) and more stuck nails |
 | `cg_gauntletDiscRadius`, `cg_gauntletDiscOffset` | 5, 1 | size of the style discs and how far in front of `tag_barrel` they sit, for other gauntlet models |
+| `cg_gauntletWorldScale` | 1.8 | (FX-55) the styles seen on a body (third person, other players): the disc drawn this many times larger (1..4) with a wide halo in its colour, a light in that colour while it attacks (120 units, through the `cg_lightFx` budget when on), grind sparks and their flash in the style's colour (Plasma Saw cyan, Arc Disc violet-blue, Inferno orange) and half as many again. The view weapon keeps the size it had |
 | `cg_weaponFxProfile` | 0 | 1: CPU time, counts and frame times; 2: also the A/B cost of drawing (drawn in every other block of 8 frames); `weaponFxProfile [reset]` prints them, so does the end of a demo |
 
 The `*Fx` switches are 0 off, 1 on, 2 only during demo playback, like `cg_eventFx*`.
@@ -1107,6 +1108,36 @@ Check staging first. Compare cgame lengths. A stale stage DLL has already caused
 `cg_fxCompiled` defaults to `0`. The JIT token array is huge and not validated. Do not enable until script behavior is correct.
 
 ---
+
+## FX-55: whiteouts and readability at top quality
+
+Found in the EV-02 showcase (cine preset v5, 2560x1440). Evidence, stills and perf: `/mnt/500ssd/ioquakelive/work/FX-55/`.
+
+- **Dynamic light on models** (`r_dlightModelMax`, renderer, default 2.5). `R_SetupEntityLighting` adds
+  `16 r^2 / d^2` per dynamic light with no ceiling: a muzzle light 16 units from the gun gives ~5600, 22 times a
+  fully lit texture. GL1 clamps each vertex at 255; GL2 handed the sum to lightall, so with r_hdr and specular
+  the lightning gun's prongs burned to a flat white wedge in first person (every LG style, the light is the
+  muzzle flash's). Now the dlight sum is untouched up to 255 and rolls off smoothly towards 2.5 times that,
+  keeping its colour. 0 restores the old behaviour.
+- **Explosion light peak** (`cg_lightFxPeak`, default 1.6, only with `cg_lightFx` and r_hdr). An explosion is a
+  body light plus a hot core light, both flat to 0.58 of their radius (lightall's attenuation): next to a BFG or
+  grenade blast a wall got body + core + flash, 2.5 to 3 times a lit texture in every channel (the hot colours
+  are near white), and the per channel tone mapper burned it white. The sum now rolls off above 1 towards
+  `cg_lightFxPeak` (both lights scaled alike, hue and balance kept). The FX-52 BFG dome light is left out when
+  `cg_lightFx` lights the BFG (`CG_LightFxLightsImpact`), so the two do not stack.
+- **Lumen Beam** (`cg_lightningStyle 20`): on our own beam the pulses' world lights grow in over the first 200
+  units (colour too), so the floor under the gun is not lit white at point blank.
+- **Plasma pop ring** (`plasma_fp.glsl`, styles 3/4/5/7): the impact pop spread to 5 radii and glowed for the
+  whole pop; a stream of hits on a player (one per 100 ms) kept a wide faint ring round them, seconds of it in
+  slow motion, and its push still bent the image at the edge of the quad (a thin circle). Now it spreads to 2.6
+  radii, its glow dies in the first half of the pop, and push and glow fall to zero by 6 radii (the quad's edge
+  is 6.5). Mercury (6) has no pop and was never affected.
+- **Dead bodies** (`cg_deadBodyFade`, ms, default 0 = stock). `cg_deadBodyDarken` (stock, on) turns a body
+  `cg_deadBodyColor` on the frame of the kill, so in a video the bright forced enemy skin drops to grey the
+  moment the victim is hit. With N > 0 a body keeps its colours for N/3 and fades to the dead colour by N,
+  timed from the death animation (stable over seeks); bodies already lying dead and body queue copies stay
+  dark. The cine preset should set 1500.
+- **Gauntlet styles on bodies**: see `cg_gauntletWorldScale` above.
 
 ## 11. Debugging
 

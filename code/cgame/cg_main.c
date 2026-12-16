@@ -350,6 +350,7 @@ vmCvar_t cg_damagePlumStack;
 vmCvar_t cg_damagePlumStackTime;
 vmCvar_t cg_deadBodyColor;
 vmCvar_t cg_deadBodyDarken;
+vmCvar_t cg_deadBodyFade;
 vmCvar_t cg_drawCrosshairTeamHealth;
 vmCvar_t cg_drawFragMessages;
 vmCvar_t cg_drawFullWeaponBar;
@@ -825,6 +826,7 @@ static cvarTable_t cvarTable[] = {
      "2000"},
     {&cg_deadBodyColor, "cg_deadBodyColor", "0x101010FF", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
     {&cg_deadBodyDarken, "cg_deadBodyDarken", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
+    {&cg_deadBodyFade, "cg_deadBodyFade", "0", CVAR_ARCHIVE, "0", "5000"},
     {&cg_drawCrosshairTeamHealth, "cg_drawCrosshairTeamHealth", "2", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "2"},
     {&cg_drawFragMessages, "cg_drawFragMessages", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
     {&cg_drawFullWeaponBar, "cg_drawFullWeaponBar", "0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},

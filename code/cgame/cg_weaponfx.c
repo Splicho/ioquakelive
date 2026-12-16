@@ -144,6 +144,7 @@ static vmCvar_t cg_weaponFxDetail;
 static vmCvar_t cg_weaponFxProfile;
 static vmCvar_t cg_gauntletDiscRadius;
 static vmCvar_t cg_gauntletDiscOffset;
+static vmCvar_t cg_gauntletWorldScale;
 static qboolean wfxRegistered;
 static int wfxUpdateTime = -1;
 
@@ -161,6 +162,7 @@ static void WFX_Register(void) {
         trap_Cvar_Register(&cg_weaponFxProfile, "cg_weaponFxProfile", "0", 0);
         trap_Cvar_Register(&cg_gauntletDiscRadius, "cg_gauntletDiscRadius", "5", CVAR_ARCHIVE);
         trap_Cvar_Register(&cg_gauntletDiscOffset, "cg_gauntletDiscOffset", "1", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_gauntletWorldScale, "cg_gauntletWorldScale", "1.8", CVAR_ARCHIVE);
         wfxRegistered = qtrue;
     }
     // Once per frame time; a demo frozen at one cg.time still sees changes,
@@ -181,6 +183,7 @@ static void WFX_Register(void) {
     trap_Cvar_Update(&cg_weaponFxProfile);
     trap_Cvar_Update(&cg_gauntletDiscRadius);
     trap_Cvar_Update(&cg_gauntletDiscOffset);
+    trap_Cvar_Update(&cg_gauntletWorldScale);
 }
 
 static qboolean WFX_On(const vmCvar_t* cv) {
@@ -1354,7 +1357,22 @@ static void WFX_EyeOf(centity_t* cent, vec3_t eye, vec3_t forward) {
 While the gauntlet attacks, every 55 ms of game time a short trace from the
 eye tells whether the blade is on something; if so hot sparks shower off it.
 */
-static void WFX_GauntletGrind(centity_t* cent, wfxEnt_t* e, float heat) {
+/* The colour of a gauntlet style's energy: its sparks' flash and its light. */
+static void WFX_GauntletColor(int style, vec3_t rgb) {
+    switch (style) {
+        case 1:
+            VectorSet(rgb, 0.35f, 0.8f, 1.0f);
+            break;
+        case 2:
+            VectorSet(rgb, 0.5f, 0.45f, 1.0f);
+            break;
+        default:
+            VectorSet(rgb, 1.0f, 0.55f, 0.2f);
+            break;
+    }
+}
+
+static void WFX_GauntletGrind(centity_t* cent, wfxEnt_t* e, float heat, qboolean view) {
     vec3_t eye, fwd, end, dir;
     trace_t tr;
     unsigned seed;
@@ -1376,23 +1394,21 @@ static void WFX_GauntletGrind(centity_t* cent, wfxEnt_t* e, float heat) {
     VectorMA(tr.plane.normal, -0.6f, fwd, dir);
     dir[2] += 0.25f;
     VectorNormalize(dir);
-    kind = PK_SPARK;
-    if (cg_gauntletStyle.integer == 2) {
-        kind = PK_SPARK_BLUE;
-    }
-    WFX_Sparks(kind, tr.endpos, dir, WFX_Count(7), 340.0f + 120.0f * heat, 0.75f, 520, seed, qtrue);
+    // The styles grind in their own colour (Plasma Saw and Arc Disc throw
+    // electric sparks, Inferno hot metal and embers), and seen from outside
+    // (a body, not the view weapon) the shower and its flash are bigger, or
+    // at a few hundred units they drown in the hit flash (FX-55).
+    kind = (cg_gauntletStyle.integer == 1 || cg_gauntletStyle.integer == 2) ? PK_SPARK_BLUE : PK_SPARK;
+    WFX_Sparks(kind, tr.endpos, dir, WFX_Count(view ? 7 : 11), 340.0f + 120.0f * heat, 0.75f, 520, seed, qtrue);
     {
         vec3_t rgb;
+        float size = (5.0f + 3.0f * WFX_Rand(&seed)) * (view ? 1.0f : 1.6f);
 
-        if (kind == PK_SPARK_BLUE) {
-            VectorSet(rgb, 0.4f, 0.6f, 1.0f);
-        } else {
-            VectorSet(rgb, 1.0f, 0.6f, 0.25f);
-        }
-        WFX_Flash(tr.endpos, 5.0f + 3.0f * WFX_Rand(&seed), rgb, 90);
+        WFX_GauntletColor(cg_gauntletStyle.integer, rgb);
+        WFX_Flash(tr.endpos, size, rgb, view ? 90 : 120);
     }
     if (cg_gauntletStyle.integer == 3) {
-        WFX_Sparks(PK_EMBER, tr.endpos, tr.plane.normal, 2, 90.0f, 0.9f, 900, seed ^ 0x55u, qfalse);
+        WFX_Sparks(PK_EMBER, tr.endpos, tr.plane.normal, view ? 2 : 4, 90.0f, 0.9f, 900, seed ^ 0x55u, qfalse);
     }
 }
 
@@ -1429,11 +1445,25 @@ spin: its angle (degrees); speed 0..1: how fast it spins (attacking: 1).
 static void WFX_GauntletDisc(centity_t* cent, wfxEnt_t* e, const refEntity_t* barrel, int renderfx,
                              const vec3_t centre, const vec3_t axis, float spin, float speed, float heat, qboolean view) {
     vec3_t rgb, p, a, b, r, u, pts[13];
-    float R = cg_gauntletDiscRadius.value, ang, k, flick;
+    float R = cg_gauntletDiscRadius.value, W = 1.0f, ang, k, flick;
     unsigned seed;
     int i, j, n, style = cg_gauntletStyle.integer;
 
     MakeNormalVectors(axis, r, u);
+
+    if (!view) {
+        // Seen on a body, a few hundred units away, a disc the size of the
+        // blade is a few pixels: it is drawn larger (cg_gauntletWorldScale)
+        // and wears a wide soft halo in its colour, brighter while it
+        // attacks, so each style reads from the side (FX-55).
+        float ws = cg_gauntletWorldScale.value;
+
+        W = ws < 1.0f ? 1.0f : (ws > 4.0f ? 4.0f : ws);
+        R *= W;
+        WFX_GauntletColor(style, rgb);
+        VectorScale(rgb, 0.18f + 0.22f * speed, rgb);
+        WFX_EntSprite(renderfx, WS_GLOW, centre, R * (2.6f + 1.2f * speed), 0, rgb);
+    }
 
     if (style == 1) {
         // Plasma Saw: the steel blade tinted by the field, an energy disc
@@ -1502,7 +1532,7 @@ static void WFX_GauntletDisc(centity_t* cent, wfxEnt_t* e, const refEntity_t* ba
             flick = 0.7f + 0.3f * WFX_Rand(&seed);
             VectorSet(rgb, 0.65f * flick, 0.85f * flick, 1.0f * flick);
             for (i = 0; i < n; i++) {
-                WFX_EntLine(renderfx, WS_STREAK, pts[i], pts[i + 1], 0.7f, rgb);
+                WFX_EntLine(renderfx, WS_STREAK, pts[i], pts[i + 1], 0.7f * W, rgb);
             }
         }
         // A jump off the rim now and then: faster while attacking.
@@ -1534,10 +1564,10 @@ static void WFX_GauntletDisc(centity_t* cent, wfxEnt_t* e, const refEntity_t* ba
             VectorMA(a, sin(ang), u, a);
             VectorMA(centre, R * 0.95f, a, p);
             // Flames rise: the sprite sits above the rim point.
-            p[2] += 1.5f;
+            p[2] += 1.5f * W;
             k = 0.75f + 0.25f * sin(cg.time * 0.017f + i * 2.1f);
             VectorSet(rgb, 0.9f * k, 0.42f * k, 0.08f * k);
-            WFX_EntSprite(renderfx, WS_FLAME, p, (2.4f + 1.2f * speed) * k, 0, rgb);
+            WFX_EntSprite(renderfx, WS_FLAME, p, (2.4f + 1.2f * speed) * k * W, 0, rgb);
         }
         if (WFX_Visible(cent, view)) {
             int period = speed > 0.5f ? 45 : 140;
@@ -1599,7 +1629,7 @@ static void WFX_Gauntlet(centity_t* cent, playerState_t* ps, const refEntity_t* 
         // Emit from the weapon that is seen: through our own eyes that is
         // the view weapon, not the body's (drawn first, unseen).
         if (firing && WFX_Visible(cent, view)) {
-            WFX_GauntletGrind(cent, e, heat);
+            WFX_GauntletGrind(cent, e, heat, view);
         }
         if (!firing) {
             WFX_GauntletSmoke(e, heat);
@@ -1612,6 +1642,18 @@ static void WFX_Gauntlet(centity_t* cent, playerState_t* ps, const refEntity_t* 
     }
     if (cg_gauntletStyle.integer > 0) {
         WFX_GauntletDisc(cent, e, barrel, gun->renderfx, centre, axis, spin, speed, heat, view);
+        // A body attacking with a styled blade lights its surroundings
+        // (and its victim) in the style's colour: from the side that is what
+        // tells the four apart (FX-55).  The view weapon has the stock flash.
+        if (!view && firing && !wfxABHide && WFX_Visible(cent, view) && !(gun->renderfx & RF_THIRD_PERSON)) {
+            float flick = 0.85f + 0.15f * (float)sin(cg.time * 0.031f + cent->currentState.number);
+
+            WFX_GauntletColor(cg_gauntletStyle.integer, rgb);
+            VectorScale(rgb, 0.7f * flick, rgb);
+            if (!CG_LightFxAmbient(centre, 120.0f, rgb[0], rgb[1], rgb[2])) {
+                trap_R_AddLightToScene(centre, 120.0f, rgb[0], rgb[1], rgb[2]);
+            }
+        }
     }
 }
 
@@ -2358,7 +2400,8 @@ void CG_WeaponFxFrame(void) {
                 continue;
             }
             WFX_DrawDome(&wfxDomes[i]);
-            if (WFX_High() && !wfxABHide) {
+            // cg_lightFx has its own BFG light: one is enough (FX-55)
+            if (WFX_High() && !wfxABHide && !CG_LightFxLightsImpact(WP_BFG)) {
                 float f = (cg.time - wfxDomes[i].t0) / (float)WFX_DOME_TIME;
 
                 trap_R_AddLightToScene(wfxDomes[i].origin, 260.0f * (1.0f - f), 0.3f * (1.0f - f), 1.0f * (1.0f - f),

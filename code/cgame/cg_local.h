@@ -1900,6 +1900,7 @@ extern vmCvar_t cg_chatbeep;
 extern vmCvar_t cg_teamChatBeep;
 extern vmCvar_t cg_deadBodyColor;
 extern vmCvar_t cg_deadBodyDarken;
+extern vmCvar_t cg_deadBodyFade;
 extern vmCvar_t g_training;
 extern vmCvar_t cg_enemyHeadColor;
 extern vmCvar_t cg_enemyLowerColor;
@@ -2376,6 +2377,7 @@ void CG_ShockwaveShakeView(vec3_t angles);
 
 // cg_lightfx.c
 qboolean CG_LightFxImpact(int weapon, const vec3_t origin, const vec3_t dir, const float* railColor);
+qboolean CG_LightFxLightsImpact(int weapon);
 void CG_LightFxPlayer(centity_t* cent, qboolean enemy, const byte* tint);
 void CG_AddLightFx(void);
 qboolean CG_LightFxMuzzle(int clientNum, const vec3_t origin, float radius, const float* color, qboolean on);
