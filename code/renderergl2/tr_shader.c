@@ -2369,6 +2369,62 @@ static void InitShader(const char* name, int lightmapIndex) {
     InitShaderEx(name, lightmapIndex, lightmapIndex);
 }
 
+/*
+====================
+ShaderSpriteMergable
+
+True when nothing a stage draws depends on the entity it is drawn for (its
+colour, lighting, texture offset, portal distance): then the sprites of
+different entities that share this shader and their shaderTime can go out in
+one draw (RB_RenderDrawSurfList), as each sprite carries its colour in its
+vertices.  The rail spiral of cg_railStyle 2 is hundreds of such sprites.
+====================
+*/
+static qboolean ShaderSpriteMergable(void) {
+    int i, b, m;
+
+    for (i = 0; i < shader.numDeforms; i++) {
+        if (shader.deforms[i].deformation == DEFORM_PROJECTION_SHADOW) {
+            return qfalse;
+        }
+    }
+    for (i = 0; i < MAX_SHADER_STAGES; i++) {
+        const shaderStage_t* pStage = &stages[i];
+
+        if (!pStage->active) {
+            continue;
+        }
+        if (pStage->glslShaderGroup == tr.lightallShader) {
+            return qfalse;
+        }
+        switch (pStage->rgbGen) {
+            case CGEN_ENTITY:
+            case CGEN_ONE_MINUS_ENTITY:
+            case CGEN_LIGHTING_DIFFUSE:
+                return qfalse;
+            default:
+                break;
+        }
+        switch (pStage->alphaGen) {
+            case AGEN_ENTITY:
+            case AGEN_ONE_MINUS_ENTITY:
+            case AGEN_LIGHTING_SPECULAR:
+            case AGEN_PORTAL:
+                return qfalse;
+            default:
+                break;
+        }
+        for (b = 0; b < NUM_TEXTURE_BUNDLES; b++) {
+            for (m = 0; m < pStage->bundle[b].numTexMods; m++) {
+                if (pStage->bundle[b].texMods[m].type == TMOD_ENTITY_TRANSLATE) {
+                    return qfalse;
+                }
+            }
+        }
+    }
+    return qtrue;
+}
+
 static shader_t* FinishShader(void) {
     int stage, i;
     qboolean hasLightmapStage;
@@ -2496,6 +2552,8 @@ static shader_t* FinishShader(void) {
     ComputeStageIteratorFunc();
 
     ComputeVertexAttribs();
+
+    shader.spriteMergable = ShaderSpriteMergable();
 
     return GeneratePermanentShader();
 }

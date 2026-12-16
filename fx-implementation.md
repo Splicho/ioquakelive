@@ -222,6 +222,81 @@ call `RB_TaaMotion` for the view without jittering (`taaJitter` 0).
 * Entities are matched by model and distance: two identical models crossing
   in one frame can swap (one frame of wrong motion, clipped).
 
+## Weapon effects (FX-52)
+
+`code/cgame/cg_weaponfx.c`, shaders in `scripts/ioql_weaponfx.shader`, sprites
+from `code/tools/gen_weaponfx_textures.py` (`gfx/misc/wfx_atlas.png`,
+`wfx_glow.png`, `wfx_energy.png`). Optional,
+cosmetic looks for the weapons the style cvars of FX-45/46/47 (lightning, rail,
+plasma) do not cover. Nothing hides a player.
+
+| cvar | default | what |
+|---|---|---|
+| `cg_gauntletStyle` | 0 | 0 stock blade, 1 Plasma Saw (energy disc with hooked teeth, blurred copies while it spins fast, afterimages behind a moving third person gauntlet), 2 Arc Disc (blue charge, three or four arcs crawling round the rim every 35 ms, crackle sparks off it), 3 Inferno (blade glowing like a coal, seven flames round the rim, embers) |
+| `cg_gauntletFx` | 0 | hot sparks that bounce off whatever the blade grinds (wall or player), the blade glowing hotter while it attacks (stock blade; the styles tint it their own way), a thin wisp of smoke off it afterwards |
+| `cg_bfgFx` | 0 | lightning tendrils from the ball to surfaces within 170 units (three traces every 70 ms), green ionised vapour along the exact trajectory; impact: an expanding energy dome (a sphere on a player), a green scorch glow that cools over 5 s, arcs crackling over the ground for 1.6 s, green sparks |
+| `cg_grenadeFx` | 0 | fuse light blinking faster as the 2.5 s fuse runs down, a warm casing, sparks at every bounce (`EV_GRENADE_BOUNCE`) |
+| `cg_bulletFx` | 0 | MG, HMG, CG: barrel heat that builds with sustained fire (barrel model drawn hot, glows along the muzzle), a tracer that really flies every few rounds (25 %, HMG 34 %, CG 22 %, at 7000 u/s), the chaingun's spin-up ring, hot brass |
+| `cg_shotgunFx` | 0 | an 85 ms cone of light through the dust in front of the muzzle with motes in it, sparks off metal and a dust puff off everything else where pellets land, hot shells |
+| `cg_nailFx` | 0 | glowing nails with a short tracer, sparks where they land, nails left sticking out of the wall, cooling in about 2 s (detail 1: the newest 16 for 3 s; detail 2: 48 for 9 s) |
+| `cg_proxFx` | 0 | armed mines pulse in their team colour and a faint sensor glint runs out of their face |
+| `cg_weaponFxDetail` | 1 | 0 lite, the cheaper option: half the particles, no BFG dome shell (only its core flash), no halo round arcs, a single saw disc without blur copies or afterimages; 1 live play; 2 video: half as many particles again, a green light while the BFG dome grows, heat shimmer over hot barrels (with `r_shockwave`, not on the view weapon), the hot model overlay on every weapon, brass and nail (live play: only on the view weapon, a glow sprite elsewhere) and more stuck nails |
+| `cg_gauntletDiscRadius`, `cg_gauntletDiscOffset` | 5, 1 | size of the style discs and how far in front of `tag_barrel` they sit, for other gauntlet models |
+| `cg_gauntletWorldScale` | 1.8 | (FX-55) the styles seen on a body (third person, other players): the disc drawn this many times larger (1..4) with a wide halo in its colour, a light in that colour while it attacks (120 units, through the `cg_lightFx` budget when on), grind sparks and their flash in the style's colour (Plasma Saw cyan, Arc Disc violet-blue, Inferno orange) and half as many again. The view weapon keeps the size it had |
+| `cg_weaponFxProfile` | 0 | 1: CPU time, counts and frame times; 2: also the A/B cost of drawing (drawn in every other block of 8 frames); `weaponFxProfile [reset]` prints them, so does the end of a demo |
+
+The `*Fx` switches are 0 off, 1 on, 2 only during demo playback, like `cg_eventFx*`.
+`weaponFxTest <bfg|grind|nail|grenade|shotgun|tracer> [count] [seconds]` spawns
+the effect on what the view looks at, again every 400 ms (demo or sv_cheats).
+
+How it works:
+
+- **Determinism.** Every random choice is a hash of the entity, the snapshot's
+  `serverTime` and the place, never `rand()`; emitters tick on fixed game time
+  steps (BFG vapour every 16 ms evaluated on the missile's own trajectory,
+  tendrils every 70 ms, gauntlet grind every 55 ms, crawling arcs every 35 ms).
+  Particles are closed-form paths (gravity, linear drag) from birth; the first
+  bounce off the world is traced once at birth (three traces along the curve,
+  at most 96 traces a frame in all). Frozen demo frames stay still, timescale
+  works, a seek back clears everything.
+- **Drawing.** Everything is camera facing or flat quads collected in one array
+  and sent with `trap_R_AddPolysToScene` at the end of the frame
+  (`CG_WeaponFxFrame`, right after the view weapon): sparks, smoke, arcs,
+  scorches, the shotgun cone and what sits on a weapon (discs, barrel glow, spin
+  ring). Every sprite lives in one texture, `gfx/misc/wfx_atlas.png`, drawn by
+  one premultiplied shader (additive sprites carry vertex alpha 0, smoke its
+  coverage), so a frame is one batch, two while a BFG dome (its own wrapping
+  texture) grows. That matters: opengl2 makes every batch or refEntity its own
+  draw call of dynamic geometry, and on macOS (GL over Metal) that measured
+  0.15 to 0.25 ms each; with ten shaders and sprite refEntities four players
+  with Arc Discs cost 30 ms a frame, now about 0.5 ms. The view weapon's
+  sprites are pulled towards the eye when a trace finds a wall in front of the
+  muzzle: scaling about the eye keeps the picture and puts them in front of the
+  wall, as the depth hack does for the gun. The only refEntities are the hot
+  model overlays (the model again with `wfxHeat`; in live play only on the view
+  weapon) and the stuck nails. No new render pass: the only pass touched is the
+  existing shock wave pass, by the barrel shimmer at detail 2.
+- **Hooks.** `CG_AddPlayerWeapon` (discs, heat, spin), `CG_Missile` (BFG ball,
+  grenade, nail, prox), `CG_MissileHitWall` (impacts), `CG_ShotgunFire` (cone),
+  `CG_Bullet` (tracers), `CG_AddFragment` (hot brass), `EV_GRENADE_BOUNCE`.
+- **Which weapon emits.** A player's weapon is drawn twice for the player we look
+  through (the unseen body and the view weapon); sparks, embers and crackles are
+  emitted from the one that is seen.
+
+Perf (Corvus, M5 Pro, GL over Metal, 1600x900, `perf.md` of the FX-52
+evidence has the tables): drawing cost measured in-process (A/B blocks of
+frames, robust to other programs' load), live play, detail 1, median of 3:
+first person tour +0.01 ms, six bots with Arc Discs +0.21 ms (p99 +0.22),
+chaingun +0.22, BFG +0.31 (p99 +0.32), BFG stress (six impacts every 400 ms)
++0.43 (p99 +0.35); under the 0.5 ms average / 1.5 ms p99 budget everywhere.
+With every switch off the build is as fast as the base (timedemo, within 1 %).
+`cg_weaponFxDetail 0` is the cheaper option (BFG stress +0.20 ms).
+`cg_weaponFxProfile 2` repeats the A/B measurement in any demo.
+
+Prototypes: the grenade, MG / HMG / chaingun, nailgun and prox looks are the
+lighter prototypes the ticket asked for; the gauntlet styles and the BFG are
+the full ones.
+
 ## Muzzle flash light with cg_lightFx (FX-26)
 
 Stock adds the muzzle flash's dynamic light only while the flash model shows
@@ -301,6 +376,44 @@ demo frame on blackcathedral; `com_maxfpsUnfocused 0`, two runs each):
 The GPU cost is the dlight passes: the budget caps how many, wide beam lights
 touch more surfaces than the halos they replace. CPU: at most 16 x 8 lights
 and a 16-beam equaliser per light, negligible.
+
+## Rail trail styles 3 to 6 (FX-46)
+
+`cg_railStyle` (archived, `1` to `6`, default `1`) now also has four trails
+drawn by `code/cgame/cg_railstyles.c`:
+
+| Style | Name | What it does |
+| --- | --- | --- |
+| 3 | Hypersonic | white-hot core in a team-colour glow; a cone of shocked air whose tip sweeps from the muzzle to the impact in 70 ms and bends the view for 460 ms (`r_shockwave`); then a thin condensation trail that curls round the line as one, drifts with a per-shot wind and evaporates within 0.4 to 0.55 of the trail time (at most 800 ms); its puffs are lit by the world (light grid at 9 points along the shot) and by the beam: tinted towards the rail colour and glowing with it while the beam is bright |
+| 4 | Quantum Spiral | only the rail's two colours: a core and its glow in the core colour, with a tight double helix (one strand per colour) inside the beam that unrolls in 45 ms; sparks of one colour or the other are born on the beam's axis, white-hot, add to the beam for a moment and then drift a few units out from it in random directions as they die |
+| 5 | Frozen Lightning | a thin, erratic trunk (its zigzag keeps detail down to the smallest segments) with very thin, short branches and twigs that stay close to it; it flickers three times (35 ms each), freezes, holds (a quarter of the trail, at most 220 ms) and then melts from the tips inwards, each melting tip glinting |
+| 6 | Reality Tear | a hairline slit along the shot (2 units half-width, up to 2.5 times that far away): the world beside it is pushed aside and the gap shows it again split into its colour channels, with glowing edges (`r_shockwave`); it closes from both ends at 45 % of its life, leaving a fading scar; crystal shards spin off the impact surface |
+
+- Each shot keeps only its ends, colours, birth time and a seed (from the game
+  time and the impact point). Every frame it is drawn from scratch out of its
+  age: the same game time gives the same picture however frames fall, it
+  follows timescale, pauses and seeks, and a demo plays it identically (two
+  recordings of the same span are bit-identical).
+- All of a style lasts `cg_railTrailTime` (e.g. 1500), like the stock trail;
+  the short parts (flash, shock, tear) have fixed times inside it.
+- Drawn as camera-facing polygons in five batches (`scripts/ioql_railstyles.shader`,
+  textures from `code/tools/gen_railfx_textures.py`), at most a third of
+  `r_maxpolys`. Lines and dots keep at least 1.5 px and dim as much as they
+  widen, so far trails do not flicker; puffs, sparks and the bolt's glow near the
+  camera fade out, so the shooter's own view is not filled.
+- The refraction rides the existing shock wave pass of renderergl2 as two new
+  kinds along a line (`RT_SHOCKWAVE` frames 3 and 4, see `tr_types.h`): the
+  pixel's view ray is solved against the segment, and the distance between
+  them takes the place of the distance from a blast. Same switches as the rail
+  impact ring (`r_shockwave`, `cg_shockwave`); off, or with another renderer,
+  the drawn part still reads (the tear draws a dark sliver instead).
+- Black rails (colour 27 or a forced black) keep the stock trail: these styles
+  are made of light. An `.fx` trail script still takes precedence.
+- `railstyletest [count] [seconds] [interval]` fires a fan of rails from just
+  in front of the view (demo or `sv_cheats 1`): tuning stills and the stress
+  case in `perf.md`.
+- Not here: the volumetric vapour (`cg_smoke 2`, "Ion Vapour") needs compute
+  shaders, so it is left for the Linux build.
 
 ## Ambient particles and the `particle` command (FX-01)
 
@@ -469,6 +582,54 @@ cvar (0 off by default, 1 on, 2 demos only):
   the mode can be checked anywhere: with `cg_explosionShake 8` a blast 64
   units ahead moved the view 98 px (of 1280) in a demo at mode 2, 18 px in a
   devmap game at mode 1, and 0 px in the game at mode 2 and the demo at 0.
+
+## Plasma bolts (FX-47)
+
+`cg_plasmaStyle` 3..7 replaces the plasma sprite with a ray-marched blob:
+3 goo (the main style), 4 star core, 5 electric jelly, 6 liquid mercury,
+7 void shard (4..7 are prototypes). 1 and 2 are unchanged.
+
+- cgame (code/cgame/cg_plasma.c): CG_Missile hands WP_PLASMAGUN to
+  CG_PlasmaBolt, which sends one `RT_PLASMA` refEntity per bolt (fields in
+  tr_types.h). CG_MissileHitWall / CG_MissileHitPlayer call CG_PlasmaImpact:
+  an impact record (also sent as RT_PLASMA with oldframe 1 for the
+  implosion and pop), marks, a light pulse unless cg_lightFx already gave
+  one, and particles. Particles (droplets, sparks, beads, splash, infall)
+  are evaluated in closed form from their birth, seeded by entity number or
+  impact position and time, and trail drops are born at fixed game-time
+  steps, so a demo replays and seeks the same. A seek back clears them
+  (CG_PlasmaClear from CG_DemoRewind). Jelly arcs are camera-facing strips.
+- The cgame sends RT_PLASMA only when the ROM cvar `r_plasmaCaps` is 1;
+  otherwise (opengl1, Vulkan, no FBOs, `r_plasma 0`) it draws additive and
+  darkening sprites (CG_PlasmaFallbackBolt) with the same particles and marks.
+- Renderer (code/renderergl2/tr_plasma.c, glsl/plasma_*.glsl): bolts are
+  gathered per scene (max 64) and drawn by RB_PlasmaBolts after the heat
+  haze and before sunrays/bokeh/DOF/film. One blit copies the union of the
+  bolts' screen boxes to screenScratchFbo, then one draw call covers every
+  bolt quad; per-bolt data goes in `u_Blobs[64]` (mat4) and
+  `u_BlobInfos[64]`, indexed by position.z. A per-bolt FBO switch or VAO
+  upload cost ~0.1 ms per bolt on Apple's tiled GPU; the batch does not.
+- The shader marches a signed distance per style (20 steps, 8 with
+  `r_plasmaQuality 0`), shades it, and bends the copied scene around the
+  bolt (lensing at theta - thetaE^2/theta). The bend is depth-gated: a pixel
+  whose scene depth is in front of the bolt is never moved or sampled, so a
+  player in front is never hidden or smeared.
+- Every style shares a neon emissive layer (`Neon()` in plasma_fp.glsl):
+  a white-hot centre and a halo in the tint out to GLOW_K (3.4) radii, and
+  never smaller than 1.8% of the view height on screen, so a far bolt reads
+  at least as well as the classic sprite. The pass runs after the tone map,
+  so the halo is the bloom: it does not depend on r_hdr. The void keeps its
+  core black inside a neon rim, and its disk's tilt, precession, spin and
+  particles come from the bolt's seed. The flight direction always reaches
+  the renderer (a stretch of at least 0.002). Mercury's beads glow through
+  a second, additive stage in plasmaFx/bead.
+- `R_ScenePassWanted` asks for the render target when `r_plasma` is on and
+  cg_plasmaStyle >= 3, so a config with r_enablePostProcess 0 still gets the
+  pass after a vid_restart (the cgame prints a hint once).
+- Measuring: `r_plasmaProfile N` (GPU timer of the pass, noisy on macOS),
+  `r_frameStats N` (frame times), `cg_plasmaStats 1` (counts per frame) and
+  `plasmatest [count] [style] [dist] [seconds]` (fixed load in a demo).
+  Numbers in perf.md.
 
 ## Current repair status (2026-11-21)
 
@@ -1045,6 +1206,36 @@ Check staging first. Compare cgame lengths. A stale stage DLL has already caused
 `cg_fxCompiled` defaults to `0`. The JIT token array is huge and not validated. Do not enable until script behavior is correct.
 
 ---
+
+## FX-55: whiteouts and readability at top quality
+
+Found in the EV-02 showcase (cine preset v5, 2560x1440). Evidence, stills and perf: `/mnt/500ssd/ioquakelive/work/FX-55/`.
+
+- **Dynamic light on models** (`r_dlightModelMax`, renderer, default 2.5). `R_SetupEntityLighting` adds
+  `16 r^2 / d^2` per dynamic light with no ceiling: a muzzle light 16 units from the gun gives ~5600, 22 times a
+  fully lit texture. GL1 clamps each vertex at 255; GL2 handed the sum to lightall, so with r_hdr and specular
+  the lightning gun's prongs burned to a flat white wedge in first person (every LG style, the light is the
+  muzzle flash's). Now the dlight sum is untouched up to 255 and rolls off smoothly towards 2.5 times that,
+  keeping its colour. 0 restores the old behaviour.
+- **Explosion light peak** (`cg_lightFxPeak`, default 1.6, only with `cg_lightFx` and r_hdr). An explosion is a
+  body light plus a hot core light, both flat to 0.58 of their radius (lightall's attenuation): next to a BFG or
+  grenade blast a wall got body + core + flash, 2.5 to 3 times a lit texture in every channel (the hot colours
+  are near white), and the per channel tone mapper burned it white. The sum now rolls off above 1 towards
+  `cg_lightFxPeak` (both lights scaled alike, hue and balance kept). The FX-52 BFG dome light is left out when
+  `cg_lightFx` lights the BFG (`CG_LightFxLightsImpact`), so the two do not stack.
+- **Lumen Beam** (`cg_lightningStyle 20`): on our own beam the pulses' world lights grow in over the first 200
+  units (colour too), so the floor under the gun is not lit white at point blank.
+- **Plasma pop ring** (`plasma_fp.glsl`, styles 3/4/5/7): the impact pop spread to 5 radii and glowed for the
+  whole pop; a stream of hits on a player (one per 100 ms) kept a wide faint ring round them, seconds of it in
+  slow motion, and its push still bent the image at the edge of the quad (a thin circle). Now it spreads to 2.6
+  radii, its glow dies in the first half of the pop, and push and glow fall to zero by 6 radii (the quad's edge
+  is 6.5). Mercury (6) has no pop and was never affected.
+- **Dead bodies** (`cg_deadBodyFade`, ms, default 0 = stock). `cg_deadBodyDarken` (stock, on) turns a body
+  `cg_deadBodyColor` on the frame of the kill, so in a video the bright forced enemy skin drops to grey the
+  moment the victim is hit. With N > 0 a body keeps its colours for N/3 and fades to the dead colour by N,
+  timed from the death animation (stable over seeks); bodies already lying dead and body queue copies stay
+  dark. The cine preset should set 1500.
+- **Gauntlet styles on bodies**: see `cg_gauntletWorldScale` above.
 
 ## 11. Debugging
 

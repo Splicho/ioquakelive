@@ -1902,6 +1902,7 @@ extern vmCvar_t cg_chatbeep;
 extern vmCvar_t cg_teamChatBeep;
 extern vmCvar_t cg_deadBodyColor;
 extern vmCvar_t cg_deadBodyDarken;
+extern vmCvar_t cg_deadBodyFade;
 extern vmCvar_t g_training;
 extern vmCvar_t cg_enemyHeadColor;
 extern vmCvar_t cg_enemyLowerColor;
@@ -1940,6 +1941,14 @@ extern vmCvar_t cg_ambient;
 extern vmCvar_t ch_gameEvents;
 extern vmCvar_t ch_recordMessage;
 extern vmCvar_t cg_lightningOpacity;
+extern vmCvar_t cg_lightningFxQuality;
+extern vmCvar_t cg_lightningFxStats;
+
+// cg_lightningfx.c: the lightning gun styles 15 and up (FX-45)
+int CG_LightningFxStyle(void);
+void CG_LightningFx(int style, int ent, const vec3_t start, const vec3_t forward, const trace_t* tr, float opacity,
+                    qboolean own);
+void CG_LightningFxFrame(void);
 extern vmCvar_t cg_enemyLightningOpacity;
 extern vmCvar_t cg_demoSkipPauses;
 extern vmCvar_t cg_demoRecording;
@@ -2203,6 +2212,9 @@ void CG_ShotgunFire(entityState_t* es);
 void CG_Bullet(vec3_t origin, int sourceEntityNum, vec3_t normal, qboolean flesh, int fleshEntityNum);
 
 void CG_RailTrail(clientInfo_t* ci, vec3_t start, vec3_t end);
+void CG_RailTrailTest_f(void);
+void CG_RailTrailTestFrame(void);
+void CG_RailTrailTestClear(void);
 typedef enum { BRIGHTWEAPON_ON_MAP, BRIGHTWEAPON_OWN_VIEW, BRIGHTWEAPON_CARRIED } brightWeapon_t;
 void CG_BrightWeapon(refEntity_t* ent, int weaponNum, int owner, brightWeapon_t kind);
 void CG_GrappleTrail(centity_t* owner, const centity_t* hook, const vec3_t start);
@@ -2344,10 +2356,30 @@ void CG_GoreTrail(int* slot, int* serial, const vec3_t pos, const vec3_t normal,
 void CG_ShockwaveImpact(int weapon, const vec3_t origin, const vec3_t dir);
 void CG_AddShockwaves(void);
 void CG_ShockwaveTest_f(void);
+qboolean CG_ShockwaveLineWanted(void);
+
+//
+// cg_railstyles.c
+//
+void CG_RailStylesRegister(void);
+qboolean CG_RailStyleShot(int style, const vec3_t start, const vec3_t end, const vec3_t color, const vec3_t color2);
+void CG_AddRailStyles(void);
+void CG_RailStyleTest_f(void);
+void CG_ClearRailStyles(void);
+
+// cg_plasma.c (FX-47: cg_plasmaStyle 3..7)
+int CG_PlasmaStyle(void);
+void CG_PlasmaRegisterMedia(void);
+void CG_PlasmaBolt(centity_t* cent, const vec3_t origin);
+qboolean CG_PlasmaImpact(const vec3_t origin, const vec3_t dir, qboolean flesh, qboolean light);
+void CG_AddPlasmaFx(void);
+void CG_PlasmaTest_f(void);
+void CG_PlasmaClear(void);
 void CG_ShockwaveShakeView(vec3_t angles);
 
 // cg_lightfx.c
 qboolean CG_LightFxImpact(int weapon, const vec3_t origin, const vec3_t dir, const float* railColor);
+qboolean CG_LightFxLightsImpact(int weapon);
 void CG_LightFxPlayer(centity_t* cent, qboolean enemy, const byte* tint);
 void CG_AddLightFx(void);
 qboolean CG_LightFxMuzzle(int clientNum, const vec3_t origin, float radius, const float* color, qboolean on);
@@ -2365,6 +2397,21 @@ qboolean CG_PlayerOccluded(const centity_t* cent);
 qboolean CG_LightOccluded(const vec3_t origin);
 qboolean CG_PointOccluded(const vec3_t origin);
 qboolean CG_LightFxAmbient(const vec3_t origin, float radius, float r, float g, float b);
+
+// cg_weaponfx.c
+void CG_WeaponFxInit(void);
+void CG_WeaponFxFrame(void);
+void CG_WeaponFxPlayerWeapon(centity_t* cent, playerState_t* ps, int weapon, const refEntity_t* gun,
+                             const refEntity_t* barrel, float spin);
+void CG_WeaponFxMissile(centity_t* cent, const refEntity_t* ent);
+void CG_WeaponFxImpact(int weapon, const vec3_t origin, const vec3_t dir, int soundType);
+void CG_WeaponFxGrenadeBounce(const entityState_t* es);
+void CG_WeaponFxShotgun(const entityState_t* es);
+void CG_WeaponFxBullet(int source, const vec3_t end);
+void CG_WeaponFxFragment(const localEntity_t* le);
+void CG_WeaponFxTest_f(void);
+void CG_WeaponFxProfile_f(void);
+void CG_WeaponFxShutdown(void);
 
 // cg_eventfx.c
 qboolean CG_EventFxTeleport(int clientNum, const vec3_t origin, qboolean out);

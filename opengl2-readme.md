@@ -479,6 +479,16 @@ Cvars that you probably don't care about or shouldn't mess with:
 *  `r_shadowCascadeZBias`           - Z-bias for shadow cascade frustums.
                                      -256 - Default.
 
+*  `r_dlightModelMax`               - Most dynamic light a model (player, gun,
+                                     item) takes, in times a fully lit
+                                     texture.  Up to 1 the light is as it
+                                     was; above, it rolls off smoothly
+                                     towards this value, keeping its colour,
+                                     so a gun next to its own muzzle flash
+                                     glows instead of burning to white.
+                                     2.5 - Default.
+                                     0 - No ceiling (before FX-55).
+
 Cvars that have broken bits:
 
 *  `r_dlightMode`                   - Change how dynamic lights look.

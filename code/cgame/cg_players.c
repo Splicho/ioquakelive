@@ -2091,10 +2091,13 @@ qboolean CG_PlayerUsesEnemyColors(int clientNum) {
     return useEnemy;
 }
 
+static float CG_DeadBodyDarkenFrac(centity_t* cent);
+static void CG_DeadBodyBlend(refEntity_t* ent, float f, int scale);
+static void CG_PlayerLiveColors(qboolean useEnemy, int scale, refEntity_t* legs, refEntity_t* torso, refEntity_t* head);
+
 static qboolean CG_PlayerTeamSkins(centity_t* cent, refEntity_t* legs, refEntity_t* torso, refEntity_t* head) {
     qboolean useEnemy;
     int scale;
-    vmCvar_t *legsColor, *torsoColor, *headColor;
 
     useEnemy = CG_PlayerUsesEnemyColors(cent->currentState.clientNum);
 
@@ -2104,11 +2107,78 @@ static qboolean CG_PlayerTeamSkins(centity_t* cent, refEntity_t* legs, refEntity
     }
 
     if (cg_deadBodyDarken.integer && (cent->currentState.eFlags & EF_DEAD)) {
-        Color_UnpackScale(legs, cg_deadBodyColor.integer, scale);
-        Color_UnpackScale(torso, cg_deadBodyColor.integer, scale);
-        Color_UnpackScale(head, cg_deadBodyColor.integer, scale);
+        float f = CG_DeadBodyDarkenFrac(cent);
+
+        if (f >= 1.0f) {
+            Color_UnpackScale(legs, cg_deadBodyColor.integer, scale);
+            Color_UnpackScale(torso, cg_deadBodyColor.integer, scale);
+            Color_UnpackScale(head, cg_deadBodyColor.integer, scale);
+            return useEnemy;
+        }
+        // still falling: its living colours, fading to the dead colour
+        CG_PlayerLiveColors(useEnemy, scale, legs, torso, head);
+        CG_DeadBodyBlend(legs, f, scale);
+        CG_DeadBodyBlend(torso, f, scale);
+        CG_DeadBodyBlend(head, f, scale);
         return useEnemy;
     }
+
+    CG_PlayerLiveColors(useEnemy, scale, legs, torso, head);
+    return useEnemy;
+}
+
+/*
+How far a body has darkened to cg_deadBodyColor, 0..1 (FX-55).  Stock (and
+cg_deadBodyFade 0) turns it at once, on the frame of the kill, so in a
+video the victim drops out of its bright enemy colours into a grey body the
+moment it is hit.  With cg_deadBodyFade N (ms) the body keeps its colours
+for the first third of N while it falls and fades to the dead colour by N.
+The time comes from the death animation (its start is the moment of death),
+so it plays the same after a seek; a body that is already lying dead (the
+death animation over, or a corpse copied to the body queue) is dark.
+*/
+static float CG_DeadBodyDarkenFrac(centity_t* cent) {
+    int anim = cent->currentState.legsAnim & ~ANIM_TOGGLEBIT;
+    float t, hold;
+
+    if (cg_deadBodyFade.value <= 0.0f || cent->currentState.number >= MAX_CLIENTS) {
+        return 1.0f;
+    }
+    if (anim != BOTH_DEATH1 && anim != BOTH_DEATH2 && anim != BOTH_DEATH3) {
+        return 1.0f;
+    }
+    // The colours are set before CG_PlayerAnimation runs: on the frame of
+    // the kill the legs have not switched to the death animation yet.
+    if (cent->pe.legs.animationNumber != cent->currentState.legsAnim) {
+        return 0.0f;
+    }
+    t = (float)(cg.time - cent->pe.legs.animationTime);
+    if (t < 0.0f) {
+        return 0.0f;
+    }
+    hold = cg_deadBodyFade.value / 3.0f;
+    t = (t - hold) / (cg_deadBodyFade.value - hold);
+    if (t <= 0.0f) {
+        return 0.0f;
+    }
+    if (t >= 1.0f) {
+        return 1.0f;
+    }
+    return t * t * (3.0f - 2.0f * t);
+}
+
+static void CG_DeadBodyBlend(refEntity_t* ent, float f, int scale) {
+    refEntity_t dead;
+    int i;
+
+    Color_UnpackScale(&dead, cg_deadBodyColor.integer, scale);
+    for (i = 0; i < 4; i++) {
+        ent->shaderRGBA[i] = (byte)(ent->shaderRGBA[i] + (dead.shaderRGBA[i] - ent->shaderRGBA[i]) * f + 0.5f);
+    }
+}
+
+static void CG_PlayerLiveColors(qboolean useEnemy, int scale, refEntity_t* legs, refEntity_t* torso, refEntity_t* head) {
+    vmCvar_t *legsColor, *torsoColor, *headColor;
 
     if (useEnemy) {
         legsColor = &cg_enemyLowerColor;
@@ -2135,7 +2205,6 @@ static qboolean CG_PlayerTeamSkins(centity_t* cent, refEntity_t* legs, refEntity
     } else {
         Color_UnpackScale(head, headColor->integer, scale);
     }
-    return useEnemy;
 }
 
 void CG_DomPointMarker(centity_t* cent) {

@@ -1246,11 +1246,18 @@ void CG_DrawActiveFrame(int serverTime, stereoFrame_t stereoView, qboolean demoP
         CG_AddLavaFx();
         CG_AddAmbientParticles();
         CG_AddLocalEntities();
+        CG_LightningFxFrame();
+        CG_AddRailStyles();
+        CG_RailTrailTestFrame();
         CG_AddShockwaves();
+        CG_AddPlasmaFx();
         CG_AddLightFx();
         CG_EventFxProfileFrame();
     }
     CG_AddViewWeapon(&cg.predictedPlayerState);
+    if (!cg.hyperspace) {
+        CG_WeaponFxFrame();
+    }
 
     cg.weaponPrimaryQueued = CG_QueuedPrimaryWeapon();
 

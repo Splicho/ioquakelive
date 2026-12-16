@@ -330,6 +330,41 @@ static qboolean RB_SkipInDepthFill(const shader_t* shader) {
     return shader->sort != SS_OPAQUE && shader->sort != SS_PORTAL;
 }
 
+/*
+RB_SameSpriteState
+
+Two sprite entities that set up the same backend state: RT_SPRITE is built in
+world space, so with the same shaderTime, depth hack and culling side and no
+dlights the entity change only has to point backEnd.currentEntity at the new
+one.
+*/
+static qboolean RB_SameSpriteState(int oldEntityNum, int entityNum) {
+    const trRefEntity_t *a, *b;
+
+    if (!r_mergeSprites->integer || oldEntityNum < 0 || oldEntityNum == REFENTITYNUM_WORLD ||
+        entityNum == REFENTITYNUM_WORLD) {
+        return qfalse;
+    }
+    a = &backEnd.refdef.entities[oldEntityNum];
+    b = &backEnd.refdef.entities[entityNum];
+    return (qboolean)(a->e.reType == RT_SPRITE && b->e.reType == RT_SPRITE && a->e.shaderTime == b->e.shaderTime &&
+                      !((a->e.renderfx ^ b->e.renderfx) & (RF_DEPTHHACK | RF_CROSSHAIR)) &&
+                      a->mirrored == b->mirrored && !a->needDlights && !b->needDlights);
+}
+
+/*
+RB_SpritesMergeable
+
+Sprites of two entities in a row with the same shader can share one draw when
+the shader reads nothing from the entity (shader->spriteMergable: each sprite
+carries its colour in its vertices) and the entities set up the same state.
+The rail spiral (cg_railStyle 2) puts out hundreds of ring sprites per shot;
+drawing each one on its own cost a draw call and a buffer upload apiece.
+*/
+static qboolean RB_SpritesMergeable(const shader_t* shader, int oldEntityNum, int entityNum) {
+    return (qboolean)(shader->spriteMergable && RB_SameSpriteState(oldEntityNum, entityNum));
+}
+
 void RB_RenderDrawSurfList(drawSurf_t* drawSurfs, int numDrawSurfs) {
     shader_t *shader = NULL, *oldShader;
     int fogNum, oldFogNum;
@@ -379,7 +414,7 @@ void RB_RenderDrawSurfList(drawSurf_t* drawSurfs, int numDrawSurfs) {
         cubemapIndex = drawSurf->cubemapIndex;
         softSize = RB_SoftSpriteSize(drawSurf, entityNum, shader);
 
-        if (shader != NULL && (shader != oldShader || fogNum != oldFogNum || dlighted != oldDlighted || pshadowed != oldPshadowed || cubemapIndex != oldCubemapIndex || (entityNum != oldEntityNum && !shader->entityMergable) || (softSize > 0.0f) != (tess.softSize > 0.0f))) {
+        if (shader != NULL && (shader != oldShader || fogNum != oldFogNum || dlighted != oldDlighted || pshadowed != oldPshadowed || cubemapIndex != oldCubemapIndex || (entityNum != oldEntityNum && !shader->entityMergable && !RB_SpritesMergeable(shader, oldEntityNum, entityNum)) || (softSize > 0.0f) != (tess.softSize > 0.0f))) {
             if (oldShader != NULL) {
                 RB_EndSurface();
             }
@@ -395,6 +430,13 @@ void RB_RenderDrawSurfList(drawSurf_t* drawSurfs, int numDrawSurfs) {
 
         if (RB_SkipInDepthFill(shader))
             continue;
+
+        if (entityNum != oldEntityNum && RB_SameSpriteState(oldEntityNum, entityNum)) {
+            // same time, matrices and depth range as the sprite before
+            backEnd.currentEntity = &backEnd.refdef.entities[entityNum];
+            tess.shaderTime = backEnd.refdef.floatTime - tess.shader->timeOffset;
+            oldEntityNum = entityNum;
+        }
 
         if (entityNum != oldEntityNum) {
             depthRange = isCrosshair = qfalse;
@@ -972,6 +1014,9 @@ const void* RB_DrawSurfs(const void* data) {
             RB_SoftSpritesEndView();
         }
 
+        // energy beams: additive, over everything drawn so far
+        RB_BeamFx();
+
         // the water mask for r_waterRefraction: once, it clears its own
         // depth buffer and draws the water of this view into it
         RB_WaterMask(cmd->drawSurfs, cmd->numDrawSurfs);
@@ -1370,6 +1415,10 @@ const void* RB_PostProcess(const void* data) {
     // depth of field so those soften their edges too.
     RB_Shockwaves(srcFbo, srcBox);
     RB_HeatHaze(srcFbo, srcBox);
+
+    // Plasma bolts (FX-47) over the bent image, under the blur, depth of
+    // field and film look like the rest of the scene.
+    RB_PlasmaBolts(srcFbo, srcBox);
 
     if (r_drawSunRays->integer)
         RB_SunRays(srcFbo, srcBox, srcFbo, srcBox);

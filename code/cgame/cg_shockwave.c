@@ -154,6 +154,14 @@ static qboolean CG_ShockwaveWanted(void) {
     return (qboolean)(r == 1 || (r == 2 && cg.demoPlayback));
 }
 
+/*
+Whether a rail style should send its line of bent view (cg_railStyle 3 and
+6): the same switches as the rail impact ring.
+*/
+qboolean CG_ShockwaveLineWanted(void) {
+    return CG_ShockwaveWanted();
+}
+
 static cgShockwave_t* CG_AllocShockwave(void) {
     cgShockwave_t* oldest = &cg_waves[0];
     int i;
@@ -221,7 +229,8 @@ void CG_ShockwaveImpact(int weapon, const vec3_t origin, const vec3_t dir) {
             CG_SpawnShockwave(centre, 44.0f, 10.0f, 0.7f, 220, 0);
             break;
         case WP_PLASMAGUN:
-            if (cg_shockwave.integer != 2) {
+            // The plasma styles 3..7 pop with their own lens.
+            if (cg_shockwave.integer != 2 && CG_PlasmaStyle() < 0) {
                 CG_SpawnShockwave(centre, 30.0f, 10.0f, 0.6f, 280, 1);
             }
             break;

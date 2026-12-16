@@ -436,6 +436,8 @@ void RE_EndFrame(int* frontEndMsec, int* backEndMsec) {
 
     R_InitNextFrame();
 
+    R_PlasmaFrameStats();
+
     if (frontEndMsec) {
         *frontEndMsec = tr.frontEndMsec;
     }

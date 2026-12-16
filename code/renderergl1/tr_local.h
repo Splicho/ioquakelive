@@ -364,6 +364,7 @@ typedef struct shader_s {
 	int			contentFlags;
 
 	qboolean	entityMergable;
+	qboolean	spriteMergable;	// sprites of different entities may share a draw (no per-entity stage input)
 
 	qboolean	isSky;
 	skyParms_t	sky;
@@ -1091,6 +1092,7 @@ extern cvar_t	*r_flareCoeff;
 extern cvar_t	*r_railWidth;
 extern cvar_t	*r_railCoreWidth;
 extern cvar_t	*r_railSegmentLength;
+extern cvar_t	*r_mergeSprites;
 
 extern cvar_t	*r_znear;
 extern cvar_t	*r_zproj;
