@@ -1476,6 +1476,11 @@ void GLimp_WakeRenderer(void* data) {
     SDL_UnlockMutex(smpMutex);
 }
 
+/* qtrue when the context draws into the offscreen pbuffer (com_headless 1 that worked): its swap never waits */
+qboolean GLimp_IsHeadless(void) {
+    return glimp_headless;
+}
+
 void GLimp_UpdateFullscreen(void) {
     if (glimp_headless) {
         r_fullscreen->modified = qfalse;

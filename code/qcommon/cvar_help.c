@@ -1159,7 +1159,7 @@ static const cvarHelp_t cvarHelp[] = {
     {"r_customPixelAspect", "shape of the pixel for " HC("r_mode") " -1; 1 is square"},
     {"r_dlightSaturation", "colour of the dynamic lights; 1 is the full colour and 0 is grey"},
     {"r_mapOverBrightCap", "brightest the map's lighting is allowed to get"},
-    {"r_maxQueuedFrames", "frames the card may have queued; 0 leaves it to the driver, as retail does"},
+    {"r_maxQueuedFrames", "frames the card may have queued; 0 leaves it to the driver, as retail does (headless, where the swap never waits: as many as r_videoReadbackBuffers, 3 to 4)"},
     {"r_prefetchTextures", "the map's textures are decoded on the workers ahead of time; 0 loads them one by one"},
     {"r_preferOpenGLES", "uses OpenGL ES\n"
                          HV("-1") "Only where the system has no other\n"
