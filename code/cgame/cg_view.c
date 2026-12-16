@@ -1245,6 +1245,7 @@ void CG_DrawActiveFrame(int serverTime, stereoFrame_t stereoView, qboolean demoP
         CG_AddLocalEntities();
         CG_LightningFxFrame();
         CG_AddRailStyles();
+        CG_RailTrailTestFrame();
         CG_AddShockwaves();
         CG_AddPlasmaFx();
         CG_AddLightFx();

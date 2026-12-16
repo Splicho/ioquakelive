@@ -86,6 +86,7 @@ void CG_DemoRewind(int snapshotNum, int serverCommandSequence) {
 
     CG_InitLocalEntities();
     CG_ClearRailStyles();
+    CG_RailTrailTestClear();
     CG_InitMarkPolys();
     CG_PlasmaClear();
     CG_ClearParticles();

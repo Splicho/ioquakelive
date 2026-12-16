@@ -42,6 +42,7 @@ cvar_t* r_flareCoeff;
 cvar_t* r_railWidth;
 cvar_t* r_railCoreWidth;
 cvar_t* r_railSegmentLength;
+cvar_t* r_mergeSprites;
 
 cvar_t* r_verbose;
 cvar_t* r_ignore;
@@ -1581,6 +1582,7 @@ void R_Register(void) {
     r_railWidth = ri.Cvar_Get("r_railWidth", "16", CVAR_ARCHIVE | CVAR_USERSAVE);
     r_railCoreWidth = ri.Cvar_Get("r_railCoreWidth", "6", CVAR_ARCHIVE | CVAR_USERSAVE);
     r_railSegmentLength = ri.Cvar_Get("r_railSegmentLength", "32", CVAR_ARCHIVE | CVAR_USERSAVE);
+    r_mergeSprites = ri.Cvar_Get("r_mergeSprites", "1", 0);
 
     r_teleporterFlash = ri.Cvar_Get("r_teleporterFlash", "1", CVAR_ARCHIVE | CVAR_REPLICATE | CVAR_USERSAVE);
 

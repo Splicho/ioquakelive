@@ -526,6 +526,75 @@ void CG_RailTrail(clientInfo_t* ci, vec3_t start, vec3_t end) {
     }
 }
 
+/*
+railtrailtest [count] [seconds] [interval ms]
+
+Benchmark for the rail trails: fires count rails from just in front of the
+view, fanned out and slightly crossing, through CG_RailTrail (whatever
+cg_railStyle is), again every interval ms until seconds have passed.  The
+same fan as FX-46's railstyletest, so the stress numbers compare.  Needs a
+demo or sv_cheats 1.
+*/
+static struct {
+    int count, interval, next, until;
+    vec3_t origin, forward, right, up;
+} railTest;
+
+static void CG_RailTrailTestVolley(void) {
+    int i;
+    clientInfo_t* ci = &cgs.clientinfo[cg.snap ? cg.snap->ps.clientNum : 0];
+
+    for (i = 0; i < railTest.count; i++) {
+        vec3_t start, end;
+        float x = railTest.count > 1 ? i / (float)(railTest.count - 1) * 2.0f - 1.0f : 0.0f;
+
+        VectorMA(railTest.origin, 40.0f, railTest.forward, start);
+        VectorMA(start, 30.0f * x, railTest.right, start);
+        VectorMA(start, -14.0f + 6.0f * (i & 1), railTest.up, start);
+        VectorMA(railTest.origin, 900.0f, railTest.forward, end);
+        VectorMA(end, -260.0f * x, railTest.right, end);
+        VectorMA(end, 60.0f * ((i % 3) - 1), railTest.up, end);
+        CG_RailTrail(ci, start, end);
+    }
+    railTest.next = cg.time + railTest.interval;
+}
+
+void CG_RailTrailTest_f(void) {
+    int seconds;
+
+    if (!cg.demoPlayback && !cgs.svCheats) {
+        CG_Printf("railtrailtest needs a demo or sv_cheats 1\n");
+        return;
+    }
+    railTest.count = trap_Argc() > 1 ? atoi(CG_Argv(1)) : 6;
+    seconds = trap_Argc() > 2 ? atoi(CG_Argv(2)) : 0;
+    railTest.interval = trap_Argc() > 3 ? atoi(CG_Argv(3)) : 300;
+    railTest.count = railTest.count < 1 ? 1 : (railTest.count > 16 ? 16 : railTest.count);
+    railTest.interval = railTest.interval < 50 ? 50 : railTest.interval;
+
+    VectorCopy(cg.refdef.vieworg, railTest.origin);
+    VectorCopy(cg.refdef.viewaxis[0], railTest.forward);
+    VectorScale(cg.refdef.viewaxis[1], -1.0f, railTest.right);
+    VectorCopy(cg.refdef.viewaxis[2], railTest.up);
+    railTest.until = 0;
+    CG_RailTrailTestVolley();
+    if (seconds > 0) {
+        railTest.until = cg.time + seconds * 1000;
+    }
+}
+
+/* Called every frame after the local entities: the next volley, if due. */
+void CG_RailTrailTestFrame(void) {
+    if (railTest.until && cg.time >= railTest.next && cg.time < railTest.until) {
+        CG_RailTrailTestVolley();
+    }
+}
+
+/* A new level or a restart: no test running. */
+void CG_RailTrailTestClear(void) {
+    memset(&railTest, 0, sizeof(railTest));
+}
+
 static void CG_SpawnRailTrail(centity_t* cent, vec3_t origin) {
     clientInfo_t* ci;
 
