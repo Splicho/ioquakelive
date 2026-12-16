@@ -860,8 +860,16 @@ static void LFX_Lumen(lfxBeam_t* b) {
         VectorMA(p, 2.0f, b->dir, z);
         LFX_Seg(a, z, 0.45f, BEAMFX_LINE, pulseColor, 0.9f * fade * b->opacity, 0.0f, flags | BEAMFXF_TAPER, 0.5f, 0, 0,
                 k);
-        // the light the pulse throws on the world
-        trap_R_AddLightToScene(p, 240.0f * fade, 0.1f, 0.65f, 1.0f);
+        // The light the pulse throws on the world.  On our own beam it grows
+        // in over the first 200 units (its colour too, not only its reach):
+        // at full strength just past the muzzle the pulses burned the floor
+        // under the gun to white in first person (FX-55).
+        {
+            float lf = b->own ? MIN(along / 200.0f, 1.0f) : fade;
+
+            lf *= lf;
+            trap_R_AddLightToScene(p, 240.0f * fade, 0.1f * lf, 0.65f * lf, 1.0f * lf);
+        }
     }
 
     if (b->hit) {

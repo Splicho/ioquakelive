@@ -1661,6 +1661,7 @@ extern cvar_t* r_teleporterFlash;
 extern cvar_t* r_drawSun;
 extern cvar_t* r_dynamiclight;
 extern cvar_t* r_dlightBacks;
+extern cvar_t* r_dlightModelMax;  // ceiling of the dynamic light on models (FX-55)
 
 extern cvar_t* r_norefresh;
 extern cvar_t* r_drawentities;
