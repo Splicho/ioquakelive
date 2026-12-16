@@ -44,6 +44,7 @@ cvar_t	*r_flareCoeff;
 cvar_t	*r_railWidth;
 cvar_t	*r_railCoreWidth;
 cvar_t	*r_railSegmentLength;
+cvar_t	*r_mergeSprites;
 
 cvar_t	*r_detailTextures;
 
@@ -1512,6 +1513,8 @@ static void R_Register( void )
 	ri.Cvar_SetDescription( r_railCoreWidth, "Size of railgun trail rings when enabled in game code (normally \\cg_oldRail 0)." );
 	r_railSegmentLength = ri.Cvar_Get( "r_railSegmentLength", "32", CVAR_ARCHIVE | CVAR_USERSAVE );
 	ri.Cvar_SetDescription( r_railSegmentLength, "Length of segments in railgun trails." );
+	r_mergeSprites = ri.Cvar_Get( "r_mergeSprites", "1", 0 );
+	ri.Cvar_SetDescription( r_mergeSprites, "Draw sprites in a row that share a shader and its time in one batch (the rail spiral). 0 draws each one on its own." );
 
 	r_ambientScale = ri.Cvar_GetRange( "r_ambientScale", "10", "1", "100", CVAR_REPLICATE | CVAR_USERSAVE );
 	ri.Cvar_SetDescription( r_ambientScale, "Light grid ambient light scaling on entity models." );

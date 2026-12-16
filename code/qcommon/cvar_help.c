@@ -983,6 +983,7 @@ static const cvarHelp_t cvarHelp[] = {
     {"r_railWidth", "width of the rail trail's spiral"},
     {"r_railCoreWidth", "width of the rail trail's core"},
     {"r_railSegmentLength", "length of the rail trail's segments"},
+    {"r_mergeSprites", "draws sprites in a row that share a shader and its time in one batch, as the rings of the rail spiral (cg_railStyle 2); 0 draws each one on its own"},
     {"r_ambientScale", "ambient light on models"},
     {"r_directedScale", "directed light on models"},
     {"r_finish", "waits for the video card to finish each frame"},
