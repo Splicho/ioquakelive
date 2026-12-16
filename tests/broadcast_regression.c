@@ -27,6 +27,12 @@ static intptr_t QDECL MockSyscall(intptr_t call, ...) {
         assert(!strcmp(va_arg(ap, const char*), ""));
         initialized = 1;
         break;
+    case CG_CVAR_VARIABLESTRINGBUFFER: {
+        assert(!strcmp(va_arg(ap, const char*), "cg_broadcastCaption"));
+        char* dest = va_arg(ap, char*);
+        Q_strncpyz(dest, "", va_arg(ap, int));
+        break;
+    }
     case CG_ARGC:
         result = args[2] ? 3 : 2;
         break;

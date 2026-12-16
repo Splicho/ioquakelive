@@ -324,6 +324,20 @@ void CG_BroadcastOverlay(void) {
     const refdef_t* panel = &bc.panel;
     int width = cgs.glconfig.vidWidth, height = cgs.glconfig.vidHeight;
 
+    char caption[128];
+
+    if (cg.demoPlayback) {
+        trap_Cvar_VariableStringBuffer("cg_broadcastCaption", caption, sizeof(caption));
+        if (caption[0]) {
+            float textWidth;
+            CG_SetWidescreen(WIDESCREEN_CENTER);
+            textWidth = CG_DrawTextWidth(caption, 0.30f, 0, 0);
+            CG_FillRect(312 - textWidth / 2, 12, textWidth + 16, 25, ink);
+            CG_DrawText(320 - textWidth / 2, 30, 0, 0.30f, colorWhite, caption, 0, 0, ITEM_TEXTSTYLE_NORMAL);
+            CG_SetWidescreen(saved);
+        }
+    }
+
     if (!bc.overlayFrame || bc.overlayFrame != cg.clientFrame) {
         return;
     }
