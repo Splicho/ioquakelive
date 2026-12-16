@@ -37,6 +37,8 @@ int r_numpolyverts;
 void R_InitNextFrame(void) {
     backEndData->commands.used = 0;
 
+    R_BeamFxNextFrame();
+
     r_firstSceneDrawSurf = 0;
 
     r_numdlights = 0;
@@ -53,6 +55,8 @@ void R_InitNextFrame(void) {
 
 void RE_ClearScene(void) {
     R_ClearShockwaves();
+    R_ClearBeamFx();
+    R_ClearPlasmaBolts();
     R_ClearHeatVolumes();
     r_firstSceneDlight = r_numdlights;
     r_firstSceneEntity = r_numentities;
@@ -160,6 +164,14 @@ void RE_AddRefEntityToScene(const refEntity_t* ent) {
     }
     if (ent->reType == RT_FLUID) {
         R_FluidAddEntity(ent);
+        return;
+    }
+    if (ent->reType == RT_BEAMFX) {
+        R_AddBeamFx(ent);
+        return;
+    }
+    if (ent->reType == RT_PLASMA) {
+        R_AddPlasmaBolt(ent);
         return;
     }
     if (r_numentities >= MAX_REFENTITIES) {
@@ -329,6 +341,8 @@ void RE_BeginScene(const refdef_t* fd) {
     tr.refdef.polys = &backEndData->polys[r_firstScenePoly];
 
     R_TakeShockwaves(&tr.refdef);
+    R_TakeBeamFx(&tr.refdef);
+    R_TakePlasmaBolts(&tr.refdef);
     R_TakeHeatVolumes(&tr.refdef);
 
     tr.refdef.num_pshadows = 0;

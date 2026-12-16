@@ -42,6 +42,7 @@ cvar_t* r_flareCoeff;
 cvar_t* r_railWidth;
 cvar_t* r_railCoreWidth;
 cvar_t* r_railSegmentLength;
+cvar_t* r_mergeSprites;
 
 cvar_t* r_verbose;
 cvar_t* r_ignore;
@@ -234,6 +235,7 @@ cvar_t* r_showImages;
 cvar_t* r_ambientScale;
 cvar_t* r_directedScale;
 cvar_t* r_debugLight;
+cvar_t* r_dlightModelMax;
 cvar_t* r_debugSort;
 cvar_t* r_printShaders;
 cvar_t* r_saveFontData;
@@ -1401,6 +1403,11 @@ The film look, depth of field, water refraction, shock waves and heat haze each 
 finished scene, which takes an off screen render target and a scratch copy of it.
 */
 qboolean R_ScenePassWanted(void) {
+    // The plasma bolts of cg_plasmaStyle 3..7 (FX-47) need it too, but only
+    // when one of those styles is picked: nobody else pays for the target.
+    if (r_plasma && r_plasma->integer && ri.Cvar_VariableIntegerValue("cg_plasmaStyle") >= 3) {
+        return qtrue;
+    }
     return r_film->integer || r_dof->integer || r_waterRefraction->integer || r_shockwave->integer || r_heatHaze->integer || r_ao->integer;
 }
 
@@ -1576,6 +1583,7 @@ void R_Register(void) {
     r_railWidth = ri.Cvar_Get("r_railWidth", "16", CVAR_ARCHIVE | CVAR_USERSAVE);
     r_railCoreWidth = ri.Cvar_Get("r_railCoreWidth", "6", CVAR_ARCHIVE | CVAR_USERSAVE);
     r_railSegmentLength = ri.Cvar_Get("r_railSegmentLength", "32", CVAR_ARCHIVE | CVAR_USERSAVE);
+    r_mergeSprites = ri.Cvar_Get("r_mergeSprites", "1", 0);
 
     r_teleporterFlash = ri.Cvar_Get("r_teleporterFlash", "1", CVAR_ARCHIVE | CVAR_REPLICATE | CVAR_USERSAVE);
 
@@ -1587,6 +1595,8 @@ void R_Register(void) {
     r_showImages = ri.Cvar_Get("r_showImages", "0", CVAR_TEMP);
 
     r_debugLight = ri.Cvar_Get("r_debuglight", "0", CVAR_TEMP);
+    r_dlightModelMax = ri.Cvar_Get("r_dlightModelMax", "2.5", CVAR_ARCHIVE);
+    ri.Cvar_SetDescription(r_dlightModelMax, "Most dynamic light a model takes, in times a fully lit texture: above 1 the light rolls off smoothly towards this, so a gun next to its own muzzle flash glows instead of burning to white. 0: no ceiling (before FX-55).");
     r_debugSort = ri.Cvar_Get("r_debugSort", "0", CVAR_CHEAT);
     r_printShaders = ri.Cvar_Get("r_printShaders", "0", 0);
     r_saveFontData = ri.Cvar_Get("r_saveFontData", "0", 0);
@@ -1752,6 +1762,8 @@ void R_Init(void) {
     R_FluidInit();
     R_MarkInit();
     R_ShockwaveInit();
+    R_BeamFxInit();
+    R_PlasmaInit();
     R_HeatHazeInit();
     R_SunShaftsInit();
     R_SsrInit();
@@ -1765,6 +1777,8 @@ void R_Init(void) {
         FBO_Init();
 
     GLSL_InitGPUShaders();
+
+    R_PlasmaSetCaps();
 
     R_AoStartup();
 
@@ -1817,6 +1831,8 @@ void RE_Shutdown(qboolean destroyWindow) {
         R_MarkShutdown();
         R_ShutDownQueries();
         R_ShockwaveShutdown();
+        R_BeamFxShutdown();
+        R_PlasmaShutdown();
         R_HeatHazeShutdown();
         R_SunShaftsShutdown();
         R_SsrShutdown();

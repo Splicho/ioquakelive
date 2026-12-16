@@ -59,6 +59,8 @@ extern const char* fallbackShader_refract_fp;
 extern const char* fallbackShader_ssrgbuffer_vp;
 extern const char* fallbackShader_ssrgbuffer_fp;
 extern const char* fallbackShader_shockwave_fp;
+extern const char* fallbackShader_plasma_vp;
+extern const char* fallbackShader_plasma_fp;
 extern const char* fallbackShader_heathaze_fp;
 extern const char* fallbackShader_lavasmoke_fp;
 extern const char* fallbackShader_qlpost_vp;
@@ -1472,6 +1474,25 @@ void GLSL_InitGPUShaders(void) {
         numEtcShaders++;
     }
 
+    /* plasma bolts (FX-47): optional in the same way */
+    if (r_plasma->integer) {
+        attribs = ATTR_POSITION | ATTR_TEXCOORD;
+        extradefines[0] = '\0';
+
+        if (!GLSL_InitGPUShader(&tr.plasmaShader, "plasma", attribs, qtrue, extradefines, qtrue, fallbackShader_plasma_vp, fallbackShader_plasma_fp)) {
+            ri.Printf(PRINT_WARNING, "Could not load the plasma shader: plasma bolts fall back to sprites\n");
+        } else {
+            GLSL_InitUniforms(&tr.plasmaShader);
+
+            GLSL_SetUniformInt(&tr.plasmaShader, UNIFORM_TEXTUREMAP, TB_COLORMAP);
+            GLSL_SetUniformInt(&tr.plasmaShader, UNIFORM_SCREENDEPTHMAP, TB_LIGHTMAP);
+
+            GLSL_FinishGPUShader(&tr.plasmaShader);
+
+            numEtcShaders++;
+        }
+    }
+
     /* heat haze over lava: always built in the same way */
     if (glRefConfig.framebufferObject) {
         attribs = ATTR_POSITION | ATTR_TEXCOORD;
@@ -1768,6 +1789,7 @@ void GLSL_ShutdownGPUShaders(void) {
     GLSL_DeleteGPUShader(&tr.dofShader);
     GLSL_DeleteGPUShader(&tr.refractShader);
     GLSL_DeleteGPUShader(&tr.shockwaveShader);
+    GLSL_DeleteGPUShader(&tr.plasmaShader);
     GLSL_DeleteGPUShader(&tr.heatHazeShader);
     GLSL_DeleteGPUShader(&tr.lavaSmokeShader);
     for (i = 0; i < SSRDEF_COUNT; i++)

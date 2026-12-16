@@ -351,6 +351,7 @@ vmCvar_t cg_damagePlumStack;
 vmCvar_t cg_damagePlumStackTime;
 vmCvar_t cg_deadBodyColor;
 vmCvar_t cg_deadBodyDarken;
+vmCvar_t cg_deadBodyFade;
 vmCvar_t cg_drawCrosshairTeamHealth;
 vmCvar_t cg_drawFragMessages;
 vmCvar_t cg_drawFullWeaponBar;
@@ -405,6 +406,8 @@ vmCvar_t cg_ambient;
 vmCvar_t ch_gameEvents;
 vmCvar_t ch_recordMessage;
 vmCvar_t cg_lightningOpacity;
+vmCvar_t cg_lightningFxQuality;
+vmCvar_t cg_lightningFxStats;
 vmCvar_t cg_enemyLightningOpacity;
 vmCvar_t cg_demoSkipPauses;
 vmCvar_t cg_demoRecording;
@@ -775,7 +778,7 @@ static cvarTable_t cvarTable[] = {
     {&cg_bigFont, "ui_bigFont", "0.4", CVAR_ROM},
 
     {&cg_trueLightning, "cg_trueLightning", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
-    {&cg_lightningStyle, "cg_lightningStyle", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "1", "14"},
+    {&cg_lightningStyle, "cg_lightningStyle", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "1", "21"},
     {&cg_screenDamage, "cg_screenDamage", "0x700000C8", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
     {&cg_kickScale, "cg_kickScale", "0.25", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
 
@@ -825,6 +828,7 @@ static cvarTable_t cvarTable[] = {
      "2000"},
     {&cg_deadBodyColor, "cg_deadBodyColor", "0x101010FF", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
     {&cg_deadBodyDarken, "cg_deadBodyDarken", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
+    {&cg_deadBodyFade, "cg_deadBodyFade", "0", CVAR_ARCHIVE, "0", "5000"},
     {&cg_drawCrosshairTeamHealth, "cg_drawCrosshairTeamHealth", "2", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "2"},
     {&cg_drawFragMessages, "cg_drawFragMessages", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
     {&cg_drawFullWeaponBar, "cg_drawFullWeaponBar", "0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
@@ -860,8 +864,8 @@ static cvarTable_t cvarTable[] = {
     {&cg_muzzleFlash, "cg_muzzleFlash", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
     {&cg_obituaryRowSize, "cg_obituaryRowSize", "5", CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "5"},
     {&cg_playerLean, "cg_playerLean", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_ARCHIVE, "0", "1"},
-    {&cg_plasmaStyle, "cg_plasmaStyle", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "1", "2"},
-    {&cg_railStyle, "cg_railStyle", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "1", "2"},
+    {&cg_plasmaStyle, "cg_plasmaStyle", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "1", "7"},
+    {&cg_railStyle, "cg_railStyle", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "1", "6"},
     {&ch_animateRewardIcons, "ch_animateRewardIcons", "1", CVAR_ARCHIVE},
     {&cg_animateChatBalloon, "cg_animateChatBalloon", "1", CVAR_ARCHIVE},
     {&ch_animateScroll, "ch_animateScroll", "1", CVAR_ARCHIVE},
@@ -881,6 +885,8 @@ static cvarTable_t cvarTable[] = {
     {&ch_gameEvents, "ch_gameEvents", "1", CVAR_ARCHIVE},
     {&ch_recordMessage, "ch_recordMessage", "1", CVAR_ARCHIVE},
     {&cg_lightningOpacity, "cg_lightningOpacity", "1", CVAR_ARCHIVE, "0", "1"},
+    {&cg_lightningFxQuality, "cg_lightningFxQuality", "1", CVAR_ARCHIVE, "0", "1"},
+    {&cg_lightningFxStats, "cg_lightningFxStats", "0", CVAR_TEMP, "0", "1"},
     {&cg_enemyLightningOpacity, "cg_enemyLightningOpacity", "1", CVAR_ARCHIVE},
     {&cg_demoSkipPauses, "cg_demoSkipPauses", "1", CVAR_ARCHIVE},
     {&cg_demoRecording, "cl_demorecording", "0", CVAR_ROM},
@@ -3657,9 +3663,12 @@ void CG_Init(int serverMessageNum, int serverCommandSequence, int clientNum) {
 
     CG_InitMarkPolys();
 
+    CG_PlasmaClear();
+
     CG_AmbientInit();
     CG_LavaFxInit();
     CG_EventFxInit();
+    CG_WeaponFxInit();
 
     cg.infoScreenText[0] = 0;
 
@@ -3685,6 +3694,7 @@ void CG_Init(int serverMessageNum, int serverCommandSequence, int clientNum) {
 
 void CG_Shutdown(void) {
     CG_EventFxShutdown();
+    CG_WeaponFxShutdown();
     CG_FX_LogClose();
     trap_Cvar_Set("cg_weaponAvailability", "0");
 }

@@ -499,6 +499,38 @@ static void RB_BeginDrawingView( void ) {
 static void RB_LightingPass( void );
 #endif
 
+/*
+RB_SameSpriteState
+
+Two sprite entities that set up the same backend state: RT_SPRITE is built in
+world space, so with the same shaderTime and depth hack and no dlights the
+entity change has nothing to do but point backEnd.currentEntity at the new one.
+*/
+static qboolean RB_SameSpriteState( int oldEntityNum, int entityNum ) {
+	const trRefEntity_t *a, *b;
+
+	if ( !r_mergeSprites->integer || oldEntityNum < 0 || oldEntityNum == REFENTITYNUM_WORLD || entityNum == REFENTITYNUM_WORLD ) {
+		return qfalse;
+	}
+	a = &backEnd.refdef.entities[oldEntityNum];
+	b = &backEnd.refdef.entities[entityNum];
+	return (qboolean)( a->e.reType == RT_SPRITE && b->e.reType == RT_SPRITE && a->e.shaderTime == b->e.shaderTime
+		&& !( ( a->e.renderfx ^ b->e.renderfx ) & ( RF_DEPTHHACK | RF_CROSSHAIR ) ) && !a->needDlights && !b->needDlights );
+}
+
+/*
+RB_SpritesMergeable
+
+Sprites of two entities in a row with the same shader can share one draw when
+the shader reads nothing from the entity (shader->spriteMergable: each sprite
+carries its colour in its vertices) and the entities set up the same state.
+The rail spiral (cg_railStyle 2) puts out hundreds of ring sprites per shot;
+drawing each one on its own cost a draw call apiece.
+*/
+static qboolean RB_SpritesMergeable( const shader_t *shader, int oldEntityNum, int entityNum ) {
+	return (qboolean)( shader->spriteMergable && RB_SameSpriteState( oldEntityNum, entityNum ) );
+}
+
 static void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	shader_t		*shader, *oldShader;
 	int				fogNum;
@@ -545,7 +577,7 @@ static void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 			continue;
 		}
 #endif
-		if ( ( (oldSort ^ drawSurf->sort ) & ~QSORT_REFENTITYNUM_MASK ) || !shader->entityMergable ) {
+		if ( ( (oldSort ^ drawSurf->sort ) & ~QSORT_REFENTITYNUM_MASK ) || ( !shader->entityMergable && !RB_SpritesMergeable( shader, oldEntityNum, entityNum ) ) ) {
 				RB_EndSurface();
 #ifdef USE_PMLIGHT
 			#define INSERT_POINT SS_FOG
@@ -570,6 +602,13 @@ static void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 		}
 
 		oldSort = drawSurf->sort;
+
+		if ( entityNum != oldEntityNum && RB_SameSpriteState( oldEntityNum, entityNum ) ) {
+			// same time, matrices and depth range as the sprite before
+			backEnd.currentEntity = &backEnd.refdef.entities[entityNum];
+			tess.shaderTime = backEnd.refdef.floatTime - tess.shader->timeOffset;
+			oldEntityNum = entityNum;
+		}
 
 		if ( entityNum != oldEntityNum ) {
 			depthRange = isCrosshair = qfalse;

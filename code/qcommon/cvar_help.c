@@ -418,16 +418,29 @@ static const cvarHelp_t cvarHelp[] = {
     {"cg_screenDamageAlpha", "strength of the flash when an enemy hurts you"},
     {"cg_screenDamageAlpha_Team", "strength of the flash when a teammate hurts you"},
 
-    {"cg_railStyle", "rail trail\n"
+    {"cg_railStyle", "rail trail; 3 to 6 follow cg_railTrailTime, 3 and 6 also bend the view with r_shockwave on\n"
                      HV("1") "Beam\n"
-                     HV("2") "Spiral"},
+                     HV("2") "Spiral\n"
+                     HV("3") "Hypersonic: white-hot core, shock cone, thin condensation trail lit by the beam\n"
+                     HV("4") "Quantum Spiral: double helix in the rail's two colours, sparks born on its axis that drift off\n"
+                     HV("5") "Frozen Lightning: a thin, erratic bolt that freezes, then melts from its tips inwards\n"
+                     HV("6") "Reality Tear: a hairline slit splitting the view into colour channels, crystal shards at the impact"},
     {"cg_railTrailTime", "milliseconds rail trails last"},
     {"cg_rocketStyle", "rocket trail\n"
                        HV("1") "No plume\n"
                        HV("2") "Fire plume"},
     {"cg_plasmaStyle", "plasma bolts\n"
                        HV("1") "No trail\n"
-                       HV("2") "Particle trails"},
+                       HV("2") "Particle trails: small dark blue rings of mixed size and shade\n"
+                       HV("3") "Goo: a shapeless gelatinous blob, every one different, with a tiny black hole that bends the view around it\n"
+                       HV("4") "Star: a tiny plasma star with six spikes, corona and prominences (prototype)\n"
+                       HV("5") "Electric jelly: lightning crawling inside a jelly, arcs to nearby walls (prototype)\n"
+                       HV("6") "Mercury: a liquid metal teardrop that pinches off chrome droplets, team tinted (prototype)\n"
+                       HV("7") "Void: a black core, violet horizon and accretion disk (prototype)\n"
+                       "3 to 7 are traced by renderergl2 (r_plasma); other renderers draw them as sprites"},
+    {"cg_plasmaTrail", "plasma styles 3 to 7: shed droplets, embers or beads along the flight (0 saves a few sprites)"},
+    {"cg_plasmaLight", "plasma styles 3 to 7: a small dynamic light on each bolt and a light pulse at each impact"},
+    {"cg_plasmaStats", "print the plasma styles' bolts, impacts, particles and arcs per frame, once a second (2: every frame)"},
     {"cg_lightningStyle", "lightning gun beam\n"
                           HV("1") "Quake Live\n"
                           HV("2") "QuakeWorld\n"
@@ -443,10 +456,22 @@ static const cvarHelp_t cvarHelp[] = {
                           HV("12") "OSP 6, lightning5\n"
                           HV("13") "OSP 7, lightning6\n"
                           HV("14") "OSP 8, lightning7\n"
-                          "The OSP beams are only drawn when their shader and textures are installed."},
+                          HV("15") "Arc Storm: white hot core, fractal arcs that fork and jump to nearby walls, bouncing sparks\n"
+                          HV("16") "Plasma Jet: a flowing liquid plasma stream, heat haze, glowing droplets splashing at the hit\n"
+                          HV("17") "Tesla Helix: two arcs twisting round the core, the air glows where the beam swept\n"
+                          HV("18") "Ion Beam: hard core, energy packets running to the target, muzzle rings, streaks\n"
+                          HV("19") "Stepped Leader: a hair thin channel, a stepped leader crawls down it and a return stroke flashes it\n"
+                          HV("20") "Lumen Beam: thin beam whose travelling pulses light the walls, floor and players along it, glowing air\n"
+                          HV("21") "Neon Filament: thin neon filament with pulses running down it and faint chromatic fringes\n"
+                          "The OSP beams are only drawn when their shader and textures are installed.\n"
+                          "15 to 21 need the OpenGL2 renderer (r_beamFx 1); elsewhere they draw style 1."},
     {"cg_trueLightning", "how closely the lightning beam follows your aim: 1 exactly, 0 as the server sees it,\n"
                          "values in between mix the two"},
     {"cg_lightningImpact", "draws where the lightning beam hits"},
+    {"cg_lightningFxQuality", "detail of the lightning styles 15 to 21\n"
+                              HV("0") "Cheap: fewer arcs, no arcs to walls, no heat haze, fewer sparks, a lighter plasma march, fewer lights and fringes\n"
+                              HV("1") "Full"},
+    {"cg_lightningFxStats", "prints the beams, segments and sparks of the lightning styles 15 to 21 every frame"},
     {"cg_trueShotgun", "shotgun impacts\n"
                        HV("0") "A fancy spread\n"
                        HV("1") "Where the server's pellets land"},
@@ -988,6 +1013,7 @@ static const cvarHelp_t cvarHelp[] = {
     {"r_railWidth", "width of the rail trail's spiral"},
     {"r_railCoreWidth", "width of the rail trail's core"},
     {"r_railSegmentLength", "length of the rail trail's segments"},
+    {"r_mergeSprites", "draws sprites in a row that share a shader and its time in one batch, as the rings of the rail spiral (cg_railStyle 2); 0 draws each one on its own"},
     {"r_ambientScale", "ambient light on models"},
     {"r_directedScale", "directed light on models"},
     {"r_finish", "waits for the video card to finish each frame"},
@@ -1120,7 +1146,7 @@ static const cvarHelp_t cvarHelp[] = {
     {"com_preciseFrameTiming", "the game times each frame itself instead of leaving it to the system"},
     {"com_protocol", "protocol the game speaks to the servers; read when the game starts"},
     {"com_showtrace", "prints how many traces the game runs each frame"},
-    {"com_speeds", "prints how long each part of a frame takes"},
+    {"com_speeds", "prints how long each part of a frame takes; 2 also the time from one frame to the next in microseconds"},
     {"com_unfocused", "set by the game: 1 while another window is the one in front"},
     {"com_workers", "worker threads the game uses; -1 is one per core bar the main one"},
     {"protocol", "set by the game: the protocol this build speaks"},
@@ -1673,6 +1699,25 @@ static const cvarHelp_t cvarHelp[] = {
     {"cl_videoRecording", "set by the game: 1 while " HC("video") " is recording"},
     {"com_build", "build mode, kept from Quake Live: skips the Steam Workshop items at startup"},
     {"com_pid", "set by the game: its process id"},
+    {"cg_gauntletStyle", "gauntlet blade\n"
+                         HV("0") "Stock\n"
+                         HV("1") "Plasma Saw: an energy disc with hooked teeth\n"
+                         HV("2") "Arc Disc: arcs crawl round the rim\n"
+                         HV("3") "Inferno: a burning disc shedding embers"},
+    {"cg_gauntletFx", "hot sparks off what the gauntlet grinds, the blade glowing while it attacks, smoke after; 0 off, 1 on, 2 only in demos"},
+    {"cg_bfgFx", "BFG: tendrils to nearby surfaces, green vapour trail, energy dome, cooling scorch and crackle on impact; 0 off, 1 on, 2 only in demos"},
+    {"cg_grenadeFx", "grenades: blinking fuse light, warm casing, sparks at each bounce; 0 off, 1 on, 2 only in demos"},
+    {"cg_bulletFx", "machinegun, heavy machinegun, chaingun: barrel heat, tracers, chaingun spin glow, hot brass; 0 off, 1 on, 2 only in demos"},
+    {"cg_shotgunFx", "shotgun: light cone through the dust, sparks and dust where pellets land, hot shells; 0 off, 1 on, 2 only in demos"},
+    {"cg_nailFx", "nailgun: glowing nails with tracers, sparks, nails left in the wall cooling down; 0 off, 1 on, 2 only in demos"},
+    {"cg_proxFx", "proximity mines: armed mines pulse and their sensor glints; 0 off, 1 on, 2 only in demos"},
+    {"cg_weaponFxDetail", "weapon effects (cg_*Fx)\n"
+                          HV("0") "Lite: half the particles, no BFG dome shell, no arc halos, no saw blur copies or afterimages\n"
+                          HV("1") "Live play\n"
+                          HV("2") "Video: more particles, BFG light, barrel heat shimmer with r_shockwave, hot overlays on every weapon, more stuck nails (each one a draw call)"},
+    {"cg_weaponFxProfile", "measures the weapon effects and the frame times (2: also the A/B cost of drawing them); weaponFxProfile prints them"},
+    {"cg_gauntletDiscRadius", "radius of the cg_gauntletStyle discs, in model units"},
+    {"cg_gauntletDiscOffset", "how far in front of the blade's tag the cg_gauntletStyle discs sit"},
     {"fs_copyfiles", "kept from Quake Live (no effect in this build)"},
     {"fs_restrict", "kept from Quake Live (no effect in this build)"},
     {"fs_skipWorkshop", "skips the Steam Workshop items at startup; set it on the command line"},

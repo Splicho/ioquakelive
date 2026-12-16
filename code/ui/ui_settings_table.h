@@ -32,7 +32,7 @@ static const stOption_t stOpts_cg_guny[] = {{"Default", "0"}, {"Left", "18"}, {"
 static const stOption_t stOpts_cg_gunskin[] = {{"Default", "0"}, {"Full Bright", "1"}};
 static const stOption_t stOpts_cg_brasstime[] = {{"None", "0"}, {"Short", "1000"}, {"Normal", "2500"}, {"Long", "5000"}};
 static const stOption_t stOpts_cg_impactmarktime[] = {{"Off", "0"}, {"Short", "2500"}, {"Normal", "5000"}, {"Long", "10000"}};
-static const stOption_t stOpts_cg_plasmastyle[] = {{"No Trail", "1"}, {"Particle Trails", "2"}};
+static const stOption_t stOpts_cg_plasmastyle[] = {{"No Trail", "1"}, {"Particle Trails", "2"}, {"Goo", "3"}, {"Star", "4"}, {"Electric Jelly", "5"}, {"Mercury", "6"}, {"Void", "7"}};
 static const stOption_t stOpts_cg_rocketstyle[] = {{"No Plume", "1"}, {"Fire Plume", "2"}};
 static const stOption_t stOpts_cg_lightningstyle[] = {{"Default", "1"},   {"QuakeWorld", "2"}, {"Team Arena", "3"}, {"Thin Shaft", "4"}, {"Wide Beam", "5"}, {"Transparent", "6"},
                                                            {"OSP 1", "7"},      {"OSP 2", "8"},      {"OSP 3", "9"},      {"OSP 4", "10"},     {"OSP 5", "11"},    {"OSP 6", "12"},
@@ -317,7 +317,7 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_WEAPONS, "Brass Ejections", "cg_brasstime", ST_SELECT, 0.0f, 0.0f, 0.0f, stOpts_cg_brasstime, 4, "The amount of time brass ejections remain in the worldspace.", 0},
     {ST_TAB_WEAPONS, "Impact Marks", "cg_impactmarktime", ST_SELECT, 0.0f, 10000.0f, 0.0f, stOpts_cg_impactmarktime, 4, NULL, 0},
     {ST_TAB_WEAPONS, "Bubble Trail", "cg_bubbletrail", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Draw a bubble trail for weapon projectiles that travel underwater.", 0},
-    {ST_TAB_WEAPONS, "Plasma Style", "cg_plasmastyle", ST_SELECT, 1.0f, 2.0f, 0.0f, stOpts_cg_plasmastyle, 2, "Customize the plasma to either exclude or include a particle trail.", 0},
+    {ST_TAB_WEAPONS, "Plasma Style", "cg_plasmastyle", ST_SELECT, 1.0f, 7.0f, 0.0f, stOpts_cg_plasmastyle, 7, "Plasma bolts: no trail, particle trails, or goo, star, electric jelly, mercury and void (OpenGL2 traces them; other renderers use sprites).", 0},
     {ST_TAB_WEAPONS, "Rocket Style", "cg_rocketstyle", ST_SELECT, 1.0f, 2.0f, 0.0f, stOpts_cg_rocketstyle, 2, "Customize the rocket explosion to either exclude or include a fire plume.", 0},
     {ST_TAB_WEAPONS, "Lightning Style", "cg_lightningstyle", ST_SELECT, 1.0f, 14.0f, 0.0f, stOpts_cg_lightningstyle, 14, "Customize the lightning gun stream effect, including Transparent and the OSP beams.", 0},
     {ST_TAB_WEAPONS, "Lightning Impact", "cg_lightningimpact", ST_BOOL, 0.0f, 1.0f, 1.0f, NULL, 0, "Draw the lightning gun impact effect on surfaces.", 0},

@@ -288,9 +288,11 @@ void CG_AddFragment(localEntity_t* le) {
             oldZ = le->refEntity.origin[2];
             le->refEntity.origin[2] -= 16 * (1.0 - (float)t / SINK_TIME);
             CG_AddFragmentEntity(le);
+            CG_WeaponFxFragment(le);
             le->refEntity.origin[2] = oldZ;
         } else {
             CG_AddFragmentEntity(le);
+            CG_WeaponFxFragment(le);
         }
 
         return;
@@ -310,6 +312,7 @@ void CG_AddFragment(localEntity_t* le) {
         }
 
         CG_AddFragmentEntity(le);
+        CG_WeaponFxFragment(le);
 
         if (le->leMarkType == LEMT_ELECTROGIB) {
             CG_ElectroGibTrail(le);
@@ -334,6 +337,7 @@ void CG_AddFragment(localEntity_t* le) {
     CG_ReflectVelocity(le, &trace);
 
     CG_AddFragmentEntity(le);
+    CG_WeaponFxFragment(le);
 }
 
 void CG_AddFadeRGB(localEntity_t* le) {

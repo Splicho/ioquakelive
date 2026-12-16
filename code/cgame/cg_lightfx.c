@@ -145,6 +145,7 @@ static vmCvar_t cg_lightFxMax;
 static vmCvar_t cg_lightFxMuzzle;
 static vmCvar_t cg_lightFxMissile;
 static vmCvar_t cg_lightFxRailBeam;
+static vmCvar_t cg_lightFxPeak;
 static qboolean lfx_registered;
 static int lfx_updateFrame = -1;
 static qboolean lfx_hdr;
@@ -199,6 +200,7 @@ static void CG_LightFxUpdateCvars(void) {
         trap_Cvar_Register(&cg_lightFxMuzzle, "cg_lightFxMuzzle", "1", CVAR_ARCHIVE);
         trap_Cvar_Register(&cg_lightFxMissile, "cg_lightFxMissile", "1", CVAR_ARCHIVE);
         trap_Cvar_Register(&cg_lightFxRailBeam, "cg_lightFxRailBeam", "0", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_lightFxPeak, "cg_lightFxPeak", "1.6", CVAR_ARCHIVE);
         lfx_registered = qtrue;
     }
     trap_Cvar_Update(&cg_lightFx);
@@ -219,6 +221,7 @@ static void CG_LightFxUpdateCvars(void) {
     trap_Cvar_Update(&cg_lightFxMuzzle);
     trap_Cvar_Update(&cg_lightFxMissile);
     trap_Cvar_Update(&cg_lightFxRailBeam);
+    trap_Cvar_Update(&cg_lightFxPeak);
     // Peaks above 1 only make sense on a float framebuffer.
     lfx_hdr = cg_lightFxHdr.integer && trap_Cvar_VariableValue("r_hdr") != 0.0f;
     {
@@ -889,6 +892,61 @@ static void CG_LightFxBeamShade(int index, float scale) {
 }
 
 /*
+What a wall next to a blast receives is the body and the core together, both
+at full strength inside 0.58 of their radius (lightall's attenuation is flat
+there): with the flash on top that summed to 2.5 to 3 times a fully lit
+texture in every channel for the BFG and the grenade, and the tone mapper,
+which maps each channel on its own, burned the wall to flat white (FX-55).
+Up to 1 the sum is untouched; above it, it rolls off smoothly towards
+cg_lightFxPeak (both lights scaled alike, so the hue and the body / core
+balance stay), so the flash still reads as a peak but keeps its colour and
+the texture under it.  0: no budget.
+*/
+static void CG_LightFxPeakBudget(vec3_t bodyC, vec3_t coreC) {
+    float m, top, over, c;
+    vec3_t sum;
+
+    if (cg_lightFxPeak.value <= 0.0f || !lfx_hdr) {
+        return;
+    }
+    VectorCopy(bodyC, sum);
+    if (coreC) {
+        VectorAdd(sum, coreC, sum);
+    }
+    m = MAX(sum[0], MAX(sum[1], sum[2]));
+    if (m <= 1.0f) {
+        return;
+    }
+    top = MAX(cg_lightFxPeak.value, 1.0f) - 1.0f;
+    over = m - 1.0f;
+    c = 1.0f + (top > 0.0f ? over * top / (over + top) : 0.0f);
+    VectorScale(bodyC, c / m, bodyC);
+    if (coreC) {
+        VectorScale(coreC, c / m, coreC);
+    }
+}
+
+/*
+Whether cg_lightFx lights the explosions of this weapon: the effects that
+would add a light of their own for it (the FX-52 BFG dome) leave it out, so
+the two do not stack.
+*/
+qboolean CG_LightFxLightsImpact(int weapon) {
+    if (!CG_LightFxOn() || cg_lightFxExplosion.value <= 0.0f) {
+        return qfalse;
+    }
+    switch (weapon) {
+        case WP_BFG:
+            return (qboolean)(cg_lightFxBFG.value > 0.0f);
+        case WP_GRENADE_LAUNCHER:
+        case WP_PROX_LAUNCHER:
+            return (qboolean)(cg_lightFxGrenade.value > 0.0f);
+        default:
+            return qfalse;
+    }
+}
+
+/*
 The light of one explosion at its age: a wide body that fades and cools, and
 a small hot core near the blast for the flash (two lights, so it pools close
 to the blast instead of lighting the room evenly).
@@ -923,9 +981,12 @@ static void CG_LightFxShade(const lfxLight_t* l, int age, float life, float scal
     }
     for (i = 0; i < 3; i++) {
         c[i] = p->mid[i] + (p->cool[i] - p->mid[i]) * u;
-        bodyC[i] = (c[i] * body * (1.0f + 0.3f * (1.0f - k)) + p->hot[i] * flash * 0.3f) * attack * scale;
-        coreC[i] = (p->hot[i] * flash + c[i] * body * 0.3f * k) * attack * scale;
+        bodyC[i] = (c[i] * body * (1.0f + 0.3f * (1.0f - k)) + p->hot[i] * flash * 0.3f) * attack;
+        coreC[i] = (p->hot[i] * flash + c[i] * body * 0.3f * k) * attack;
     }
+    CG_LightFxPeakBudget(bodyC, withCore ? coreC : NULL);
+    VectorScale(bodyC, scale, bodyC);
+    VectorScale(coreC, scale, coreC);
     // The body is wide while it burns and shrinks as it dies.
     CG_LightFxEmitSource(l->origin, p->radius * (0.62f + 0.38f * (float)sqrt(nb)) * (1.0f + 0.1f * nf), bodyC, 2.0f);
     if (withCore) {

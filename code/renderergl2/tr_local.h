@@ -90,8 +90,30 @@ typedef struct {
     float radius;   // ring radius now, world units
     float width;    // ring thickness, world units
     float strength; // 0 to 1, already faded
-    int kind;       // 0 ring, 1 heat shimmer
+    int kind;       // 0 ring, 1 heat shimmer, 2 rail shock cone, 3 rail tear
+    // kinds 2 and 3 run along a line, origin to end (cg_railStyle 3 and 6)
+    vec3_t end;
+    float front;    // cone: where its tip is along the line, 0 to 1 and past;
+                    // tear: how much of it is still open, 0 to 1 from the middle
+    vec3_t tint;    // tear: the colour of its glowing edges
 } shockwave_t;
+
+// A plasma bolt the game wants drawn in screen space: see RT_PLASMA, tr_plasma.c.
+#define MAX_PLASMABOLTS 64
+
+typedef struct {
+    vec3_t origin;
+    vec3_t stretch;  // direction of flight times how much it stretches
+    vec3_t normal;   // surface normal at an impact
+    float radius;
+    float age;       // seconds, game time (since the impact for an impact)
+    float lens;      // 0 to 2, already faded
+    float wobble;
+    float seed;      // 0 to 1
+    float color[3];
+    int style;       // 0 goo, 1 star, 2 jelly, 3 mercury, 4 void
+    int impact;
+} plasmaBolt_t;
 
 // A box of hot air over lava (RT_SHOCKWAVE, frame 2): see tr_heathaze.c.
 #define MAX_HEATVOLUMES 16
@@ -443,6 +465,7 @@ typedef struct shader_s {
     int contentFlags;
 
     qboolean entityMergable;
+    qboolean spriteMergable;  // sprites of different entities may share a draw (no per-entity stage input)
 
     qboolean isSky;
     skyParms_t sky;
@@ -772,9 +795,15 @@ typedef struct {
 
     int numShockwaves;
     shockwave_t shockwaves[MAX_SHOCKWAVES];
+    int numPlasmaBolts;
+    plasmaBolt_t plasmaBolts[MAX_PLASMABOLTS];
 
     int numHeatVolumes;
     heatVolume_t heatVolumes[MAX_HEATVOLUMES];
+
+    // energy beam segments of this scene, in the tr_beamfx.c pool
+    int firstBeamFx;
+    int numBeamFx;
 } trRefdef_t;
 
 #define MAX_SKIN_SURFACES 256
@@ -1526,6 +1555,7 @@ typedef struct {
     shaderProgram_t dofShader;
     shaderProgram_t refractShader;
     shaderProgram_t shockwaveShader;
+    shaderProgram_t plasmaShader;
     shaderProgram_t heatHazeShader;
     shaderProgram_t lavaSmokeShader;
     shaderProgram_t depthBlurShader[4];
@@ -1615,6 +1645,7 @@ extern cvar_t* r_flareCoeff;
 extern cvar_t* r_railWidth;
 extern cvar_t* r_railCoreWidth;
 extern cvar_t* r_railSegmentLength;
+extern cvar_t* r_mergeSprites;
 
 extern cvar_t* r_ignore;
 extern cvar_t* r_verbose;
@@ -1636,6 +1667,7 @@ extern cvar_t* r_teleporterFlash;
 extern cvar_t* r_drawSun;
 extern cvar_t* r_dynamiclight;
 extern cvar_t* r_dlightBacks;
+extern cvar_t* r_dlightModelMax;  // ceiling of the dynamic light on models (FX-55)
 
 extern cvar_t* r_norefresh;
 extern cvar_t* r_drawentities;
@@ -2403,6 +2435,25 @@ void R_AddShockwave(const refEntity_t* ent);
 void R_TakeShockwaves(trRefdef_t* refdef);
 void R_ClearShockwaves(void);
 void RB_Shockwaves(FBO_t* fbo, ivec4_t box);
+
+/* energy beams, the newer lightning gun styles (tr_beamfx.c) */
+extern cvar_t* r_beamFx;
+void R_BeamFxInit(void);
+void R_BeamFxShutdown(void);
+void R_AddBeamFx(const refEntity_t* ent);
+void R_TakeBeamFx(trRefdef_t* refdef);
+void R_ClearBeamFx(void);
+void R_BeamFxNextFrame(void);
+void RB_BeamFx(void);
+extern cvar_t* r_plasma;
+void R_PlasmaInit(void);
+void R_PlasmaFrameStats(void);
+void R_PlasmaSetCaps(void);
+void R_PlasmaShutdown(void);
+void R_AddPlasmaBolt(const refEntity_t* ent);
+void R_TakePlasmaBolts(trRefdef_t* refdef);
+void R_ClearPlasmaBolts(void);
+void RB_PlasmaBolts(FBO_t* fbo, ivec4_t box);
 
 /* heat haze and smoke over lava (tr_heathaze.c) */
 extern cvar_t* r_heatHaze;
