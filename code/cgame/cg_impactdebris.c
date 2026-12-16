@@ -164,6 +164,7 @@ typedef struct {
     unsigned short burst;
     int t0;            // born (snapshot time)
     int life;          // ms after t0; 0: free
+    int span;          // the life it was born with: colour and size run on it
     int ts, te;        // ms after t0: start of the segment, its end (te 0: not planned yet)
     int restMs;        // chips: how long they lie still before fading
     vec3_t p, v;       // state at ts
@@ -333,6 +334,7 @@ static qboolean DBR_Plan(dbrPart_t* pt) {
         if (pt->traces >= pt->maxTraces) {
             // no more collision: fade out on the free path
             pt->outOfTraces = 1;
+            pt->span = pt->life;
             pt->end = DE_DIE;
             pt->te = pt->ts + 250 < pt->life ? pt->ts + 250 : pt->life;
             pt->life = pt->te;
@@ -710,8 +712,8 @@ static void DBR_Spawn(int wclass, int mat, const vec3_t origin, const vec3_t nor
         total++;
     }
 
-    if (!total) {
-        return;
+    if (!total || !embers) {
+        return; // bursts only light their embers
     }
     b = &dbrBursts[dbrNextBurst];
     dbrNextBurst = (dbrNextBurst + 1) % DBR_MAX_BURSTS;
@@ -783,6 +785,8 @@ static int DBR_EventTime(void) {
     return cg.time;
 }
 
+static void DBR_CheckRewind(void);
+
 /*
 From CG_MissileHitWall: weapon hit origin, dir the surface normal.
 soundType tells metal impacts and flesh.
@@ -793,6 +797,7 @@ void CG_ImpactDebris(int weapon, const vec3_t origin, const vec3_t dir, int soun
     double c0 = 0.0;
 
     DBR_Register();
+    DBR_CheckRewind(); // a seek back clears what came before, not this
     if (!DBR_On() || soundType == IMPACTSOUND_FLESH) {
         return;
     }
@@ -800,7 +805,9 @@ void CG_ImpactDebris(int weapon, const vec3_t origin, const vec3_t dir, int soun
     if (wclass < 0) {
         return;
     }
-    if (DistanceSquared(origin, cg.refdef.vieworg) > DBR_DISTANCE * DBR_DISTANCE) {
+    // Not in demos: events run before this frame's view is set, and a seek
+    // (prewarm steps) would see them from other places than playback.
+    if (!cg.demoPlayback && DistanceSquared(origin, cg.refdef.vieworg) > DBR_DISTANCE * DBR_DISTANCE) {
         return;
     }
     if (CG_LightOccluded(origin)) {
@@ -889,7 +896,8 @@ None of these quads faces the camera squarely, so none is a soft sprite
 (tr_softsprites.c): debris is too small to need the soft fade, a chip lying
 on the floor would fade into it, and a soft quad in the frame costs a copy of
 the depth buffer (about 0.5 ms at 1600x900 on Apple GPUs).  Chips are flat
-fragments turning in 3D, or lying flat on the floor; streaks and glows lean
+fragments turning in 3D, or lying flat on the floor (tilted a little when
+seen square on, see DBR_RestTilt); streaks and glows lean
 15 degrees off the view, which nobody can see on something this small.
 */
 #define DBR_LEAN_COS 0.966f
@@ -897,25 +905,29 @@ fragments turning in 3D, or lying flat on the floor; streaks and glows lean
 
 static void DBR_Glow(int tile, const vec3_t p, float r, float rot, const vec3_t rgb, float alpha);
 
-/* A ribbon from a to b, width wide, turned to the eye round its own axis. */
+/*
+A ribbon from a to b, width wide, turned round its own axis to the view
+direction (not to the eye: the renderer tests the view direction) and leaning
+off it, so its normal is never within 15 degrees of it.
+*/
 static void DBR_Line(int tile, const vec3_t a, const vec3_t b, float width, const vec3_t rgb) {
-    vec3_t d, mid, toEye, side, ax, ay;
+    vec3_t d, mid, fwd, side, ax, ay;
     float len;
 
     VectorSubtract(b, a, d);
     len = VectorNormalize(d);
     VectorAdd(a, b, mid);
     VectorScale(mid, 0.5f, mid);
-    VectorSubtract(cg.refdef.vieworg, mid, toEye);
-    VectorNormalize(toEye);
-    CrossProduct(d, toEye, side);
+    CrossProduct(d, cg.refdef.viewaxis[0], side);
     if (len < 0.01f || VectorNormalize(side) < 0.01f) {
         // end on: a small glow
         DBR_Glow(WFXT_GLOW, b, width, 0.0f, rgb, 1.0f);
         return;
     }
+    // the view direction square to the streak
+    CrossProduct(side, d, fwd);
     VectorScale(side, 0.5f * width * DBR_LEAN_COS, ax);
-    VectorMA(ax, 0.5f * width * DBR_LEAN_SIN, toEye, ax);
+    VectorMA(ax, -0.5f * width * DBR_LEAN_SIN, fwd, ax);
     VectorScale(d, 0.5f * len, ay);
     CG_WfxQuadAxes(tile, mid, ax, ay, rgb, 1.0f);
 }
@@ -938,8 +950,42 @@ A chip: a flat fragment.  In the air it spins and tumbles (its outline
 narrows as it turns edge on, and a metal flake flashes as it turns to the
 light); on the floor it lies flat in the floor's plane.
 */
-static void DBR_DrawChip(const dbrPart_t* pt, const vec3_t pos, float t, float alpha) {
-    vec3_t ax, ay, rgb, c, e0, e1;
+/*
+Seen from straight above (or below), a chip lying flat would face the view:
+turn it up to 18 degrees off the view, about a line in the floor square to
+the view, and lift it so its low edge stays out of the floor.
+*/
+static void DBR_RestTilt(const vec3_t n, vec3_t ax, vec3_t ay, const vec3_t pos, vec3_t out) {
+    const float* f = cg.refdef.viewaxis[0];
+    float nf = DotProduct(n, f), af = (float)fabs(nf), ang, cs, sn, au, bu, lift;
+    vec3_t u, nn;
+
+    VectorCopy(pos, out);
+    if (af < 0.951f) {
+        return; // already 18 degrees or more off the view
+    }
+    VectorMA(f, -nf, n, u); // the view in the floor plane
+    if (VectorNormalize(u) < 0.001f) {
+        PerpendicularVector(u, n);
+    }
+    VectorScale(n, nf < 0.0f ? -1.0f : 1.0f, nn); // the side the view looks from
+    ang = 0.3142f - (float)acos(af > 1.0f ? 1.0f : af);
+    cs = (float)cos(ang);
+    sn = (float)sin(ang);
+    au = DotProduct(ax, u);
+    bu = DotProduct(ay, u);
+    // u turns along the view (u -> cos u + sin nn), so the normal turns off it
+    VectorMA(ax, au * (cs - 1.0f), u, ax);
+    VectorMA(ax, au * sn, nn, ax);
+    VectorMA(ay, bu * (cs - 1.0f), u, ay);
+    VectorMA(ay, bu * sn, nn, ay);
+    // the corner that went down the most, back out of the floor
+    lift = ((float)fabs(au) + (float)fabs(bu)) * sn;
+    VectorMA(out, lift, n, out);
+}
+
+static void DBR_DrawChip(const dbrPart_t* pt, const float* pos, float t, float alpha) {
+    vec3_t ax, ay, rgb, c, e0, e1, lifted;
     float rot, squash, shade, r, cs, sn, glint = 0.0f, len = 1.0f, wid = 1.0f;
 
     r = DBR_ScreenSize(pos, pt->size, &alpha);
@@ -959,6 +1005,8 @@ static void DBR_DrawChip(const dbrPart_t* pt, const vec3_t pos, float t, float a
         VectorMA(ax, sn * r * wid, e1, ax);
         VectorScale(e1, cs * r * len * pt->restSquash, ay);
         VectorMA(ay, -sn * r * len * pt->restSquash, e0, ay);
+        DBR_RestTilt(pt->n, ax, ay, pos, lifted);
+        pos = lifted;
         shade = 0.85f;
     } else {
         float ph = pt->tumble + pt->tumbleRate * t, lean;
@@ -993,7 +1041,7 @@ static void DBR_DrawChip(const dbrPart_t* pt, const vec3_t pos, float t, float a
 
 static void DBR_DrawSpark(const dbrPart_t* pt, const vec3_t pos, const vec3_t vel, int age) {
     vec3_t rgb, d, tail;
-    float f = (float)age / pt->life, speed, len, w, a = 1.0f;
+    float f = (float)age / (pt->span ? pt->span : pt->life), speed, len, w, a = 1.0f;
 
     DBR_HeatColor(1.0f - 0.85f * f, rgb);
     VectorScale(rgb, (1.0f - f * f * f) * 1.1f, rgb);
@@ -1161,7 +1209,7 @@ void CG_ImpactDebrisLights(void) {
             if (pt->burst != b->serial || pt->kind != DK_EMBER || !DBR_Now(pt, &age, pos, vel)) {
                 continue;
             }
-            h = DBR_EmberHeat(pt, age) * DBR_Fade(pt, age, 500);
+            h = DBR_EmberHeat(pt, age) * DBR_Fade(pt, age, pt->outOfTraces ? 250 : 500);
             if (h < 0.12f) {
                 continue;
             }
