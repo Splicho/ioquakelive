@@ -375,6 +375,12 @@ void CL_DemoCompleted(void) {
     char buffer[MAX_STRING_CHARS];
 
     if (Cvar_VariableIntegerValue("cl_quitOnDemoCompleted")) {
+        if (Cvar_VariableIntegerValue("cl_brandOutroOnDemoCompleted")) {
+            Cvar_Set("cl_brandOutroOnDemoCompleted", "0");
+            CL_Disconnect(qtrue);
+            Cbuf_AddText("brandquit\n");
+            return;
+        }
         Com_Quit_f();
         return;
     }

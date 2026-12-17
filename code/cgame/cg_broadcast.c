@@ -498,6 +498,27 @@ static void BC_RoundOverlay(void) {
     }
 }
 
+static void BC_BrandLogo(float cx, float cy, float width, float opacity) {
+    qhandle_t logo = trap_R_RegisterShaderNoMip("gfx/openql/overtake.png");
+    if (!logo || width <= 0 || opacity <= 0) return;
+    float height = width * (320.0f / 1024.0f);
+    vec4_t tint = {1, 1, 1, opacity};
+    trap_R_SetColor(tint);
+    trap_R_DrawStretchPic(cx - width * 0.5f, cy - height * 0.5f, width, height, 0, 0, 1, 1, logo);
+    trap_R_SetColor(NULL);
+}
+
+static void BC_BrandBug(void) {
+    if (!cg_draw2D.integer || cg.levelShot || cg.seeking) return;
+    qhandle_t icon = trap_R_RegisterShaderNoMip("gfx/openql/overtake-icon.png");
+    if (!icon) return;
+    float u = cgs.screenYScale, size = 28 * u;
+    vec4_t tint = {1, 1, 1, 0.82f};
+    trap_R_SetColor(tint);
+    trap_R_DrawStretchPic(cgs.glconfig.vidWidth - size - 7*u, 55*u, size, size, 0, 0, 1, 1, icon);
+    trap_R_SetColor(NULL);
+}
+
 static void BC_WallClock(void) {
     const float scale = 0.13f;
     vec4_t color = {1, 1, 1, 0.58f};
@@ -524,6 +545,7 @@ void CG_BroadcastOverlay(void) {
 
     if (CG_BroadcastRoundPreviewActive()) {
         BC_RoundOverlay();
+        BC_BrandBug();
         BC_WallClock();
         CG_SetWidescreen(saved);
         return;
@@ -565,6 +587,7 @@ void CG_BroadcastOverlay(void) {
             BC_Label(bc.current.client, panel->x, panel->y + panel->height, panel->width);
         }
     }
+    BC_BrandBug();
     if (bc.cover > 0) {
         float w = width * bc.cover;
         float x = bc.transition == BC_REVEAL ? width - w : 0;
@@ -572,15 +595,7 @@ void CG_BroadcastOverlay(void) {
         BC_Rect(x, 0, w, height, ink);
         BC_Rect(x + (bc.transition == BC_REVEAL ? 0 : w - edge), 0, edge, height, accent);
         if (w >= height * 0.5f || bc.cover == 1.0f) {
-            float center = (x + w * 0.5f) / cgs.screenXScale;
-            float title = CG_DrawTextWidth("OPENQL", 0.80f, 0, 0);
-            float badge = CG_DrawTextWidth("TV", 0.46f, 0, 1) + 10;
-            float left = center - (title + badge + 5) * 0.5f;
-            CG_DrawText(left, 240 + CG_DrawTextCapHeight(0.80f, 0) * 0.5f, 0, 0.80f, colorWhite,
-                        "OPENQL", 0, 0, ITEM_TEXTSTYLE_NORMAL);
-            CG_FillRect(left + title + 5, 224, badge, 32, accent);
-            CG_DrawText(left + title + 10, 240 + CG_DrawTextCapHeight(0.46f, 1) * 0.5f, 1, 0.46f,
-                        (float*)ink, "TV", 0, 0, ITEM_TEXTSTYLE_NORMAL);
+            BC_BrandLogo(x + w * 0.5f, height * 0.5f, MIN(w * 0.84f, height * 1.65f), 1);
         }
     }
     if (caption[0] || bc.current.layout != BC_MAIN || bc.transition != BC_IDLE) {

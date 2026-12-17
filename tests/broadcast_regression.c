@@ -15,7 +15,7 @@ static const char* args[3] = {"broadcast"};
 static int count, opaque, blocked, initialized;
 static refdef_t views[2];
 static float alpha;
-static int clockDrawn;
+static int clockDrawn, logos, icons;
 static qboolean showCaption;
 
 static intptr_t QDECL MockSyscall(intptr_t call, ...) {
@@ -61,12 +61,28 @@ static intptr_t QDECL MockSyscall(intptr_t call, ...) {
         trace->fraction = blocked ? 0.5f : 1;
         break;
     }
+    case CG_R_REGISTERSHADERNOMIP: {
+        const char* name = va_arg(ap, const char*);
+        assert(!strcmp(name, "gfx/openql/overtake.png") || !strcmp(name, "gfx/openql/overtake-icon.png"));
+        result = !strcmp(name, "gfx/openql/overtake.png") ? 9772 : 9773;
+        break;
+    }
     case CG_R_DRAWSTRETCHPIC: {
         floatint_t w, h;
         va_arg(ap, int);
         va_arg(ap, int);
         w.i = va_arg(ap, int);
         h.i = va_arg(ap, int);
+        for (int i = 0; i < 4; i++) va_arg(ap, int);
+        int shader = va_arg(ap, int);
+        if (shader == 9773) {
+            assert(w.f == h.f && w.f > 0);
+            icons++;
+        }
+        if (shader == 9772) {
+            assert(w.f > 0 && h.f == w.f * (320.0f / 1024.0f));
+            logos++;
+        }
         if (w.f == 1920 && h.f == 1080 && alpha == 1) opaque++;
         break;
     }
@@ -106,7 +122,7 @@ static void Command(const char* op, const char* target) {
 }
 
 static void Frame(int ms) {
-    count = opaque = clockDrawn = 0;
+    count = opaque = clockDrawn = logos = icons = 0;
     cg.clientFrame++;
     cg.time += ms;
     cg.refdef.time = snap.serverTime = cg.time;
@@ -155,7 +171,15 @@ int main(void) {
     Command("split", "1");
     Frame(16);
     assert(count == 2 && views[0].width == 960 && views[1].x == 960);
-    assert(clockDrawn > 0);
+    assert(clockDrawn > 0 && icons == 0);
+    cg_draw2D.integer = 1;
+    Frame(16);
+    assert(icons == 1);
+    cg.levelShot = qtrue;
+    Frame(16);
+    assert(icons == 0);
+    cg.levelShot = qfalse;
+    cg_draw2D.integer = 0;
     Command("pip", "aux");
     Frame(16);
     assert(count == 2 && views[0].width == 1920 && views[1].width == 640 && views[1].height == 360);
@@ -173,7 +197,7 @@ int main(void) {
     Single(100);
     Frame(500);
     Single(0);
-    assert(opaque == 1);
+    assert(opaque == 1 && logos == 1);
     Frame(225);
     assert(!opaque);
 
