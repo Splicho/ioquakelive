@@ -11,7 +11,7 @@ numbers. Set `cg_drawDemoHUD 0` to hide the demo controls if desired.
 | `broadcast pip aux` | Keep that second camera in the top right. A player number also works. |
 | `broadcast expand aux` | Expand that panel to fill the viewport over 320 ms. Use `main` to keep the main view. |
 | `broadcast cut main` | Return to the ordinary view immediately. Accepts a player number or `aux` too. |
-| `broadcast wipe 5` | Cover the image with the OpenQL TV logo, switch under full coverage and reveal the new view. Use `main` to return. Each half takes 224 ms. |
+| `broadcast wipe 5` | Cover the image with the Overtake logo, switch under full coverage and reveal the new view. Use `main` to return. Each half takes 224 ms. |
 | `broadcast move 5` | In a demo, move from the main view to player 5 over 600 ms. Use `move main` to return from a single auxiliary view. A blocked path cancels the move. |
 | `broadcast off` | Cancel composition and restore the usual game output. |
 
@@ -26,6 +26,14 @@ the main camera. A seek or leaving spectator mode clears the composition.
 This path never selects the legacy split client. No extra snapshots or
 visibility data are requested. The renderer interface exposes viewports
 but no pair of independently sampleable full-frame images for a crossfade.
+
+## Capturing consecutive shots
+
+After starting `video`, set `cl_videoPause 1` to pause audio and video
+capture while leaving the encoder open. This lets you reposition the camera
+between shots. After a seek, wait for normal playback to resume and use
+`broadcast status` to check which players are available again. Set
+`cl_videoPause 0` to resume capture and use `stopvideo` to finish the file.
 
 ## Round countdown and Hidden Fortress cameras
 
