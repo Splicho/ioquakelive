@@ -3784,8 +3784,9 @@ qboolean CG_DemoHUDKey(int key, qboolean down) {
 		if (demoDragging) {
 			demoDragging = qfalse;
 			trap_SendConsoleCommand(va("seekdemo %.3f\n", CG_DemoCursorTime() / 1000.0f));
+			return qtrue;
 		}
-		return qtrue;
+		return qfalse;
 	}
 	if (demoLength && cgs.cursorX >= DEMOBAR_X + 4 && cgs.cursorX <= DEMOBAR_X + DEMOBAR_W - 4 &&
 		cgs.cursorY >= DEMOBAR_LINE - 9 && cgs.cursorY <= DEMOBAR_LINE + 9) {
@@ -3799,7 +3800,7 @@ qboolean CG_DemoHUDKey(int key, qboolean down) {
 			return qtrue;
 		}
 	}
-	return qtrue;
+	return qfalse;
 }
 
 static void CG_DrawDemoKeys(void) {
@@ -4027,7 +4028,7 @@ static void CG_Draw2D(stereoFrame_t stereoFrame) {
 		}
 	}
 
-	if (cg.showJoinMenu && cg.demoPlayback && cg_videoRecording.integer) {
+	if (cg.showJoinMenu && cg.demoPlayback) {
 		CG_CloseMenus();
 	}
 	if (cg.showJoinMenu && !cg.scoreBoardShowing) {

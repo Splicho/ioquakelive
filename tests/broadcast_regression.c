@@ -5,6 +5,7 @@
  *    "$b"/qcommon/q_{math,shared}.o -lm -o build/broadcast-test && build/broadcast-test
  */
 #include "../code/cgame/cg_local.h"
+#include "../code/client/keycodes.h"
 #include <assert.h>
 
 void dllEntry(intptr_t (QDECL *fn)(intptr_t, ...));
@@ -284,6 +285,13 @@ int main(void) {
     assert(!CG_BroadcastRoundPreviewActive());
     Single(0);
     Command("off", NULL);
+
+    // The demo controls must leave clicks outside the toolbar to the menu.
+    cg_demoCursor = qtrue;
+    cgs.cursorX = cgs.cursorY = 0;
+    assert(!CG_DemoHUDKey(K_MOUSE1, qtrue));
+    assert(!CG_DemoHUDKey(K_MOUSE1, qfalse));
+    cg_demoCursor = qfalse;
 
     puts("broadcast regression passed");
     return 0;
