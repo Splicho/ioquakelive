@@ -14,6 +14,8 @@ static const char* args[3] = {"broadcast"};
 static int count, opaque, blocked, initialized;
 static refdef_t views[2];
 static float alpha;
+static int clockDrawn;
+static qboolean showCaption;
 
 static intptr_t QDECL MockSyscall(intptr_t call, ...) {
     va_list ap;
@@ -30,7 +32,13 @@ static intptr_t QDECL MockSyscall(intptr_t call, ...) {
     case CG_CVAR_VARIABLESTRINGBUFFER: {
         assert(!strcmp(va_arg(ap, const char*), "cg_broadcastCaption"));
         char* dest = va_arg(ap, char*);
-        Q_strncpyz(dest, "", va_arg(ap, int));
+        Q_strncpyz(dest, showCaption ? "REPLAY" : "", va_arg(ap, int));
+        break;
+    }
+    case CG_REAL_TIME: {
+        qtime_t* now = va_arg(ap, qtime_t*);
+        *now = (qtime_t){.tm_year = 126, .tm_mon = 11, .tm_mday = 15,
+                         .tm_hour = 1, .tm_min = 0, .tm_sec = 23};
         break;
     }
     case CG_ARGC:
@@ -75,7 +83,11 @@ static intptr_t QDECL MockSyscall(intptr_t call, ...) {
     case CG_KEY_GETCATCHER:
     case CG_CM_POINTCONTENTS:
     case CG_R_CLEARSCENE:
+        break;
     case CG_R_FONT_DRAWSTRING:
+        va_arg(ap, int);
+        va_arg(ap, int);
+        if (!strcmp(va_arg(ap, const char*), "2026-12-15 01:00:23")) clockDrawn++;
         break;
     default:
         // Includes all client commands and audio syscalls.
@@ -93,7 +105,7 @@ static void Command(const char* op, const char* target) {
 }
 
 static void Frame(int ms) {
-    count = opaque = 0;
+    count = opaque = clockDrawn = 0;
     cg.clientFrame++;
     cg.time += ms;
     cg.refdef.time = snap.serverTime = cg.time;
@@ -134,10 +146,15 @@ int main(void) {
     cg.demoPlayback = qtrue;
     Frame(16);
     Single(0);
-    assert(initialized);
+    assert(initialized && clockDrawn == 0);
+    showCaption = qtrue;
+    Frame(16);
+    assert(clockDrawn > 0);
+    showCaption = qfalse;
     Command("split", "1");
     Frame(16);
     assert(count == 2 && views[0].width == 960 && views[1].x == 960);
+    assert(clockDrawn > 0);
     Command("pip", "aux");
     Frame(16);
     assert(count == 2 && views[0].width == 1920 && views[1].width == 640 && views[1].height == 360);

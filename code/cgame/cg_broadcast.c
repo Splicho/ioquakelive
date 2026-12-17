@@ -317,6 +317,20 @@ static void BC_Label(int client, int x, int bottom, int width) {
                 ITEM_TEXTSTYLE_NORMAL);
 }
 
+static void BC_WallClock(void) {
+    const float scale = 0.13f;
+    vec4_t color = {1, 1, 1, 0.58f};
+    qtime_t now;
+    char text[32];
+
+    trap_RealTime(&now);
+    Com_sprintf(text, sizeof(text), "%04d-%02d-%02d %02d:%02d:%02d", now.tm_year + 1900,
+                now.tm_mon + 1, now.tm_mday, now.tm_hour, now.tm_min, now.tm_sec);
+    CG_SetWidescreen(WIDESCREEN_RIGHT);
+    CG_DrawText(634 - CG_DrawTextWidth(text, scale, 0, 0), 474, 0, scale, color,
+                text, 0, 0, ITEM_TEXTSTYLE_SHADOWED);
+}
+
 // Draw after the HUD, including with cg_draw2D 0. The whole canvas, even
 // outside a reduced viewsize, must be opaque while the camera changes.
 void CG_BroadcastOverlay(void) {
@@ -324,7 +338,8 @@ void CG_BroadcastOverlay(void) {
     const refdef_t* panel = &bc.panel;
     int width = cgs.glconfig.vidWidth, height = cgs.glconfig.vidHeight;
 
-    char caption[128];
+    char caption[128] = {0};
+    qboolean active = bc.overlayFrame && bc.overlayFrame == cg.clientFrame;
 
     if (cg.demoPlayback) {
         trap_Cvar_VariableStringBuffer("cg_broadcastCaption", caption, sizeof(caption));
@@ -338,7 +353,11 @@ void CG_BroadcastOverlay(void) {
         }
     }
 
-    if (!bc.overlayFrame || bc.overlayFrame != cg.clientFrame) {
+    if (!active) {
+        if (caption[0]) {
+            BC_WallClock();
+            CG_SetWidescreen(saved);
+        }
         return;
     }
     CG_SetWidescreen(WIDESCREEN_STRETCH);
@@ -374,6 +393,9 @@ void CG_BroadcastOverlay(void) {
             CG_DrawText(left + title + 10, 240 + CG_DrawTextCapHeight(0.46f, 1) * 0.5f, 1, 0.46f,
                         (float*)ink, "TV", 0, 0, ITEM_TEXTSTYLE_NORMAL);
         }
+    }
+    if (caption[0] || bc.current.layout != BC_MAIN || bc.transition != BC_IDLE) {
+        BC_WallClock();
     }
     CG_SetWidescreen(saved);
 }
