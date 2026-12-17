@@ -252,6 +252,39 @@ int main(void) {
     cg.seeking = qfalse;
     Frame(16);
     Single(0);
+    // A round preview uses the received leader cameras and expires at the start tick.
+    cg.demoPlayback = qtrue;
+    cgs.gametype = GT_CA;
+    cg.showJoinMenu = qtrue;  // Demos may carry the startup menu state.
+    cg.warmupRound = 2;
+    cg.warmup = cg.time + 80;
+    cg.numScores = 2;
+    cgs.clientinfo[0].team = TEAM_RED;
+    cgs.clientinfo[1].team = TEAM_BLUE;
+    cg.scores[0].client = 0;
+    cg.scores[0].score = 7;
+    cg.scores[1].client = 1;
+    cg.scores[1].score = 12;
+    aux->currentValid = qtrue;
+    aux->currentState.eType = ET_PLAYER;
+    aux->currentState.eFlags = 0;
+    cg.nextSnap = NULL;
+    snap.ps.clientNum = 0;
+    Command("off", NULL);
+    Command("rounds", "on");
+    Frame(16);
+    assert(CG_BroadcastRoundPreviewActive() && count == 2);
+    assert(views[0].height == 765 && views[1].height == 765 && clockDrawn > 0);
+    // Render order preserves the original scene but the leading blue camera is on the left.
+    assert(views[0].x == 960 && views[1].x == 0 && views[1].vieworg[0] == 100);
+    aux->currentValid = qfalse;
+    Frame(16);
+    assert(CG_BroadcastRoundPreviewActive() && count == 1 && views[0].width == 1920);
+    Frame(48);
+    assert(!CG_BroadcastRoundPreviewActive());
+    Single(0);
+    Command("off", NULL);
+
     puts("broadcast regression passed");
     return 0;
 }

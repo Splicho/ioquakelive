@@ -2648,6 +2648,7 @@ void CG_Broadcast_f(void);
 qboolean CG_BroadcastBeginFrame(void);
 qboolean CG_BroadcastRender(void);
 void CG_BroadcastOverlay(void);
+qboolean CG_BroadcastRoundPreviewActive(void);
 qboolean CG_SplitLocalAllowed(void);
 qboolean CG_SplitPlayerView(int client, vec3_t eye, vec3_t angles);
 void CG_SplitReplay(int client);

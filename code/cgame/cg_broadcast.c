@@ -50,6 +50,24 @@ static struct {
     float cover;
 } bc;
 
+// Automatic round previews temporarily replace the output, not the director's shot.
+static qboolean bcRounds;
+static int bcRoundFrame, bcRoundCount;
+static int bcRoundClients[2];
+static refdef_t bcRoundViews[2];
+#define BC_ROUND_VIEW_HEIGHT 340
+#define BC_ROUND_ROWS 6
+
+static qboolean BC_RoundPending(void) {
+    return bcRounds && CG_SplitLocalAllowed() && !cg.seeking && !cg.intermissionStarted &&
+           !cgs.pauseEnd && (cg.demoPlayback || !cg.showJoinMenu) && BG_IsRoundBasedGameType(cgs.gametype) &&
+           cg.warmupRound > 0 && cg.warmup > cg.time;
+}
+
+qboolean CG_BroadcastRoundPreviewActive(void) {
+    return bcRoundFrame != 0 && bcRoundFrame == cg.clientFrame;
+}
+
 static const char* const layouts[] = {"main", "split", "pip", "aux"};
 static const char* const transitions[] = {"idle", "cut", "expand", "cover", "reveal", "move"};
 
@@ -71,6 +89,11 @@ static void BC_Status(void) {
     CG_Printf("broadcast: time=%d main=%d layout=%s aux=%d transition=%s cover=%.2f available:%s\n",
               cg.time, cg.snap->ps.clientNum, layouts[bc.current.layout],
               bc.current.layout == BC_MAIN ? -1 : bc.current.client, transitions[bc.transition], bc.cover, candidates);
+    if (bcRounds) {
+        CG_Printf("broadcast: round=%d countdown_ms=%d preview=%d scores=%d\n",
+                  cg.warmupRound, MAX(0, cg.warmup - cg.time),
+                  CG_BroadcastRoundPreviewActive(), cg.numScores);
+    }
 }
 
 void CG_Broadcast_f(void) {
@@ -81,6 +104,8 @@ void CG_Broadcast_f(void) {
 
     trap_Argv(1, op, sizeof(op));
     if (!Q_stricmp(op, "off")) {
+        bcRounds = qfalse;
+        bcRoundFrame = 0;
         memset(&bc, 0, sizeof(bc));
         return;
     }
@@ -96,6 +121,17 @@ void CG_Broadcast_f(void) {
         goto usage;
     }
     arg = CG_Argv(2);
+    if (!Q_stricmp(op, "rounds")) {
+        if (!Q_stricmp(arg, "on")) {
+            bcRounds = qtrue;
+        } else if (!Q_stricmp(arg, "off")) {
+            bcRounds = qfalse;
+            bcRoundFrame = 0;
+        } else {
+            goto usage;
+        }
+        return;
+    }
     if (!Q_stricmp(op, "split")) {
         shot.layout = BC_SPLIT;
     } else if (!Q_stricmp(op, "pip")) {
@@ -156,10 +192,14 @@ void CG_Broadcast_f(void) {
 
 usage:
     CG_Printf("broadcast split|pip <client> | cut|wipe main|aux|<client> | expand main|aux | "
-              "move main|<client> (demo, single view) | status | off\n");
+              "move main|<client> (demo, single view) | rounds on|off | status | off\n");
 }
 
 qboolean CG_BroadcastBeginFrame(void) {
+    bcRoundFrame = 0;
+    if (BC_RoundPending()) {
+        return qtrue;
+    }
     if (bc.current.layout == BC_MAIN && bc.transition == BC_IDLE) {
         bc.overlayFrame = 0;
         return qfalse;
@@ -240,6 +280,94 @@ static qboolean BC_Move(int elapsed) {
     return qtrue;
 }
 
+static int BC_RankedScores(const score_t* ranked[MAX_CLIENTS]) {
+    int count = 0;
+
+    for (int i = 0; i < cg.numScores && i < MAX_CLIENTS; i++) {
+        const score_t* score = &cg.scores[i];
+        int client = score->client;
+        int j = count;
+
+        if (client < 0 || client >= cgs.maxclients || client >= MAX_CLIENTS ||
+            !cgs.clientinfo[client].infoValid || cgs.clientinfo[client].team == TEAM_SPECTATOR) {
+            continue;
+        }
+        while (j > 0 && (ranked[j - 1]->score < score->score ||
+               (ranked[j - 1]->score == score->score && ranked[j - 1]->client > client))) {
+            ranked[j] = ranked[j - 1];
+            j--;
+        }
+        ranked[j] = score;
+        count++;
+    }
+    return count;
+}
+
+static qboolean BC_RoundView(refdef_t* view, int client) {
+    vec3_t eye, angles;
+
+    if (client == cg.snap->ps.clientNum) {
+        return qtrue;
+    }
+    if (!CG_SplitPlayerView(client, eye, angles)) {
+        return qfalse;
+    }
+    VectorCopy(eye, view->vieworg);
+    AnglesToAxis(angles, view->viewaxis);
+    return qtrue;
+}
+
+static void BC_RenderRoundPreview(const refdef_t* full) {
+    const score_t* ranked[MAX_CLIENTS];
+    int count = BC_RankedScores(ranked);
+    int clients[2] = {-1, -1}, panels = 0;
+    qboolean teams = cgs.gametype >= GT_TEAM;
+    refdef_t views[2];
+
+    for (int i = 0; i < count && panels < 2; i++) {
+        int client = ranked[i]->client;
+        int team = cgs.clientinfo[client].team;
+
+        if (panels && client == clients[0]) {
+            continue;
+        }
+        if (teams && panels && team == cgs.clientinfo[clients[0]].team) {
+            continue;
+        }
+        views[panels] = *full;
+        if (BC_RoundView(&views[panels], client)) {
+            clients[panels++] = client;
+        }
+    }
+    if (!panels) {
+        views[0] = *full;
+        clients[0] = cg.snap->ps.clientNum;
+        panels = 1;
+    }
+    // Draw the original scene before rebuilding it for another viewpoint.
+    for (int i = 0; i < panels; i++) {
+        int width = full->width / panels;
+        CG_SplitViewport(&views[i], full->x + i * width, full->y,
+                         i == panels - 1 ? full->width - i * width : width,
+                         MAX(1, full->height * BC_ROUND_VIEW_HEIGHT / 480));
+        if (clients[i] == cg.snap->ps.clientNum) {
+            trap_R_RenderScene(&views[i]);
+        }
+    }
+    for (int i = 0; i < panels; i++) {
+        if (clients[i] != cg.snap->ps.clientNum) {
+            CG_SplitReplay(clients[i]);
+            trap_R_RenderScene(&views[i]);
+        }
+    }
+    bcRoundCount = panels;
+    for (int i = 0; i < panels; i++) {
+        bcRoundClients[i] = clients[i];
+        bcRoundViews[i] = views[i];
+    }
+    bcRoundFrame = cg.clientFrame;
+}
+
 qboolean CG_BroadcastRender(void) {
     const refdef_t* full = &cg.refdef;
     refdef_t primary = *full, aux = *full;
@@ -247,6 +375,11 @@ qboolean CG_BroadcastRender(void) {
     int elapsed = cg.time - bc.start;
     float f = 0;
     int x, y, w, h;
+
+    if (BC_RoundPending()) {
+        BC_RenderRoundPreview(full);
+        return qtrue;
+    }
 
     bc.overlayFrame = cg.clientFrame;
     BC_Advance(elapsed);
@@ -317,6 +450,54 @@ static void BC_Label(int client, int x, int bottom, int width) {
                 ITEM_TEXTSTYLE_NORMAL);
 }
 
+static void BC_RoundText(float x, float y, float scale, const char* text) {
+    CG_DrawText(x, y, 0, scale, colorWhite, text, 0, 0, ITEM_TEXTSTYLE_SHADOWED);
+}
+
+static void BC_RoundOverlay(void) {
+    const score_t* ranked[MAX_CLIENTS];
+    int count = MIN(BC_RankedScores(ranked), BC_ROUND_ROWS);
+    int remaining = (cg.warmup - cg.time + 999) / 1000;
+
+    CG_SetWidescreen(WIDESCREEN_STRETCH);
+    for (int i = 0; i < bcRoundCount; i++) {
+        const refdef_t* view = &bcRoundViews[i];
+        BC_Label(bcRoundClients[i], view->x, view->y + view->height, view->width);
+    }
+    CG_FillRect(0, BC_ROUND_VIEW_HEIGHT, 640, 480 - BC_ROUND_VIEW_HEIGHT, ink);
+    CG_FillRect(0, BC_ROUND_VIEW_HEIGHT, 640, 1, accent);
+    BC_RoundText(16, 362, 0.26f, va("ROUND %d  /  %d", cg.warmupRound, remaining));
+    if (cgs.gametype >= GT_TEAM) {
+        BC_RoundText(442, 362, 0.24f, va("RED %d  -  %d BLUE", cg.teamScores[0], cg.teamScores[1]));
+    }
+    if (!count) {
+        BC_RoundText(16, 392, 0.19f, "Waiting for scores");
+        return;
+    }
+    BC_RoundText(16, 380, 0.16f, "PLAYER");
+    BC_RoundText(290, 380, 0.16f, "SCORE");
+    if (cgs.gametype == GT_CA) {
+        BC_RoundText(370, 380, 0.16f, "K / D");
+        BC_RoundText(452, 380, 0.16f, "DAMAGE");
+        BC_RoundText(546, 380, 0.16f, "ACCURACY");
+    }
+    for (int i = 0; i < count; i++) {
+        const score_t* score = ranked[i];
+        char name[25];
+        int y = 395 + i * 13;
+
+        Q_strncpyz(name, cgs.clientinfo[score->client].name, sizeof(name));
+        Q_CleanStr(name);
+        BC_RoundText(16, y, 0.19f, va("%d. %s", i + 1, name));
+        BC_RoundText(290, y, 0.19f, va("%d", score->score));
+        if (cgs.gametype == GT_CA) {
+            BC_RoundText(370, y, 0.19f, va("%d / %d", score->frags, score->deaths));
+            BC_RoundText(452, y, 0.19f, va("%d", score->damageDone));
+            BC_RoundText(546, y, 0.19f, va("%d%%", score->accuracy));
+        }
+    }
+}
+
 static void BC_WallClock(void) {
     const float scale = 0.13f;
     vec4_t color = {1, 1, 1, 0.58f};
@@ -340,6 +521,14 @@ void CG_BroadcastOverlay(void) {
 
     char caption[128] = {0};
     qboolean active = bc.overlayFrame && bc.overlayFrame == cg.clientFrame;
+
+    if (CG_BroadcastRoundPreviewActive()) {
+        BC_RoundOverlay();
+        BC_WallClock();
+        CG_SetWidescreen(saved);
+        return;
+    }
+
 
     if (cg.demoPlayback) {
         trap_Cvar_VariableStringBuffer("cg_broadcastCaption", caption, sizeof(caption));

@@ -3062,7 +3062,7 @@ static void CG_DrawWarmup(void) {
 		return;
 	}
 
-	if (cg.showJoinMenu || cg.scoreBoardShowing) {
+	if (cg.showJoinMenu || cg.scoreBoardShowing || CG_BroadcastRoundPreviewActive()) {
 		return;
 	}
 	if (g_training.integer && !cgs.clientinfo[cg.clientNum].ready) {
@@ -3979,6 +3979,11 @@ static void CG_Draw2D(stereoFrame_t stereoFrame) {
 	}
 
 	if (cg_draw2D.integer == 0) {
+		return;
+	}
+
+	if (CG_BroadcastRoundPreviewActive()) {
+		CG_DrawWarmup();
 		return;
 	}
 

@@ -27,6 +27,25 @@ This path never selects the legacy split client. No extra snapshots or
 visibility data are requested. The renderer interface exposes viewports
 but no pair of independently sampleable full-frame images for a crossfade.
 
+## Round countdown and Hidden Fortress cameras
+
+For demos and spectators, use `broadcast rounds on` to enable the automatic
+preview. During a round countdown it ranks the scores already received and
+shows one covered player per team. If one team's camera is unavailable,
+the remaining camera gets the whole image above the score table. Clan Arena
+also displays frags, deaths, damage and accuracy from the received scores.
+As soon as the countdown ends, the client restores the ordinary output.
+Use `broadcast rounds off` to disable the preview. It sends no extra requests.
+
+While playing a Hidden Fortress demo, these configs replace the current
+film director sequence. Use `dc clear` to return to the recorded view.
+
+| Console command | Framing |
+| --- | --- |
+| `exec broadcast/hiddenfortress/cruce.cfg` | High crossing and lower passage |
+| `exec broadcast/hiddenfortress/teleport.cfg` | Western teleport exit and escape lane |
+| `exec broadcast/hiddenfortress/armadura.cfg` | Red armor pickup and lower approach |
+
 ## Reproduction
 
 Build the release client. Run the synthetic test using the compile command
