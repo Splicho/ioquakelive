@@ -80,6 +80,12 @@ typedef struct dlight_s {
 
     vec3_t transformed;
     int additive;
+
+    // r_dlightShadows (tr_dlightshadow.c): the light's place in the shadow
+    // atlas, -1 without a shadow, and which of its six faces were drawn
+    int shadowSlot;
+    int shadowFaces;
+    float shadowNear, shadowFar;  // the depth range its faces were drawn with
 } dlight_t;
 
 // A shock wave the game wants bent into the view: see RT_SHOCKWAVE.
@@ -612,6 +618,14 @@ enum {
     SSRDEF_COUNT
 };
 
+/* the water caustic pass (r_caustics) */
+enum {
+    CAUSTICSDEF_STATIC = 0,
+    CAUSTICSDEF_VERTEX_ANIMATION,
+    CAUSTICSDEF_BONE_ANIMATION,
+    CAUSTICSDEF_COUNT
+};
+
 enum {
     GLSL_INT,
     GLSL_FLOAT,
@@ -743,6 +757,11 @@ typedef enum {
     UNIFORM_SOFTDEPTHMAP,
     UNIFORM_SOFTPARAMS,
 
+    UNIFORM_DSHADOWMAP,
+    UNIFORM_DSHADOWINFO0,
+    UNIFORM_DSHADOWINFO1,
+    UNIFORM_DSHADOWINFO2,
+
     UNIFORM_COUNT
 } uniform_t;
 
@@ -850,7 +869,8 @@ typedef enum {
     VPF_ORTHOGRAPHIC = 0x10,
     VPF_USESUNLIGHT = 0x20,
     VPF_FARPLANEFRUSTUM = 0x40,
-    VPF_NOCUBEMAPS = 0x80
+    VPF_NOCUBEMAPS = 0x80,
+    VPF_DLIGHTSHADOW = 0x100  // a face of a dynamic light's shadow (r_dlightShadows)
 } viewParmFlags_t;
 
 typedef struct {
@@ -872,8 +892,14 @@ typedef struct {
     cplane_t frustum[5];
     vec3_t visBounds[2];
     float zFar;
-    float zNear;
+    float zNear;  // > 0: the near plane of this view instead of r_znear
     stereoFrame_t stereoFrame;
+
+    // r_dlightShadows: the light this view is a face of (an index in the
+    // refdef's dlights), and 1 on the first and 2 on the last face of the
+    // frame's shadow pass (its GPU timer)
+    int dlightShadowLight;
+    int dlightShadowMark;
 
     // r_taa (tr_taa.c): the anti-aliased view of the frame, its jitter
     // (added to projectionMatrix[8] and [9]) and the camera of the frame before
@@ -989,6 +1015,7 @@ typedef struct srfEdgeChip_s {
     struct msurface_s** partners;  // surfaces sharing a chipped edge with this one
     int numPartners;
     int drawnView;  // tr.viewCount when drawn chipped
+    vec3_t bounds[2];  // of the surface, with the chips (r_caustics picks surfaces by it)
 } srfEdgeChip_t;
 
 typedef struct {
@@ -1448,6 +1475,7 @@ typedef struct {
     qboolean waterMaskDrawn; /* and it found some */
     qboolean ssrFill;        /* the depth fill in progress is the material pass of the screen space reflections */
     qboolean velocityFill;   /* the depth fill in progress is the entity motion of r_taa */
+    qboolean causticFill;    /* the depth fill in progress is the water caustic pass (r_caustics) */
     qboolean softSprites;    /* tr.softDepthImage holds this view's opaque depth: sprites fade into it */
 
     GLsync frameFences[MAX_FRAME_FENCES];
@@ -1491,6 +1519,7 @@ typedef struct {
     image_t* sunRaysImage;
     image_t* renderDepthImage;
     image_t* waterDepthImage;
+    image_t* causticsImage;  // the tileable caustic net of r_caustics
     image_t* softDepthImage;
     image_t* pshadowMaps[MAX_DRAWN_PSHADOWS];
     image_t* screenScratchImage;
@@ -1500,6 +1529,7 @@ typedef struct {
     image_t* targetLevelsImage;
     image_t* fixedLevelsImage;
     image_t* sunShadowDepthImage[4];
+    image_t* dlightShadowImage;  // r_dlightShadows: the depth atlas of the lights' cube faces
     image_t* screenShadowImage;
     image_t* screenSsaoImage;
     image_t* hdrDepthImage;
@@ -1512,6 +1542,7 @@ typedef struct {
     FBO_t* sunRaysFbo;
     FBO_t* depthFbo;
     FBO_t* pshadowFbos[MAX_DRAWN_PSHADOWS];
+    FBO_t* dlightShadowFbo;
     FBO_t* screenScratchFbo;
     image_t* videoAccumImage; /* motion blur sum of video sub-frames, created on first use */
     FBO_t* videoAccumFbo;
@@ -1563,6 +1594,7 @@ typedef struct {
     shaderProgram_t lightallShader[LIGHTDEF_COUNT];
     shaderProgram_t shadowmapShader[SHADOWMAPDEF_COUNT];
     shaderProgram_t ssrGbufferShader[SSRDEF_COUNT];
+    shaderProgram_t causticsShader[CAUSTICSDEF_COUNT];
     shaderProgram_t pshadowShader;
     shaderProgram_t down4xShader;
     shaderProgram_t bokehShader;
@@ -2443,6 +2475,19 @@ void RB_Dof(FBO_t* fbo, ivec4_t box);
 
 /* water refraction */
 void R_WaterRefractionInit(void);
+
+/* water caustics (tr_caustics.c) */
+extern cvar_t* r_caustics;
+extern cvar_t* r_causticsDebug;
+void R_CausticsInit(void);
+image_t* R_CreateCausticsImage(void);
+void R_CausticsWorld(world_t* w, const byte* fileBase, const dheader_t* header);
+int RB_CausticsSplit(const drawSurf_t* drawSurfs, int numDrawSurfs);
+void RB_CausticsPass(drawSurf_t* drawSurfs, int numOpaque);
+shaderProgram_t* RB_CausticsProgram(void);
+void RB_CausticsBatch(shaderProgram_t* sp, const shaderCommands_t* input, qboolean world);
+const char* R_CausticsStatus(void);
+qboolean R_ImageMeanColor(const image_t* image, vec3_t out);
 void RB_RenderDrawSurfList(drawSurf_t* drawSurfs, int numDrawSurfs);
 void RB_WaterMask(drawSurf_t* drawSurfs, int numDrawSurfs);
 void RB_WaterRefraction(FBO_t* fbo, ivec4_t box);
@@ -2490,6 +2535,16 @@ void R_SunShaftsInit(void);
 void R_SunShaftsShutdown(void);
 void RB_SunShafts(FBO_t* fbo, ivec4_t box);
 
+/* lens flares and lens dirt (tr_lensflare.c) */
+extern cvar_t* r_lensFlare;
+extern cvar_t* r_lensFlareStrength;
+extern cvar_t* r_lensDirt;
+void R_LensFlareInit(void);
+void R_LensFlareShutdown(void);
+qboolean R_LensFlareWanted(void);
+const char* R_LensFlareFailure(void);
+void RB_LensFlare(FBO_t* fbo, ivec4_t box);
+
 /* edge chips: broken convex brush edges made at map load (tr_edgechip.c) */
 extern cvar_t* r_edgeChip;
 extern cvar_t* r_edgeChipDistance;
@@ -2527,6 +2582,33 @@ void RB_SoftSpritesEndView(void);
 float RB_SoftSpriteSize(const drawSurf_t* drawSurf, int entityNum, const shader_t* shader);
 void RB_SetSoftParams(shaderProgram_t* sp, const shaderStage_t* pStage);
 
+/* shadows of the dynamic lights (tr_dlightshadow.c) */
+#define DSHADOW_TMU 13 /* the light pass reads the shadow atlas here */
+#define DSHADOW_MAX_LIGHTS 8 /* rows of the atlas */
+extern cvar_t* r_dlightShadows;
+extern cvar_t* r_dlightShadowsMax;
+extern cvar_t* r_dlightShadowsSize;
+extern cvar_t* r_dlightShadowsPCF;
+extern cvar_t* r_dlightShadowsBias;
+extern cvar_t* r_dlightShadowsSlopeBias;
+extern cvar_t* r_dlightShadowsNormalBias;
+extern cvar_t* r_dlightShadowsCasterGap;
+extern cvar_t* r_dlightShadowsNear;
+extern cvar_t* r_dlightShadowsLift;
+extern cvar_t* r_dlightShadowsProfile;
+void R_DlightShadowsRegister(void);
+qboolean R_DlightShadowsWanted(void);
+void R_DlightShadowsCreateImages(void);
+void R_DlightShadowsCreateFbo(void);
+void R_RenderDlightShadowMaps(const refdef_t* fd);
+qboolean R_DlightShadowSkipEntity(const trRefEntity_t* ent);
+void RB_DlightShadowUniforms(shaderProgram_t* sp, const dlight_t* dl);
+void RB_DlightShadowViewBegin(void);
+void RB_DlightShadowViewEnd(void);
+void RB_DlightShadowDebug(FBO_t* dstFbo);
+extern cvar_t* r_dlightShadowsDebug;
+extern const char* fallbackShader_dshadow_common;
+
 /* ambient occlusion (tr_ao.c) */
 #define AO_TMU 7 /* the main pass reads the occlusion here; bound again before each draw */
 void R_AoInit(void);
@@ -2539,7 +2621,7 @@ void RB_AoPass(FBO_t* viewFbo);
 void RB_AoDebug(FBO_t* fbo);
 
 /* screen space contact shadows (tr_contactshadow.c) */
-#define CS_TMU 13 /* the main pass reads the visibility here; bound again before each draw */
+#define CS_TMU 11 /* the main pass reads the visibility here; bound again before each draw (13 is DSHADOW_TMU, a sampler2DShadow in lightall; 10 is FX-42's WET_TMU) */
 extern cvar_t* r_contactShadows;
 extern cvar_t* r_contactShadowStrength;
 void R_ContactShadowInit(void);

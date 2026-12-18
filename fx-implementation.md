@@ -43,6 +43,89 @@ If the reader needs the original failure analysis, sections 9-10 are retained be
 
 ---
 
+## Water caustics, r_caustics (FX-37)
+
+`r_caustics` 0 off (default), 1 always, 2 only while a demo plays. Rippling
+light on what is under water, and thrown back onto the walls just above it.
+Code: `code/renderergl2/tr_caustics.c`, `glsl/caustics_vp.glsl`,
+`glsl/caustics_fp.glsl`.
+
+**Where the water is.** `R_CausticsWorld` (called by `RE_LoadWorldMap`) reads
+the water brushes of the BSP: water contents, not lava or slime, boxes from
+the six axial sides. Each box keeps:
+
+- the height of the real surface over it: a box whose top is the bottom of
+  another water box takes that box's surface, and is not "exposed";
+- a tint: the most colourful stage texture of the visible water shader on its
+  sides, at full brightness, then halfway back to white.
+
+`r_causticsDebug 1` lists the boxes at map load.
+
+**How it is drawn: a lit pass, not a screen-space one.** Between the last
+opaque surface and the first blended one of the main view
+(`RB_RenderSurfsWithCaustics` in `tr_backend.c`), `RB_CausticsPass` picks the
+opaque surfaces whose box reaches one of the 16 nearest water boxes in the
+frustum, and draws them again with the caustic program:
+
+- depth tested `LEQUAL` against what is there, with polygon offset (as the
+  SSR material pass), no depth write, alpha untouched;
+- blended `dst * (caustic + 1 - mean)`: the lines brighten, the gaps darken
+  by as much on average, so the surface keeps its brightness.
+
+Why this and not a screen-space pass over depth plus the water mask:
+
+- **Fairness.** Only pixels already on screen change, so nothing hidden can
+  show. A player under water gets caustics as light on its visible pixels.
+- **Order.** The pass sits under the water surface, decals, smoke and
+  sprites. A screen-space pass would add light over sprites in front of the
+  water.
+- **Depth.** Where the water writes depth, the depth buffer holds the water
+  surface, not the floor.
+- **MSAA.** It resolves like any other surface.
+- **Exact inputs.** World position and normal come from the vertices, and
+  the surface's lightmap is at hand for the shadow test.
+
+The cost is one more draw for each surface near water, and nothing when no
+water box is in view.
+
+**Which surfaces.** Faces and triangle soups now carry their box in
+`srfBspSurface_t.cullBounds`, copied at load; before, only patches filled
+it. Edge-chip surfaces carry one too. Models use their origin plus the frame
+radius. In the band above the water, a flat face counts only if it can catch
+reflected light: not a floor, and turned towards the water or hanging over
+it. Alpha-tested shaders are skipped, because the pass has no alpha test.
+
+**The pattern.**
+
+- `R_CreateCausticsImage` builds `*caustics` at start: a 256² tileable net
+  made from the borders of a Voronoi diagram (6×6 jittered cells on a torus,
+  the lookup warped by whole-period sines). Brightness is
+  `exp(-(F2-F1)·6/0.16)`.
+- The shader samples two layers drifting apart, combined with `min()`. Each
+  layer gets three taps for a colour fringe, which widens with depth.
+- Under water, the net is projected from the water plane along a refracted
+  light that drifts sideways with depth and towards walls, so the net runs
+  down walls stretched rather than in streaks. Models (lit by the light
+  grid) keep only the common drift: their normals turn within a few units,
+  and the drift towards the normal squeezed the net into thin stripes
+  across a player's legs and arms.
+- Above water, it becomes softer horizontal bands up to `r_causticsAbove`.
+- **Weights.** Strength falls off as `exp(-depth / r_causticsDepth)`,
+  ramps in over the first few units under the surface, and fades out over
+  the second half of `r_causticsDistance` and under fog. Floors get full
+  strength, walls about half, ceilings little.
+- **Shadow proxy.** The luminance of the lightmap gates the effect
+  (`smoothstep(0.04, 0.22)`). Surfaces without a lightmap use the vertex
+  light, and models use the light grid. `r_causticsShadow` sets how strong
+  the gate is.
+
+**Cvars.** `r_causticsIntensity` 1, `r_causticsScale` 160 (tile size in
+units), `r_causticsSpeed` 1, `r_causticsDepth` 384, `r_causticsAbove` 48,
+`r_causticsDistance` 1536, `r_causticsShadow` 1. Debug: `r_causticsDebug` 2
+shows the masks (red under water, green above, blue shadow test, black drawn
+with no caustic), 3 lists the surfaces the boxes reach for one frame;
+`r_causticsProfile N` prints the GPU time of the pass.
+
 ## Liquid gore (FX-17)
 
 `cg_goreQuality 1` (default, for play) or `2` (video capture) with `cg_gore >= 1`
@@ -247,7 +330,7 @@ softened toward the end of the ray and toward the thickness. The world only
 casts on models (its shadows on itself are in the lightmap); models cast on
 everything. Then a depth-aware 2x2 bilinear (3x3 at full res) upsample to
 an R8 visibility with the strength in it, read by the main pass on `CS_TMU`
-(13).
+(11; 13 is the dynamic light shadow atlas).
 
 **Light.** Sun direction when the map has one (`tr.sunLight`) and the light
 grid at the eye points at it (tr_bsp.c's 0.75 test, blended); else the
@@ -272,6 +355,56 @@ integration: taking back the full share there made the floor brighter with
 the effect on). Dynamic lights and the view weapon never get it. Fullbright
 skins (the cine preset's `keel/bright` enemies) take no light, so no
 contact shadow either.
+
+## Lens flares and lens dirt (FX-40)
+
+`r_lensFlare` 0/1/2 (2 = demos only), `r_lensFlareStrength`, `r_lensDirt` (strength, 0 = off), plus
+`r_lensFlareThreshold`, `r_lensFlareSun`, `r_lensFlareDebug` (cheat) and `r_lensFlareProfile` (GPU ms).
+`code/renderergl2/tr_lensflare.c`, `glsl/lensflare_{vp,fp}.glsl` (one fragment file, one `PASS_*` define per
+pass), one call in `RB_PostProcess` right after `RB_Taa`. All off by default; off, nothing is allocated and
+`RB_LensFlare` returns on its first line. Setting either cvar makes the scene render target at the next
+renderer start (`R_LensFlareWanted` in `R_ScenePassWanted`), so it takes a vid_restart.
+
+**Why not QL's bloom.** `RB_Bloom` (tr_qlpost.c) runs after the whole post process (tone map, DOF, film) on the
+graded 8-bit image (`r_enableBloom 1` by default, active under the cine preset; no scene FBO at all in a clean
+config). Its bright pass cannot feed a pre-tonemap composite, so the lens keeps its own chain, built the same
+way: bright pass at 1/4 (scene x the exposure the tone map is about to apply, soft threshold), halved to 1/64, a 32x18
+"energy" image (every 1/64 texel under a wide Cauchy kernel; alpha = mean brightness of the screen), the ghosts
+at 1/4 (five ghosts scaled through the centre, coating tints, slight per-channel scale; all from the 1/16 image
+through a four-tap rotated-grid defocus kernel, 0.9 texel for the small ones and 1.6 for the two large ones, so
+they are soft blobs and not copies of a lit wall's relief, which the small ones were when read from 1/8 on Titan
+with HD textures (1/32 made small lights blocky); a halo ring from 1/32; a soft glare from 1/8), then one full-res additive composite into the
+scene FBO divided by the exposure. A screen bright all over dims ghosts (1/(1+20 mean)) and dirt
+(1/(1+3 mean)) so a blast filling the view does not copy itself in coloured slabs. The lens goes in after TAA
+has stored its history, so it never enters it.
+
+**Exposure and threshold (Titan, FX-40 outcome).** The bright pass thresholds what will be on screen, so it needs
+the exposure the tone map applies; the composite divides it back out. With `r_toneMap` that exposure is not
+known on the CPU: `tonemap_fp.glsl` multiplies `2^(r_cameraExposure - autoExposure)` by the average level it
+reads from `tr.calcLevelsImage` (`r_autoExposure`, adapting over ~1 s) or `tr.fixedLevelsImage` (a fixed -1,
+which halves it). The lens reads the same image (unit 8, shared with the halo, which those passes do not read)
+and works it out the same way (`toneExposure` in lensflare_fp.glsl), divided by the white level, so 1 is white
+in every preset. The delivered code assumed `2^(r_cameraExposure - 1)` = 1 under the cine preset (real: ~0.78
+on cliffside, 0.06 to 1 by the auto exposure range) and 2 with fixed levels (real: 1). Automatic threshold:
+0.9 in LDR; 1.5 with r_hdr alone (r_cameraExposure 1 is a stop over: cliffside's sky ~1.2, blasts 1.5-2); 0.7
+with r_hdr + r_toneMap, where the filmic curve reaches white at 1: under the cine preset cliffside's sky sits
+at ~0.45 (0.6 at the darkest auto exposure), floor lit by a blast 0.5-0.6, blast cores 0.6-0.8+. With the
+delivered 1.5 the cine preset got no flares from rocket blasts at all, only from the map's sun.
+
+**The sun.** Quake 3 skies do not draw the sun: q3map_sun is a direction (cliffside's sky box peaks at 0.69, its
+`q3adm02_skyflare` sprites at ~0.2). The bright pass adds the map's sun (`tr.sunLight`, `refdef.sunDir`) as a
+disc 6x white where the sky shows (depth 1.0, so walls and players hide it pixel by pixel); the composite draws
+its core and glow and lets it light the dirt around it. Only when a sky was drawn this view
+(`backEnd.skyRenderedThisView`), so nothing with `r_fastsky 1` (the clean config's default).
+
+**The dirt** is generated at first use from a fixed seed (768x432 RGBA8, value-noise film, 14 smudges and wipe
+marks, ~830 dust specks of many sizes, the big ones out of focus with a rim); no image file. It is lit by
+`1 - exp(-gain * energy)` plus the sun term, so it shows only while something bright is in view, in that light's
+colour.
+
+Everything is private (own programs, VAO, RGBA16F targets outside `tr.fbos`, texture units 7-12), like
+tr_sunshafts.c. Needs GL 3.2 and FBOs, no compute. Perf and evidence: FX-40 delivery (perf.md,
+EVIDENCE-HINTS.md).
 
 ## Weapon effects (FX-52)
 
@@ -347,6 +480,100 @@ With every switch off the build is as fast as the base (timedemo, within 1 %).
 Prototypes: the grenade, MG / HMG / chaingun, nailgun and prox looks are the
 lighter prototypes the ticket asked for; the gauntlet styles and the BFG are
 the full ones.
+
+## Impact debris (FX-41)
+
+`code/cgame/cg_impactdebris.c`. Rocket, grenade, prox and rail impacts throw
+chips, sparks, embers and a little dust that fly, bounce, slide, settle and
+fade; bullets and shotgun pellets throw a few too. Off by default.
+
+| cvar | default | what |
+|---|---|---|
+| `cg_impactDebris` | 0 | 0 off, 1 on, 2 only during demo playback |
+| `cg_impactDebrisBullets` | 1 | with the above on: machinegun, heavy machinegun, chaingun and shotgun impacts throw debris too (a few chips on stone, sparks on metal) |
+| `cg_impactDebrisScale` | 1 | particle count, 0..2 |
+| `cg_impactDebrisProfile` | 0 | 1: CPU time, counts, traces; `impactDebrisProfile [reset]` prints them and a checksum of the live state. 2: also a line per impact (time, weapon, material, distance) |
+
+`impactDebrisTest <rocket|grenade|rail|bullet|shotgun> [stone|metal|wood|dirt|snow|auto] [count] [seconds]`
+throws debris on what the view looks at, again every 400 ms (demo or
+sv_cheats 1; it ignores `cg_impactDebris` and `cg_occludedFx`) and prints the
+distance, surface and light there.
+
+- **Material** from the surface: a short trace at the impact reads its
+  `surfaceFlags`. `SURF_METALSTEPS` or a metal impact event: metal (mostly
+  sparks, a few dark flakes that glint as they turn); `SURF_WOODSTEPS`: wood
+  (splinters); `SURF_DUST`: dirt (clods that hardly bounce, more dust);
+  `SURF_SNOWSTEPS`: snow; anything else: stone (grey chips, dust, a few
+  sparks from explosions). The material sets albedo, chip size, restitution,
+  grip (tangential speed kept on a bounce) and sliding friction. Chips take
+  the light grid's colour at the impact once (`trap_R_LightForPoint`,
+  capped so a chip is never brighter than the wall it broke from).
+- **Kinds**: chips (four faceted chip shapes and a splinter, new tiles in
+  `gfx/misc/wfx_atlas.png`, drawn blended), sparks (streaks cooling white,
+  yellow, orange, red), embers (fragments that streak while fast and cool
+  from yellow-orange through red to a dark speck), dust (two to four thin
+  puffs rolling out along the surface).
+- **Physics**: closed-form paths (gravity, linear drag) per segment, no
+  per-frame integration. A segment is checked by one trace along the chord of
+  the next 0.22 s (first) or 0.32 s of the path, planned when the particle
+  reaches it; on a hit the moment the curve meets the hit plane is bisected
+  on the curve (no trace), so nothing dips into the floor. A bounce keeps
+  `restitution` of the normal speed and `grip` of the tangential one; on a
+  floor (normal z > 0.7) a weak bounce turns into a slide slowed by `mu * g`
+  (one more trace for the slide, stopping at a wall). Chips rest 0.7..1.6 s
+  and fade over 0.5 s. At most 5 traces per chip, 4 per ember, 3 per spark,
+  48 a frame (a plan over the budget waits a frame; it is never planned
+  differently). A particle out of traces fades out on its free path. Traces
+  hit world brushes only (`trap_CM_BoxTrace`, model 0): never players or
+  movers. 1024 live particles at most (the oldest go first).
+- **Light**: while embers are hot, each impact adds one small warm light at
+  their hot centre through `cg_lightFx` (`CG_LightFxDebris`, ranked below the
+  blasts, culled like the impact light; 64 slots, taken only by impacts
+  that throw embers). Nothing without `cg_lightFx`.
+- **Fairness**: no debris from an impact where `cg_occludedFx` culls the
+  lights of hidden impacts (`CG_LightOccluded` at the impact, the same test
+  as the impact's own light), and in live play nothing farther than 3000
+  units (not in demos: impact events come before the frame's view is set,
+  and a seek's prewarm steps would see them from elsewhere). Traces
+  against the world only, so a chip never stops on an unseen player.
+- **Determinism**: every random choice hashes the impact position, the
+  snapshot's `serverTime` and the weapon; particles are born at the snapshot
+  time in demos (at `cg.time` in live play, where a predicted rail is ahead
+  of the snapshot). Nothing lives longer than 2.9 s, less than the 3 s a demo
+  seek replays before its target (`r_smokePrewarm`, with `cg_smoke` on), so a
+  seek rebuilds what continuous playback shows: the checksum of
+  `impactDebrisProfile` matched over eight seek paths to the same frames of
+  `fx49_16p`, forward steps of 0.5 and 1 s included. Without the prewarm
+  (`cg_smoke 0`) a seek lands with no debris, as with the other effects. A
+  seek back clears everything, noticed before the landing frame's impacts
+  are born.
+- **Drawing**: everything goes into the weapon effects' sprite batch
+  (`CG_ImpactDebrisDraw` from `CG_WeaponFxFrame`, before the batch is sent):
+  one draw call with the other FX-52 sprites. None of the quads faces the
+  camera squarely, so none is a soft sprite: chips are flat fragments turning
+  in 3D and lie flat in the floor plane at rest (seen square on, from right
+  above, they tilt to 18 degrees off the view, lifted to stay out of the
+  floor), streaks turn round their axis to the view direction (the one the
+  renderer tests) and with glows lean 15 degrees off it, dust puffs too (lifted by half their size so the
+  hard cut stays in their thin outer half). A soft quad in the frame costs a
+  copy of the depth buffer, about 0.5 ms at 1600x900 on Apple GPUs; with
+  the renderer change below, polygons that are not drawn soft no longer
+  trigger that copy. Sprites smaller than 0.75 px keep that size with their
+  coverage in the alpha, so far debris fades instead of flickering.
+- **Renderer**: `RB_SoftSpritesAny` (tr_softsprites.c) now asks per surface
+  whether it will be drawn soft (a camera facing polygon or a sprite entity)
+  before copying the depth, instead of copying for any surface of a soft
+  shader. What is drawn soft does not change (`r_softSpritesStats`: 0 hard
+  sprites).
+
+Perf: see the FX-41 `perf.md` (Corvus, fx49_16p, 16 bots on bloodrun).
+On Corvus (M-series, 1280x720, `fx49_16p`, 3 runs of 25 s), live defaults
+plus debris: the in-process A/B puts the drawing at 0.10 ms a frame on
+average (p99 within noise), and the whole frame is 2.81 ms against 2.79 ms
+with debris off; about 90 live particles, 0.006 ms CPU and under one trace a
+frame. Video preset: 0.08 ms. Stress (`impactDebrisTest rocket stone 4`,
+ten rockets a second at one spot, ~680 particles): 0.14 ms live, 0.25 ms
+video, 0.03 ms CPU; there the 48 traces a frame run out and plans wait.
 
 ## Muzzle flash light with cg_lightFx (FX-26)
 
@@ -427,6 +654,56 @@ demo frame on blackcathedral; `com_maxfpsUnfocused 0`, two runs each):
 The GPU cost is the dlight passes: the budget caps how many, wide beam lights
 touch more surfaces than the halos they replace. CPU: at most 16 x 8 lights
 and a 16-beam equaliser per light, negligible.
+
+### Lights in open space (`cg_lightFxClamp`, FX-34c)
+
+The light of an impact sits 14 units off the surface it hit, and a missile's
+light sits on the missile. Either can end up inside a brush: the 14-unit push
+along the normal runs into a nearby surface at a corner (a step against a pillar,
+a 45 degree trim), and a missile that hit a wall is still drawn for a frame or
+two, extrapolated into the brush, before the snapshot that removes it arrives
+(a grenade does the same across a bounce). A light in there lights, and with the
+dynamic-light shadow maps shadows from, the wrong side of the surface.
+
+`cg_lightFxClamp` (archived, default `1`; needs `cg_lightFx 1`):
+
+| value | what moves |
+| --- | --- |
+| 0 | nothing |
+| 1 | a light that is **inside a brush** |
+| 2 | also a light in open space but **past a wall** the path to it crossed (a thin wall, a floor) |
+
+Each light is walked with one `CG_Trace` (point, `MASK_SOLID`) from a point known
+to be open to where it wants to be: for an impact, the impact point pushed 1.5
+units along the normal (then 0.5, then the point itself, when that is in solid
+too) to the 14-unit place; for a missile, where its own trajectory had it up to
+100 ms ago (never before the trajectory began) to where it is now. A clear path
+leaves the light exactly as it was (same floats), a blocked one stops it 2 units
+short of what the path hit. Lights that have no open start point are left alone
+and counted.
+
+Measured on four busy bot demos (fixed 8 ms frames, `fixedtime`, so every run is
+the same): 1 of 1106 impact lights and 166 of 9932 frames of missile lights
+(1.7 percent) were inside a brush, and another 1 impact light and 73 missile
+frames (0.7 percent) were past a wall; with clamp 0 and 1 the lights sent to the
+renderer have the same origins and radii in every frame except those lights
+themselves. Cost: 0.16 to 0.3 microseconds a trace, about one trace a frame; far
+below the millisecond clock.
+
+Debug (`cg_lightFxDebug`, not archived): 1 prints a line per frame in which a light
+was inside a brush, behind a wall or had no open start point; 2 a line per light
+(also with `cg_lightFxClamp 0`, where the lights are only counted); 3 lists every
+light sent to the renderer; 4 draws a red dot where a light was and a green one
+where it went (or would go). `lightfxstats` adds the totals since
+`lightfxstats reset` and the most traces of one frame.
+
+`lightfxclamp` (console): `scan [n]` finds the corners of the map the view sees
+(n rays; it lists the pushes that end in a brush or past a wall, with the
+`place` line and a `cg_demoCam` to look at each), `place <weapon> <x y z> <nx ny nz> [age]`
+holds the explosion light of a shot at that point still (through the same
+`CG_LightFxImpact`), `missile <x y z> <vx vy vz>` holds a rocket's light where a
+missile travelling so would be 100 ms into its flight, `bench [n]` times the
+clamp, `clear` removes them.
 
 ## Rail trail styles 3 to 6 (FX-46)
 

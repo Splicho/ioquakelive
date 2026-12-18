@@ -221,6 +221,8 @@ void RE_AddDynamicLightToScene(const vec3_t org, float intensity, float r, float
     dl->color[1] = g;
     dl->color[2] = b;
     dl->additive = additive;
+    dl->shadowSlot = -1;
+    dl->shadowFaces = 0;
 }
 
 void RE_AddLightToScene(const vec3_t org, float intensity, float r, float g, float b) {
@@ -426,6 +428,9 @@ void RE_RenderScene(const refdef_t* fd) {
     if (glRefConfig.framebufferObject && !(fd->rdflags & RDF_NOWORLDMODEL) && (r_shadows->integer == 4 || R_EffectActive(r_playerShadows))) {
         R_RenderPshadowMaps(fd);
     }
+
+    // r_dlightShadows: the cube faces of the strongest dynamic lights
+    R_RenderDlightShadowMaps(fd);
 
     if (glRefConfig.framebufferObject && R_SUNLIGHT_MODE() && !(fd->rdflags & RDF_NOWORLDMODEL) && (r_forceSun->integer || tr.sunShadows)) {
         if (r_shadowCascadeZFar->integer != 0) {

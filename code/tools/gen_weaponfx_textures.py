@@ -16,6 +16,11 @@
               (s = 0), fading along s and to the edges in t
       scorch  a blotchy round scorch glow
       puff    a soft, lumpy smoke puff (rgb = alpha)
+      chip0..3  (FX-41, cg_impactdebris.c) four broken chips of stone or
+              metal: irregular polygons with flat facets of different
+              shade, rgb = alpha * shade, drawn blended (not additive)
+      splinter  (FX-41) a wood splinter along t, tapered and ragged, with
+              grain
   gfx/misc/wfx_glow.png    the glow again, for the wfxHeat environment map
   gfx/misc/wfx_energy.png  tileable cellular energy noise for the BFG dome
                            (it wraps, so it cannot live in the atlas)
@@ -207,13 +212,72 @@ def puff(size=64):
     return np.dstack([to8(a), to8(a), to8(a), to8(a)])
 
 
+def _poly_mask(x, y, verts):
+    """Inside test of a convex-ish polygon (list of (x, y)), by edge signs."""
+    inside = np.ones(x.shape, dtype=bool)
+    n = len(verts)
+    for i in range(n):
+        ax, ay = verts[i]
+        bx, by = verts[(i + 1) % n]
+        inside &= (bx - ax) * (y - ay) - (by - ay) * (x - ax) >= 0
+    return inside
+
+
+def chip(seed, size=32, ss=4):
+    """A broken chip: a 5..8 sided polygon, each facet (a fan round an
+    off-centre point) shaded on its own, so it reads as a solid fragment
+    catching the light.  Supersampled ss x ss for clean edges."""
+    rng = np.random.default_rng(seed)
+    n = int(rng.integers(5, 9))
+    ang = np.sort((np.arange(n) + rng.uniform(-0.3, 0.3, n)) / n * 2 * np.pi)
+    rad = rng.uniform(0.55, 0.95, n)
+    verts = [(np.cos(a) * r, np.sin(a) * r) for a, r in zip(ang, rad)]
+    cx, cy = rng.uniform(-0.2, 0.2, 2)
+    shades = rng.uniform(0.5, 1.0, n)
+    big = size * ss
+    x, y = grid(big, big)
+    a = np.zeros((big, big))
+    sh = np.zeros((big, big))
+    for i in range(n):
+        tri = [(cx, cy), verts[i], verts[(i + 1) % n]]
+        m = _poly_mask(x, y, tri)
+        a[m] = 1.0
+        sh[m] = shades[i]
+    grain = value_noise(big, big, 8, seed + 100, 2)
+    sh = sh * (0.85 + 0.3 * (grain - 0.5))
+    a = a.reshape(size, ss, size, ss).mean(axis=(1, 3))
+    rgb = sh.reshape(size, ss, size, ss).mean(axis=(1, 3))  # premultiplied: sh is 0 outside
+    rgb = np.clip(rgb, 0, 1)
+    return np.dstack([to8(rgb), to8(rgb), to8(rgb), to8(a)])
+
+
+def splinter(w=16, h=32, ss=4):
+    """A wood splinter along t: tapered to points, ragged edges, grain."""
+    rng = np.random.default_rng(77)
+    bw, bh = w * ss, h * ss
+    x, y = grid(bw, bh)
+    t = (y + 1.0) * 0.5
+    prof = np.sin(np.clip(t, 0, 1) * np.pi) ** 0.6 * 0.8
+    rag = (value_noise(bw, bh, 6, 78, 2) - 0.5) * 0.35
+    a = (np.abs(x + rag * 0.5) < prof + rag).astype(np.float64)
+    grain = 0.5 + 0.5 * np.sin(x * 9.0 + value_noise(bw, bh, 3, 79, 2) * 6.0)
+    sh = 0.62 + 0.38 * grain
+    a = a.reshape(h, ss, w, ss).mean(axis=(1, 3))
+    sh = sh.reshape(h, ss, w, ss).mean(axis=(1, 3)) * a
+    return np.dstack([to8(sh), to8(sh), to8(sh), to8(a)])
+
+
 # Atlas layout: name -> (x, y) of the tile in pixels, with a black gutter of
 # at least 4 pixels round every tile so bilinear filtering never reaches the
 # neighbour (the shader has no mipmaps).
 ATLAS_W, ATLAS_H = 512, 256
 ATLAS = (("saw", saw, 4, 4), ("ring", ring, 140, 4), ("scorch", scorch, 276, 4),
          ("glow", glow, 412, 4), ("puff", puff, 412, 76),
-         ("cone", cone, 4, 140), ("flame", flame, 140, 140), ("streak", streak, 180, 140))
+         ("cone", cone, 4, 140), ("flame", flame, 140, 140), ("streak", streak, 180, 140),
+         # FX-41 impact debris
+         ("chip0", lambda: chip(410), 204, 148), ("chip1", lambda: chip(411), 240, 148),
+         ("chip2", lambda: chip(412), 276, 148), ("chip3", lambda: chip(413), 312, 148),
+         ("splinter", splinter, 348, 148))
 
 
 def atlas():

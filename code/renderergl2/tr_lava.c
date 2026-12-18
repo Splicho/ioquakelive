@@ -355,7 +355,7 @@ What a shader is
 */
 
 // Colour of a texture: the mean of its texels, read from the file once.
-static qboolean Lava_ImageColor(const image_t* image, vec3_t out) {
+qboolean R_ImageMeanColor(const image_t* image, vec3_t out) {
     byte* pic = NULL;
     int width = 0, height = 0, numMips = 0, i, n;
     GLenum format = GL_RGBA8;
@@ -414,7 +414,7 @@ static int Lava_SlimeTint(const shader_t* shader, vec4_t tint) {
         vec3_t c;
         float mx, mn, score;
 
-        if (!Lava_ImageColor(shader->stages[i]->bundle[0].image[0], c))
+        if (!R_ImageMeanColor(shader->stages[i]->bundle[0].image[0], c))
             continue;
         mx = MAX(c[0], MAX(c[1], c[2]));
         mn = MIN(c[0], MIN(c[1], c[2]));

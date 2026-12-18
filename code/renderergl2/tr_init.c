@@ -1408,6 +1408,10 @@ qboolean R_ScenePassWanted(void) {
     if (r_plasma && r_plasma->integer && ri.Cvar_VariableIntegerValue("cg_plasmaStyle") >= 3) {
         return qtrue;
     }
+    // Lens flares and dirt (FX-40) composite into the scene target.
+    if (R_LensFlareWanted()) {
+        return qtrue;
+    }
     return r_film->integer || r_dof->integer || r_waterRefraction->integer || r_shockwave->integer || r_heatHaze->integer || r_ao->integer ||
            (r_contactShadows && r_contactShadows->integer) ||
            (r_taa && r_taa->integer);
@@ -1599,6 +1603,7 @@ void R_Register(void) {
     r_showImages = ri.Cvar_Get("r_showImages", "0", CVAR_TEMP);
 
     r_debugLight = ri.Cvar_Get("r_debuglight", "0", CVAR_TEMP);
+    R_DlightShadowsRegister();
     r_dlightModelMax = ri.Cvar_Get("r_dlightModelMax", "2.5", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_dlightModelMax, "Most dynamic light a model takes, in times a fully lit texture: above 1 the light rolls off smoothly towards this, so a gun next to its own muzzle flash glows instead of burning to white. 0: no ceiling (before FX-55).");
     r_debugSort = ri.Cvar_Get("r_debugSort", "0", CVAR_CHEAT);
@@ -1762,6 +1767,7 @@ void R_Init(void) {
     R_FilmInit();
     R_DofInit();
     R_WaterRefractionInit();
+    R_CausticsInit();
     R_SmokeInit();
     R_FluidInit();
     R_MarkInit();
@@ -1770,6 +1776,7 @@ void R_Init(void) {
     R_PlasmaInit();
     R_HeatHazeInit();
     R_SunShaftsInit();
+    R_LensFlareInit();
     R_SsrInit();
     R_LavaInit();
 
@@ -1840,6 +1847,7 @@ void RE_Shutdown(qboolean destroyWindow) {
         R_PlasmaShutdown();
         R_HeatHazeShutdown();
         R_SunShaftsShutdown();
+        R_LensFlareShutdown();
         R_SsrShutdown();
         R_TaaShutdown();
         R_LavaShutdown();

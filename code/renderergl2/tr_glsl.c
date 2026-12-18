@@ -68,6 +68,8 @@ extern const char* fallbackShader_qlcolorcorrect_fp;
 extern const char* fallbackShader_qlbrightpass_fp;
 extern const char* fallbackShader_qlblur_fp;
 extern const char* fallbackShader_qlcombine_fp;
+extern const char* fallbackShader_caustics_vp;
+extern const char* fallbackShader_caustics_fp;
 
 typedef struct uniformInfo_s {
     char* name;
@@ -194,6 +196,11 @@ static uniformInfo_t uniformsInfo[] =
 
         {"u_SoftDepthMap", GLSL_INT},
         {"u_SoftParams", GLSL_VEC4},
+
+        {"u_DShadowMap", GLSL_INT},
+        {"u_DShadowInfo0", GLSL_VEC4},
+        {"u_DShadowInfo1", GLSL_VEC4},
+        {"u_DShadowInfo2", GLSL_VEC4},
 };
 
 typedef enum {
@@ -945,6 +952,23 @@ void GLSL_DeleteGPUShader(shaderProgram_t* program) {
     }
 }
 
+/*
+r_dlightShadows (tr_dlightshadow.c): a light pass that reads the shadow
+atlas gets USE_DSHADOW and the lookup, when the atlas was made.
+*/
+static const char* GLSL_DlightShadowDefines(const char* extradefines, qboolean wanted) {
+    static char buf[8192];
+
+    if (!wanted || !tr.dlightShadowImage) {
+        return extradefines;
+    }
+    Q_strncpyz(buf, extradefines, sizeof(buf));
+    Q_strcat(buf, sizeof(buf), "#define USE_DSHADOW\n");
+    Q_strcat(buf, sizeof(buf), fallbackShader_dshadow_common);
+    Q_strcat(buf, sizeof(buf), "\n");
+    return buf;
+}
+
 void GLSL_InitGPUShaders(void) {
     int startTime, endTime;
     int i;
@@ -1074,13 +1098,14 @@ void GLSL_InitGPUShaders(void) {
             Q_strcat(extradefines, 1024, "#define USE_DEFORM_VERTEXES\n");
         }
 
-        if (!GLSL_InitGPUShader(&tr.dlightShader[i], "dlight", attribs, qtrue, extradefines, qtrue, fallbackShader_dlight_vp, fallbackShader_dlight_fp)) {
+        if (!GLSL_InitGPUShader(&tr.dlightShader[i], "dlight", attribs, qtrue, GLSL_DlightShadowDefines(extradefines, qtrue), qtrue, fallbackShader_dlight_vp, fallbackShader_dlight_fp)) {
             ri.Error(ERR_FATAL, "Could not load dlight shader!");
         }
 
         GLSL_InitUniforms(&tr.dlightShader[i]);
 
         GLSL_SetUniformInt(&tr.dlightShader[i], UNIFORM_DIFFUSEMAP, TB_DIFFUSEMAP);
+        GLSL_SetUniformInt(&tr.dlightShader[i], UNIFORM_DSHADOWMAP, DSHADOW_TMU);
 
         GLSL_FinishGPUShader(&tr.dlightShader[i]);
 
@@ -1218,7 +1243,9 @@ void GLSL_InitGPUShaders(void) {
             attribs |= ATTR_BONE_INDEXES | ATTR_BONE_WEIGHTS;
         }
 
-        if (!GLSL_InitGPUShader(&tr.lightallShader[i], "lightall", attribs, qtrue, extradefines, qtrue, fallbackShader_lightall_vp, fallbackShader_lightall_fp)) {
+        if (!GLSL_InitGPUShader(&tr.lightallShader[i], "lightall", attribs, qtrue,
+                                GLSL_DlightShadowDefines(extradefines, lightType == LIGHTDEF_USE_LIGHT_VECTOR && !fastLight), qtrue,
+                                fallbackShader_lightall_vp, fallbackShader_lightall_fp)) {
             ri.Error(ERR_FATAL, "Could not load lightall shader!");
         }
 
@@ -1233,6 +1260,7 @@ void GLSL_InitGPUShaders(void) {
         GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_SPECULARMAP, TB_SPECULARMAP);
         GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_SHADOWMAP, TB_SHADOWMAP);
         GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_CUBEMAP, TB_CUBEMAP);
+        GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_DSHADOWMAP, DSHADOW_TMU);
 
         GLSL_FinishGPUShader(&tr.lightallShader[i]);
 
@@ -1459,6 +1487,41 @@ void GLSL_InitGPUShaders(void) {
 
             numEtcShaders++;
         }
+    }
+
+    /*
+    the water caustic pass (r_caustics): always built (three small programs),
+    so it switches on without a restart
+    */
+    for (i = 0; i < CAUSTICSDEF_COUNT; i++) {
+        attribs = ATTR_POSITION | ATTR_TEXCOORD | ATTR_LIGHTCOORD | ATTR_COLOR | ATTR_NORMAL;
+        extradefines[0] = '\0';
+
+        if (i == CAUSTICSDEF_VERTEX_ANIMATION) {
+            if (!glRefConfig.gpuVertexAnimation)
+                continue;
+            Q_strcat(extradefines, 1024, "#define USE_VERTEX_ANIMATION\n");
+            attribs |= ATTR_POSITION2 | ATTR_NORMAL2;
+        } else if (i == CAUSTICSDEF_BONE_ANIMATION) {
+            if (!glRefConfig.glslMaxAnimatedBones)
+                continue;
+            Q_strcat(extradefines, 1024, va("#define USE_BONE_ANIMATION\n#define MAX_GLSL_BONES %d\n", glRefConfig.glslMaxAnimatedBones));
+            attribs |= ATTR_BONE_INDEXES | ATTR_BONE_WEIGHTS;
+        }
+
+        if (!GLSL_InitGPUShader(&tr.causticsShader[i], "caustics", attribs, qtrue, extradefines, qtrue, fallbackShader_caustics_vp, fallbackShader_caustics_fp)) {
+            ri.Printf(PRINT_WARNING, "Could not load the caustics shader: r_caustics is off\n");
+            break;
+        }
+
+        GLSL_InitUniforms(&tr.causticsShader[i]);
+
+        GLSL_SetUniformInt(&tr.causticsShader[i], UNIFORM_DIFFUSEMAP, TB_DIFFUSEMAP);
+        GLSL_SetUniformInt(&tr.causticsShader[i], UNIFORM_LIGHTMAP, TB_LIGHTMAP);
+
+        GLSL_FinishGPUShader(&tr.causticsShader[i]);
+
+        numEtcShaders++;
     }
 
     /*
@@ -1804,6 +1867,8 @@ void GLSL_ShutdownGPUShaders(void) {
     GLSL_DeleteGPUShader(&tr.lavaSmokeShader);
     for (i = 0; i < SSRDEF_COUNT; i++)
         GLSL_DeleteGPUShader(&tr.ssrGbufferShader[i]);
+    for (i = 0; i < CAUSTICSDEF_COUNT; i++)
+        GLSL_DeleteGPUShader(&tr.causticsShader[i]);
     for (i = 0; i < 4; i++)
         GLSL_DeleteGPUShader(&tr.qlColorCorrectShader[i]);
 

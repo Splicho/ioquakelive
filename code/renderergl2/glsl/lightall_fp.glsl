@@ -345,6 +345,11 @@ void main()
 
   #if defined(USE_LIGHT_VECTOR)
 	attenuation  = CalcLightAttenuation(float(var_LightDir.w > 0.0), var_LightDir.w / sqrLightDist);
+    #if defined(USE_DSHADOW)
+	// r_dlightShadows: the dynamic light's shadow (only its pass sets one)
+	if (attenuation > 0.0)
+		attenuation *= DlightShadow(-var_LightDir.xyz, surfNormal, dot(surfNormal, L));
+    #endif
   #else
 	attenuation  = 1.0;
   #endif
