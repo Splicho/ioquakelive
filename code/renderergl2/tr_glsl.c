@@ -191,6 +191,11 @@ static uniformInfo_t uniformsInfo[] =
 
         {"u_SoftDepthMap", GLSL_INT},
         {"u_SoftParams", GLSL_VEC4},
+
+        {"u_DShadowMap", GLSL_INT},
+        {"u_DShadowInfo0", GLSL_VEC4},
+        {"u_DShadowInfo1", GLSL_VEC4},
+        {"u_DShadowInfo2", GLSL_VEC4},
 };
 
 typedef enum {
@@ -939,6 +944,23 @@ void GLSL_DeleteGPUShader(shaderProgram_t* program) {
     }
 }
 
+/*
+r_dlightShadows (tr_dlightshadow.c): a light pass that reads the shadow
+atlas gets USE_DSHADOW and the lookup, when the atlas was made.
+*/
+static const char* GLSL_DlightShadowDefines(const char* extradefines, qboolean wanted) {
+    static char buf[8192];
+
+    if (!wanted || !tr.dlightShadowImage) {
+        return extradefines;
+    }
+    Q_strncpyz(buf, extradefines, sizeof(buf));
+    Q_strcat(buf, sizeof(buf), "#define USE_DSHADOW\n");
+    Q_strcat(buf, sizeof(buf), fallbackShader_dshadow_common);
+    Q_strcat(buf, sizeof(buf), "\n");
+    return buf;
+}
+
 void GLSL_InitGPUShaders(void) {
     int startTime, endTime;
     int i;
@@ -1067,13 +1089,14 @@ void GLSL_InitGPUShaders(void) {
             Q_strcat(extradefines, 1024, "#define USE_DEFORM_VERTEXES\n");
         }
 
-        if (!GLSL_InitGPUShader(&tr.dlightShader[i], "dlight", attribs, qtrue, extradefines, qtrue, fallbackShader_dlight_vp, fallbackShader_dlight_fp)) {
+        if (!GLSL_InitGPUShader(&tr.dlightShader[i], "dlight", attribs, qtrue, GLSL_DlightShadowDefines(extradefines, qtrue), qtrue, fallbackShader_dlight_vp, fallbackShader_dlight_fp)) {
             ri.Error(ERR_FATAL, "Could not load dlight shader!");
         }
 
         GLSL_InitUniforms(&tr.dlightShader[i]);
 
         GLSL_SetUniformInt(&tr.dlightShader[i], UNIFORM_DIFFUSEMAP, TB_DIFFUSEMAP);
+        GLSL_SetUniformInt(&tr.dlightShader[i], UNIFORM_DSHADOWMAP, DSHADOW_TMU);
 
         GLSL_FinishGPUShader(&tr.dlightShader[i]);
 
@@ -1211,7 +1234,9 @@ void GLSL_InitGPUShaders(void) {
             attribs |= ATTR_BONE_INDEXES | ATTR_BONE_WEIGHTS;
         }
 
-        if (!GLSL_InitGPUShader(&tr.lightallShader[i], "lightall", attribs, qtrue, extradefines, qtrue, fallbackShader_lightall_vp, fallbackShader_lightall_fp)) {
+        if (!GLSL_InitGPUShader(&tr.lightallShader[i], "lightall", attribs, qtrue,
+                                GLSL_DlightShadowDefines(extradefines, lightType == LIGHTDEF_USE_LIGHT_VECTOR && !fastLight), qtrue,
+                                fallbackShader_lightall_vp, fallbackShader_lightall_fp)) {
             ri.Error(ERR_FATAL, "Could not load lightall shader!");
         }
 
@@ -1225,6 +1250,7 @@ void GLSL_InitGPUShaders(void) {
         GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_SPECULARMAP, TB_SPECULARMAP);
         GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_SHADOWMAP, TB_SHADOWMAP);
         GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_CUBEMAP, TB_CUBEMAP);
+        GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_DSHADOWMAP, DSHADOW_TMU);
 
         GLSL_FinishGPUShader(&tr.lightallShader[i]);
 
