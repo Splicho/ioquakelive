@@ -1655,7 +1655,6 @@ extern vmCvar_t cg_crosshairPreset;
 extern vmCvar_t cg_drawStatus;
 extern vmCvar_t cg_draw2D;
 extern vmCvar_t cg_drawDemoHUD;
-extern vmCvar_t cg_drawVersion;
 extern vmCvar_t cg_freecam;
 extern qboolean cg_demoCursor;
 qboolean CG_MenuHoldsKeys(void);

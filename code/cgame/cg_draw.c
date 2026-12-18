@@ -3972,23 +3972,6 @@ static void CG_DrawDemoHUD(void) {
 	}
 }
 
-static void CG_DrawVersion(void) {
-	static vec4_t faint = {1.0f, 1.0f, 1.0f, 0.18f};
-	char version[32];
-	char build[32];
-	char* s;
-
-	trap_Cvar_VariableStringBuffer("ioql", version, sizeof(version));
-	if (!version[0]) {
-		return;
-	}
-	trap_Cvar_VariableStringBuffer("ioql_build", build, sizeof(build));
-	s = build[0] ? va(PRODUCT_NAME " %s (%s)", version, build) : va(PRODUCT_NAME " %s", version);
-	CG_SetWidescreen(WIDESCREEN_LEFT);
-	CG_DrawText(2.0f, 478.0f, 2, 0.16f, faint, s, 0, 0, 0);
-	CG_SetWidescreen(WIDESCREEN_STRETCH);
-}
-
 static void CG_Draw2D(stereoFrame_t stereoFrame) {
 	static qboolean tutorialStarted;
 
@@ -4147,10 +4130,6 @@ static void CG_Draw2D(stereoFrame_t stereoFrame) {
 
 	if (cg.demoPlayback && cg_drawDemoHUD.integer && !cg_videoRecording.integer) {
 		CG_DrawDemoHUD();
-	}
-
-	if (cg_drawVersion.integer) {
-		CG_DrawVersion();
 	}
 
 	CG_HudEdit_Draw();
