@@ -1251,13 +1251,11 @@ static void CG_DrawLowerLeft(void) {
 }
 
 static void CG_DrawRewardIcon(float x, float y, float w, float h, qhandle_t shader) {
-	const qhandle_t animated[6] = {cgs.media.medalAssist, cgs.media.medalCapture, cgs.media.medalDefend,
-								   cgs.media.medalExcellent, cgs.media.medalGauntlet, cgs.media.medalImpressive};
 	int mode = ch_animateRewardIcons.integer;
 	int medal, frame;
 
-	for (medal = 0; mode >= 1 && mode <= 2 && medal < 6; medal++) {
-		if (shader != animated[medal] || !cgs.media.medalFrames[medal][0]) {
+	for (medal = 0; mode >= 1 && mode <= 2 && medal < (int)ARRAY_LEN(cgs.media.medalFrameIcons); medal++) {
+		if (!shader || shader != cgs.media.medalFrameIcons[medal]) {
 			continue;
 		}
 		frame = (cg.time - cg.rewardTime) / 40;

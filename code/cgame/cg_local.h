@@ -1015,7 +1015,8 @@ typedef struct {
     qhandle_t grapplingChainShader;
 
     qhandle_t balloonShader;
-    qhandle_t medalFrames[6][24];
+    qhandle_t medalFrames[16][24];
+    qhandle_t medalFrameIcons[16];
     qhandle_t chatBalloonFrames[16];
     qhandle_t keyShaders[6];
     qhandle_t connectionShader;
