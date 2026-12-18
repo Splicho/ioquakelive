@@ -408,12 +408,12 @@ short of what the path hit. Lights that have no open start point are left alone
 and counted.
 
 Measured on four busy bot demos (fixed 8 ms frames, `fixedtime`, so every run is
-the same): one in 300 impact lights and 1.2 to 2.3 percent of the frames of
-missile lights were inside a brush (another 0.1 to 1.2 percent of the missile
-frames past a wall); with clamp 0 and 1 the lights sent to the renderer have the
-same origins and radii in every frame except those lights themselves. Cost: 0.12
-to 0.3 microseconds a trace, about one trace a frame; far below the millisecond
-clock.
+the same): 1 of 1106 impact lights and 166 of 9932 frames of missile lights
+(1.7 percent) were inside a brush, and another 1 impact light and 73 missile
+frames (0.7 percent) were past a wall; with clamp 0 and 1 the lights sent to the
+renderer have the same origins and radii in every frame except those lights
+themselves. Cost: 0.16 to 0.3 microseconds a trace, about one trace a frame; far
+below the millisecond clock.
 
 Debug (`cg_lightFxDebug`, not archived): 1 prints a line per frame in which a light
 was inside a brush, behind a wall or had no open start point; 2 a line per light
