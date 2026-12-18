@@ -1,0 +1,61 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -98,5 +98,5 @@
+ }
+ struct Config {
+-    string game=home+"/Games/ioquakelive", steam=home+"/.steam/root", game_cpu="", renderer="vulkan";
++    string game=fs::canonical("/proc/self/exe").parent_path().string(), steam=home+"/.steam/root", game_cpu="", renderer="vulkan";
+     int game_nice=0, backend_nice=0;
+     string backend_cpu="", account="", account_id="", conty="";
+@@ -122,5 +122,5 @@
+             row>>std::ws;
+             if(!row.eof())throw std::runtime_error("Malformed configuration");
+-            if(k=="game")game=expand_home(v);
++            if(k=="game")continue; // Always pair this frontend with its sibling client.
+             else if(k=="steam_root")steam=expand_home(v);
+             else if(k=="conty_script")conty=expand_home(v);
+@@ -159,4 +159,6 @@
+         throw std::runtime_error("Cannot set host runtime paths");
+ }
++
++#include "bundle.hpp"
+
+ static void launch_game(const Config& c) {
+@@ -246,5 +248,5 @@
+         if(w<50||h<18){line(2,w,"  Resize to 50x18. Esc returns.",BG,FG);std::cout<<std::flush;int k=key();if(k==27||k==3||k<0)return false;continue;}
+         auto cpus=[](const string& a){return a.empty()?string("Unrestricted (inherit)"):a;};
+-        std::vector<string> rows={"Steam account name     "+(edit.account.empty()?"Not set":edit.account),"Game CPU affinity      "+cpus(edit.game_cpu),"Game niceness          "+std::to_string(edit.game_nice),"Backend CPU affinity   "+cpus(edit.backend_cpu),"Backend niceness       "+std::to_string(edit.backend_nice),"Steam root             "+display_path(edit.steam),"ioQuakeLive directory  "+display_path(edit.game),"Conty script (optional) "+(edit.conty.empty()?"None":display_path(edit.conty)),"SteamID64 (blank = auto) "+edit.account_id,"Renderer (vulkan|opengl) "+edit.renderer};
++        std::vector<string> rows={"Steam account name     "+(edit.account.empty()?"Not set":edit.account),"Game CPU affinity      "+cpus(edit.game_cpu),"Game niceness          "+std::to_string(edit.game_nice),"Backend CPU affinity   "+cpus(edit.backend_cpu),"Backend niceness       "+std::to_string(edit.backend_nice),"Steam root             "+display_path(edit.steam),"Bundled game           "+display_path(edit.game),"Conty script (optional) "+(edit.conty.empty()?"None":display_path(edit.conty)),"SteamID64 (blank = auto) "+edit.account_id,"Renderer (vulkan|opengl) "+edit.renderer};
+         for(int i=0;i<static_cast<int>(rows.size());++i)line(i+3,w,(i==sel?"> ":"  ")+rows[i],BG,FG);
+         line(h-4,w,"  Blank CPU list = inherit. Nice is absolute (-20 to 19).",BG,FG);
+@@ -262,5 +264,6 @@
+             else if(sel==8){if(auto v=edit_line("SteamID64 (blank = auto)",edit.account_id,64)){if(!v->empty()&&!ioql::parse_id(*v))throw std::runtime_error("SteamID64 must be a 17-digit individual ID or blank");edit.account_id=*v;}}
+             else if(sel==9){if(auto v=edit_line("Renderer (vulkan|opengl)",edit.renderer,32)){if(*v!="vulkan"&&*v!="opengl")throw std::runtime_error("Choose vulkan or opengl");edit.renderer=*v;}}
+-            else {auto& x=sel==5?edit.steam:edit.game;if(auto v=edit_line(sel==5?"Steam root":"ioQuakeLive directory",display_path(x))){auto path=expand_home(*v);validate_path(path,"Directory");x=path;}}
++            else if(sel==6){msg="The bundled game follows this launcher.";continue;}
++            else {auto& x=edit.steam;if(auto v=edit_line("Steam root",display_path(x))){auto path=expand_home(*v);validate_path(path,"Directory");x=path;}}
+             msg.clear();
+         }catch(const std::exception&e){msg=e.what();}}
+@@ -486,5 +489,5 @@
+     original_umask=umask(0077);signal(SIGCHLD,SIG_DFL);signal(SIGPIPE,SIG_IGN);struct sigaction sa{};sa.sa_handler=on_signal;sigemptyset(&sa.sa_mask);sigaction(SIGTERM,&sa,nullptr);sigaction(SIGINT,&sa,nullptr);sigaction(SIGHUP,&sa,nullptr);sa.sa_handler=on_resize;sigaction(SIGWINCH,&sa,nullptr);
+     string cmd=argc>1?argv[1]:"";if(argc>2)throw std::runtime_error("Too many arguments");
+-    if(cmd=="--version"||cmd=="-V"){std::cout<<"IOQL " IOQL_VERSION "\n";return 0;}
++    if(cmd=="--version"||cmd=="-V"){std::cout<<"ioQuakeLive ++ " IOQL_GAME_VERSION " / ioql-headless " IOQL_VERSION "\n";return 0;}
+     if(cmd=="--help"||cmd=="-h"){std::cout<<"IOQL " IOQL_VERSION "\nUsage: ioql [--settings|--check|--prepare|--compat-report|--version]\nFirst launch configures the saved account and scheduling. Later launches need no terminal.\n";return 0;}
+     if(!cmd.empty()&&cmd!="--settings"&&cmd!="--launch"&&cmd!="--check"&&cmd!="--prepare"&&cmd!="--compat-report")throw std::runtime_error("Unknown option; see --help");
+@@ -502,6 +505,7 @@
+     if(cmd=="--check"){
+         c.validate();configure_runtime(c);
+-        if(access(c.executable().c_str(),X_OK)!=0)throw std::runtime_error("Game executable not found: "+display_path(c.executable().string()));
+-        std::cout<<"Game executable: present\n"<<std::flush;
++        require_game(c);
++        std::cout<<"ioQuakeLive ++ " IOQL_GAME_VERSION " ("<<c.renderer<<") at "
++                 <<safe_text(display_path(c.game))<<"\nGame executable: present\n"<<std::flush;
+         auto runner=host_runner();execl(runner.c_str(),runner.c_str(),"--check",(char*)nullptr);
+         throw std::runtime_error("Cannot run dependency check: "+string(std::strerror(errno)));
+@@ -533,4 +537,5 @@
+         execl(exe.c_str(),exe.c_str(),"--launch",(char*)nullptr);_exit(127);
+     }
++    require_game(c);
+     SessionLock lock;private_dir(cache);
+     // Store launch errors even when invoked from dmenu. Normal terminal launches

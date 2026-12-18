@@ -829,6 +829,7 @@ qboolean trap_VoiceMuted(int clientNum);
 void trap_UpdateScreen(void);
 int trap_CM_LerpTag(orientation_t* tag, clipHandle_t mod, int startFrame, int endFrame, float frac, const char* tagName);
 void trap_S_StartLocalSound(sfxHandle_t sfx, int channelNum);
+void trap_S_StartLocalSoundVolume(sfxHandle_t sfx, int channelNum, float volume);
 sfxHandle_t trap_S_RegisterSound(const char* sample, qboolean compressed);
 void trap_Key_KeynumToStringBuf(int keynum, char* buf, int buflen);
 void trap_Key_GetBindingBuf(int keynum, char* buf, int buflen);
@@ -908,6 +909,7 @@ qboolean UI_StartMatch_HandleKey(int key);
 
 #define UI_SETTINGS 601
 void UI_Settings_Open(void);
+void UI_PlusPlus_Open(void);
 void UI_Settings_Paint(void);
 qboolean UI_Settings_HandleKey(int key);
 void UI_Settings_Close(void);

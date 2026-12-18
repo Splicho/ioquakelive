@@ -248,7 +248,24 @@ void trap_R_RegisterFont(const char* fontName, int pointSize, fontInfo_t* font) 
     syscall(CG_R_REGISTERFONT, fontName, pointSize, font);
 }
 
+#include "pp_hudcache.h"
+
 void trap_R_Font_DrawString(int x, int y, const char* text, int fontIndex, float scale, int limit, float* maxX, int flags) {
+    if (ppHud.recording) {
+        ppDraw_t *op = PP_DrawOp(CG_R_FONT_DRAWSTRING);
+        if (!op || !text || strlen(text) >= sizeof(op->data.label.text)) CG_PPResetHud();
+        else {
+            op->data.label.x = x;
+            op->data.label.y = y;
+            op->data.label.font = fontIndex;
+            op->data.label.scale = scale;
+            op->data.label.limit = limit;
+            op->data.label.flags = flags;
+            op->data.label.clipped = maxX != NULL;
+            op->data.label.clip = maxX ? *maxX : 0;
+            Q_strncpyz(op->data.label.text, text, sizeof(op->data.label.text));
+        }
+    }
     syscall(CG_R_FONT_DRAWSTRING, x, y, text, fontIndex, PASSFLOAT(scale), limit, maxX, flags);
 }
 
@@ -288,21 +305,25 @@ void trap_S_StartLocalSoundVolume(sfxHandle_t sfx, int channelNum, float volume)
 }
 
 void trap_R_ClearScene(void) {
+    if (ppHud.recording) CG_PPResetHud();
     syscall(CG_R_CLEARSCENE);
 }
 
 void trap_R_AddRefEntityToScene(const refEntity_t* re) {
     CG_SplitRecordEntity(re);
+    if (ppHud.recording) CG_PPResetHud();
     syscall(CG_R_ADDREFENTITYTOSCENE, re);
 }
 
 void trap_R_AddPolyToScene(qhandle_t hShader, int numVerts, const polyVert_t* verts) {
     CG_SplitRecordPolys(hShader, numVerts, verts, 1);
+    if (ppHud.recording) CG_PPResetHud();
     syscall(CG_R_ADDPOLYTOSCENE, hShader, numVerts, verts);
 }
 
 void trap_R_AddPolysToScene(qhandle_t hShader, int numVerts, const polyVert_t* verts, int num) {
     CG_SplitRecordPolys(hShader, numVerts, verts, num);
+    if (ppHud.recording) CG_PPResetHud();
     syscall(CG_R_ADDPOLYSTOSCENE, hShader, numVerts, verts, num);
 }
 
@@ -322,6 +343,7 @@ void trap_R_AddAdditiveLightToScene(const vec3_t org, float intensity, float r, 
 
 void trap_R_RenderScene(const refdef_t* fd) {
     CG_SplitStopRecording();
+    if (ppHud.recording) CG_PPResetHud();
     syscall(CG_R_RENDERSCENE, fd);
 }
 
@@ -334,10 +356,31 @@ void trap_R_ApplyBloom(void) {
 }
 
 void trap_R_SetColor(const float* rgba) {
+    if (ppHud.recording) {
+        ppDraw_t *op = PP_DrawOp(CG_R_SETCOLOR);
+        if (op) {
+            op->data.color.reset = rgba == NULL;
+            if (rgba) Vector4Copy(rgba, op->data.color.value);
+        }
+    }
     syscall(CG_R_SETCOLOR, rgba);
 }
 
 void trap_R_DrawStretchPic(float x, float y, float w, float h, float s1, float t1, float s2, float t2, qhandle_t hShader) {
+    if (ppHud.recording) {
+        ppDraw_t *op = PP_DrawOp(CG_R_DRAWSTRETCHPIC);
+        if (op) {
+            op->data.pic.x = x;
+            op->data.pic.y = y;
+            op->data.pic.w = w;
+            op->data.pic.h = h;
+            op->data.pic.s1 = s1;
+            op->data.pic.t1 = t1;
+            op->data.pic.s2 = s2;
+            op->data.pic.t2 = t2;
+            op->data.pic.shader = hShader;
+        }
+    }
     syscall(CG_R_DRAWSTRETCHPIC, PASSFLOAT(x), PASSFLOAT(y), PASSFLOAT(w), PASSFLOAT(h), PASSFLOAT(s1), PASSFLOAT(t1), PASSFLOAT(s2), PASSFLOAT(t2), hShader);
 }
 

@@ -132,6 +132,17 @@ static void CG_ClipMoveToEntities(const vec3_t start, const vec3_t mins, const v
             bmins[2] = -zd;
             bmaxs[2] = zu;
 
+            // Reject disjoint swept AABBs before allocating the temporary
+            // collision model. The extra unit covers collision epsilon.
+            if (pp_fastTrace.integer && !capsule) {
+                int axis;
+                const float *pos = cg_predictClip ? cg_clipOrigin[ent->number] : cent->lerpOrigin;
+                for (axis = 0; axis < 3; axis++) {
+                    if (MAX(start[axis], end[axis]) + (maxs ? maxs[axis] : 0) < pos[axis] + bmins[axis] - 1 ||
+                        MIN(start[axis], end[axis]) + (mins ? mins[axis] : 0) > pos[axis] + bmaxs[axis] + 1) break;
+                }
+                if (axis != 3) continue;
+            }
             cmodel = capsule ? trap_CM_TempCapsuleModel(bmins, bmaxs)
                              : trap_CM_TempBoxModel(bmins, bmaxs);
             VectorCopy(vec3_origin, angles);
@@ -262,6 +273,8 @@ static void CG_InterpolatePlayerState(qboolean grabAngles) {
     }
 }
 
+static qboolean ppTouched;
+
 static void CG_TouchItem(centity_t* cent) {
     gitem_t* item;
 
@@ -272,6 +285,7 @@ static void CG_TouchItem(centity_t* cent) {
         return;
     }
 
+    ppTouched = qtrue;
     if (cent->pickupFrame == cg.clientFrame) {
         return;
     }
@@ -373,6 +387,7 @@ static void CG_TouchTriggerPrediction(void) {
             continue;
         }
 
+        ppTouched = qtrue;
         if (ent->eType == ET_TELEPORT_TRIGGER) {
             cg.hyperspace = qtrue;
         } else if (ent->eType == ET_PUSH_TRIGGER) {
@@ -537,6 +552,27 @@ static void CG_CheckPredictionError(const playerState_t* base) {
     }
 }
 
+// Walk only unacknowledged commands. Searching all 4096 slots every render
+// would turn a larger history into a regression at low ping.
+static int CG_FirstOutstanding(int latest, int ack, int maxTime) {
+    usercmd_t cmd;
+    int i = latest;
+    while (i > 0 && i > latest - CMD_BACKUP && trap_GetUserCmd(i, &cmd)) {
+        if (cmd.serverTime <= ack || cmd.serverTime > maxTime) break;
+        --i;
+    }
+    return i + 1;
+}
+
+// Cache only committed movement. A pending command, interpolated view and
+// mover adjustment are evaluated on every render. Never reuse across a new
+// collision snapshot, teleport, or change of player state.
+static struct {
+    int cmd, time, mask, valid;
+    playerState_t base, result;
+    qboolean hyperspace;
+} ppPrediction;
+
 void CG_PredictPlayerState(void) {
     int cmdNum, current;
     qboolean checked;
@@ -547,6 +583,9 @@ void CG_PredictPlayerState(void) {
     int following;
     int stepBase;
     const playerState_t* base;
+    int first;
+    playerState_t source;
+    qboolean reuse;
 
     cg.hyperspace = qfalse;
 
@@ -629,12 +668,26 @@ void CG_PredictPlayerState(void) {
         cg.physicsTime = cg.snap->serverTime;
     }
 
+    source = cg.predictedPlayerState;
+    reuse = pp_predict.integer && !cg.thisFrameTeleport && !cg.nextFrameTeleport && !cg.hyperspace;
+    ppTouched = qfalse;
     CG_FreezeClipOrigins(current);
     cg_predictClip = qtrue;
 
     moved = qfalse;
     checked = qfalse;
-    for (cmdNum = current - CMD_BACKUP + 1; cmdNum <= current; cmdNum++) {
+    if (reuse && ppPrediction.valid && ppPrediction.cmd == current &&
+        ppPrediction.time == cg.physicsTime && ppPrediction.mask == cg_pmove.tracemask &&
+        !memcmp(&source, &ppPrediction.base, sizeof(source))) {
+        cg.predictedPlayerState = ppPrediction.result;
+        cg.hyperspace = ppPrediction.hyperspace;
+        moved = checked = qtrue;
+        first = current + 1;
+    } else {
+        first = CG_FirstOutstanding(current, source.commandTime, latestCmd.serverTime);
+        ppPrediction.valid = qfalse;
+    }
+    for (cmdNum = first; cmdNum <= current; cmdNum++) {
         trap_GetUserCmd(cmdNum, &cg_pmove.cmd);
 
         if (cg_pmove.cmd.serverTime <= cg.predictedPlayerState.commandTime) {
@@ -665,6 +718,15 @@ void CG_PredictPlayerState(void) {
 
     }
 
+    if (reuse && moved && !ppPrediction.valid && !ppTouched && !cg.hyperspace) {
+        ppPrediction.cmd = current;
+        ppPrediction.time = cg.physicsTime;
+        ppPrediction.mask = cg_pmove.tracemask;
+        ppPrediction.base = source;
+        ppPrediction.result = cg.predictedPlayerState;
+        ppPrediction.hyperspace = cg.hyperspace;
+        ppPrediction.valid = qtrue;
+    }
     if (moved && !checked && cg.predictedPlayerState.commandTime == base->commandTime) {
         CG_CheckPredictionError(base);
     }

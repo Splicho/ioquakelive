@@ -812,6 +812,7 @@ void RE_BeginRegistration( glconfig_t *glconfigOut ) {
 void R_ModelInit( void ) {
 	model_t		*mod;
 
+	R_PPResetPoses();
 	tr.numModels = 0;
 
 	mod = R_AllocModel();

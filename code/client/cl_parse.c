@@ -230,6 +230,7 @@ void CL_ParseSnapshot(msg_t* msg) {
     }
 
     cl.snap = newSnap;
+    NET_PPPortSnapshot(cl.snap.serverTime);
     cl.snap.ping = 999;
     for (i = 0; i < PACKET_BACKUP; i++) {
         packetNum = (clc.netchan.outgoingSequence - 1 - i) & PACKET_MASK;

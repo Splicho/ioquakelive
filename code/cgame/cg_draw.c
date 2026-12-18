@@ -123,8 +123,10 @@ void CG_KeyNameForCommand(const char* command, char* buf, int buflen) {
 }
 
 static int cg_hudFontDepth;
+#include "pp_hud.h"
 
 static int CG_EngineFont(int fontIndex) {
+	if (pp_font.string[0] && PP_Font() >= 0) return ppFontId;
 	if (fontIndex < 0 || fontIndex >= 3)
 		fontIndex = 0;
 	if (fontIndex == 1 && !cg_hudFontDepth)
@@ -133,9 +135,11 @@ static int CG_EngineFont(int fontIndex) {
 }
 
 void CG_PaintHudMenus(void) {
+	if (CG_PPReplayHud()) return;
 	cg_hudFontDepth++;
 	Menu_PaintAll();
 	cg_hudFontDepth--;
+	CG_PPFinishHud();
 }
 
 int CG_HudFontSuspend(void) {
@@ -627,7 +631,7 @@ static float CG_DrawSnapshot(float y) {
 #define INFO_BOX_PAD_Y 1.5f
 #define INFO_BOX_ALPHA 0.45f
 #define INFO_BOX_GAP 2.5f
-#define INFO_BOX_MAX 10
+#define INFO_BOX_MAX 16
 #define INFO_BOX_RIGHT 636.0f
 #define INFO_BOX_TOP 3.0f
 #define INFO_BOX_SPEC_TOP 44.0f
@@ -635,13 +639,13 @@ static float CG_DrawSnapshot(float y) {
 #define INFO_BOX_SPEC_CLOCK 356.0f
 
 typedef struct {
-	char text[64];
+	char text[128];
 	float width;
 } infoBox_t;
 
 static int CG_AddInfoBox(infoBox_t* boxes, int n, const char* text) {
 	static char widest;
-	char slot[64];
+	char slot[128];
 	char run[11];
 	int i, w, best;
 
@@ -755,8 +759,12 @@ static float CG_DrawInfoBoxes(float y, stereoFrame_t stereoFrame) {
 		if (s) {
 			n = CG_AddInfoBox(boxes, n, s);
 		}
+		if (cg_drawFPS.integer >= 2 && pp_frameStats.string[0]) {
+			n = CG_AddInfoBox(boxes, n, pp_frameStats.string);
+		}
 	}
 	n = CG_AddLatencyBoxes(boxes, n);
+	if ((s = CG_PPAccuracy()) != NULL) n = CG_AddInfoBox(boxes, n, s);
 	if (ch_drawSpectators.integer && cg.snap->ps.persistant[PERS_FOLLOWERS] > 0) {
 		n = CG_AddInfoBox(boxes, n, va("Spectators: %i", cg.snap->ps.persistant[PERS_FOLLOWERS]));
 	}
@@ -777,6 +785,10 @@ static float CG_DrawInfoBoxes(float y, stereoFrame_t stereoFrame) {
 	boxH = (float)CG_DrawTextLineHeight(INFO_BOX_SCALE, 0) + 2.0f * INFO_BOX_PAD_Y;
 	right = INFO_BOX_RIGHT;
 	for (i = 0; i < n; i++) {
+		if (i && right < boxes[i].width + 4) {
+			right = INFO_BOX_RIGHT;
+			top += boxH + INFO_BOX_GAP;
+		}
 		CG_FillRect(right - boxes[i].width, top, boxes[i].width, boxH, band);
 		CG_DrawText(right - boxes[i].width + INFO_BOX_PAD_X, top + (boxH + CG_DrawTextCapHeight(INFO_BOX_SCALE, 0)) * 0.5f, 0,
 		            INFO_BOX_SCALE, colorWhite, boxes[i].text, 0, 0, 0);
@@ -1498,7 +1510,8 @@ static void CG_DrawDisconnect(void) {
 		return;
 	}
 
-	cmdNum = trap_GetCurrentCmdNumber() - CMD_BACKUP + 1;
+	// Keep the disconnect warning independent of the extended command history.
+	cmdNum = trap_GetCurrentCmdNumber() - 64 + 1;
 	trap_GetUserCmd(cmdNum, &cmd);
 	if (cmd.serverTime <= cg.snap->ps.commandTime || cmd.serverTime > cg.time) {
 		return;
@@ -1908,6 +1921,7 @@ static void CG_CrosshairValues(float* v) {
 }
 
 static qboolean CG_CrosshairShown(void) {
+	if (pp_cross.string[0] && PP_Crosshair()) return qtrue;
 	if (cg_crosshairStyle.integer == CH_STYLE_CUSTOM) {
 		return cg_crosshairShape.integer > CH_SHAPE_NONE && cg_crosshairShape.integer < CH_NUM_SHAPES;
 	}
@@ -2043,6 +2057,22 @@ static void CG_DrawCrosshair(void) {
 	int n = cg_drawCrosshair.integer;
 
 	if (cg.renderingThirdPerson) {
+		return;
+	}
+	if (pp_cross.string[0] && PP_Crosshair()) {
+		if (pp_crossOwn.integer) {
+			VectorScale(colorWhite, cg_crosshairBrightness.value, color);
+			color[3] = 1.0f;
+		} else {
+			CG_CrosshairBaseColor(color);
+		}
+		scale = cgs.glconfig.vidWidth / 640.0f;
+		w = pp_crossSize.value * scale;
+		x = cg.refdef.x + 0.5f * (cg.refdef.width - w) + cg_crosshairX.integer * scale;
+		y = cg.refdef.y + 0.5f * (cg.refdef.height - w) + cg_crosshairY.integer * scale;
+		trap_R_SetColor(color);
+		trap_R_DrawStretchPic(x, y, w, w, 0, 0, 1, 1, ppCrossShader);
+		trap_R_SetColor(NULL);
 		return;
 	}
 	if (cg_crosshairStyle.integer == CH_STYLE_CUSTOM) {
@@ -2247,6 +2277,7 @@ static float CG_CrosshairNameFade(void) {
 }
 
 static void CG_DrawCrosshairNames(void) {
+	if (CG_PPHideName()) return;
 	vec4_t animated;
 	float* color;
 	char* name;

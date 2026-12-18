@@ -131,6 +131,7 @@ cvar_t	*r_ext_alpha_to_coverage;
 
 cvar_t	*r_drawBuffer;
 cvar_t	*r_lightmap;
+cvar_t	*ppSimd;
 cvar_t	*r_vertexLight;
 cvar_t	*r_shadows;
 cvar_t	*r_flares;
@@ -1350,6 +1351,7 @@ static void R_Register( void )
 
 	r_simpleMipMaps = ri.Cvar_Get( "r_simpleMipMaps", "1", CVAR_ARCHIVE | CVAR_LATCH | CVAR_USERSAVE );
 	ri.Cvar_SetDescription( r_simpleMipMaps, "Whether or not to use a simple mipmapping algorithm or a more correct one:\n 0: off (proper linear filter)\n 1: on (for slower machines)" );
+	ppSimd = ri.Cvar_Get( "pp_simd", "0", CVAR_ARCHIVE );
 	r_vertexLight = ri.Cvar_Get( "r_vertexLight", "0", CVAR_ARCHIVE | CVAR_LATCH | CVAR_REPLICATE | CVAR_USERSAVE );
 	ri.Cvar_SetDescription( r_vertexLight, "Set to 1 to use vertex light instead of lightmaps, collapse all multi-stage shaders into single-stage ones, might cause rendering artifacts." );
 

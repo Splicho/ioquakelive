@@ -422,8 +422,7 @@ void UI_Home_Go(int nav) {
             Menus_ActivateByName("matches");
             break;
         case HM_NAV_SETTINGS:
-            Menus_CloseAll();
-            Menus_ActivateByName("settings");
+            _UI_SetActiveMenu(UIMENU_MAIN_OPTIONS);
             break;
         case HM_NAV_QUIT:
             trap_Cmd_ExecuteText(EXEC_APPEND, "quit\n");
@@ -438,6 +437,18 @@ qboolean UI_Home_InMatch(void) {
 
     trap_GetClientState(&cs);
     return cs.connState == CA_ACTIVE;
+}
+
+qboolean UI_Home_DismissPopup(void) {
+    if (hfc.open) {
+        hfc.open = qfalse;
+        return qtrue;
+    }
+    if (hfOpen >= 0) {
+        hfOpen = -1;
+        return qtrue;
+    }
+    return qfalse;
 }
 
 qboolean UI_Home_NavClick(void) {

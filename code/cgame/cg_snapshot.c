@@ -263,6 +263,7 @@ static snapshot_t* CG_ReadNextSnapshot(void) {
         }
 
         if (r) {
+            CG_PPSnapshot(dest);
             CG_AddLagometerSnapshotInfo(dest);
             return dest;
         }

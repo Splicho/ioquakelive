@@ -658,6 +658,10 @@ intptr_t CL_UISystemCalls(intptr_t* args) {
         case UI_S_REGISTERSOUND:
             return S_RegisterSound(VMA(1), args[2]);
 
+        case UI_S_STARTLOCALSOUNDVOLUME:
+            S_StartLocalSoundVolume(args[1], args[2], VMF(3));
+            return 0;
+
         case UI_S_STARTLOCALSOUND:
             S_StartLocalSound(args[1], args[2]);
             return 0;

@@ -92,6 +92,7 @@ cvar_t* com_workers;
 static void Com_JobTest_f(void);
 cvar_t* com_preciseFrameTiming;
 static int64_t com_frameTargetUs;
+#include "pp_frame.h"
 static void Com_FrameTimes_f(void);
 cvar_t* cl_allowConsoleChat;
 cvar_t* com_allowConsole;
@@ -2098,7 +2099,7 @@ void Com_Init(char* commandLine) {
 #ifdef __EMSCRIPTEN__
     com_maxfps = Cvar_Get("com_maxfps", "0", CVAR_ARCHIVE);
 #else
-    com_maxfps = Cvar_GetRange("com_maxfps", "250", "0", "1000", CVAR_ARCHIVE | CVAR_USERSAVE);
+    com_maxfps = Cvar_GetRange("com_maxfps", "250", "0", "8000", CVAR_ARCHIVE | CVAR_USERSAVE);
 #endif
     com_blood = Cvar_Get("com_blood", "1", CVAR_ARCHIVE);
 
@@ -2139,6 +2140,7 @@ void Com_Init(char* commandLine) {
     Cvar_Get("r_maskMinidriver", "0", CVAR_LATCH);
     com_workers = Cvar_Get("com_workers", "-1", CVAR_ARCHIVE | CVAR_LATCH);
     com_preciseFrameTiming = Cvar_Get("com_preciseFrameTiming", "1", CVAR_ARCHIVE);
+    PP_Init();
 
     Com_JobsInit();
     Cvar_Get("com_errorMessage", "", CVAR_ROM | CVAR_NORESTART);
@@ -2652,12 +2654,34 @@ static void Com_IdleExit(void) {
 void Com_Frame(void) {
     static int serviceTime;
     int serviceNow = Sys_Milliseconds();
+    qboolean live = !com_dedicated->integer && !com_minimized->integer && !com_unfocused->integer &&
+                    !com_uncappedFrames && !com_timedemo->integer && CL_PacingAllowed();
+    qboolean defer = live && ppDefer->integer;
+    int fps = com_maxfps->integer;
+    int mode = live ? PP_ResolveMode(ppPacing->integer, fps) : PP_STOCK;
+    // Cgame owns cg_drawFPS and may re-register it after a VM restart.
+    int drawFPS = live ? Cvar_VariableIntegerValue("cg_drawFPS") : 0;
+    int stats = live && (ppProfile->integer || drawFPS >= 2);
+    int64_t due;
+    if (pp.measured != stats || (stats && (pp.cap != fps || (fps && ppClock.mode != mode)))) {
+        Cvar_Set("pp_frameStats", "");
+        memset(&pp, 0, sizeof(pp));
+        memset(&ppHistory, 0, sizeof(ppHistory));
+        pp.cap = fps;
+    } else if (drawFPS != pp.drawFPS && pp.text[0]) {
+        // Keep the rolling sample window when only its presentation changes.
+        Cvar_Set("pp_frameStats", "");
+        pp.text[0] = 0;
+    }
+    pp.drawFPS = drawFPS;
+    pp.active = pp.ready = 0;
+    pp.measured = stats;
 
     com_serviceFrame = (qboolean)(com_dedicated->integer || serviceNow - serviceTime >= COM_SERVICE_MSEC ||
                                   serviceNow < serviceTime);
     if (com_serviceFrame) {
         serviceTime = serviceNow;
-        Steam_Frame();
+        if (!defer) Steam_Frame();
         Com_IdleExit();
         SV_VoiceFrame();
         ZMQ_Frame();
@@ -2730,7 +2754,16 @@ void Com_Frame(void) {
     } else
         minMsec = 1;
 
-    if (com_preciseFrameTiming->integer && capUs > 1000) {
+    due = PP_Begin(&ppClock, Sys_Microseconds(), fps, mode);
+    if (ppClock.fps) {
+        // CL_SubMsecFrames excludes recordings and demos. A repeated tick
+        // still updates input/view, but must not advance the simulation.
+        com_subMsec = qtrue;
+        bias = 0;
+        com_frameTargetUs = 0;
+        if (com_sv_running->integer) SV_SendQueuedPackets();
+        PP_Wait(due, 1);
+    } else if (com_preciseFrameTiming->integer && capUs > 1000) {
         int64_t nowUs = Sys_Microseconds();
 
         if (!com_frameTargetUs || nowUs - com_frameTargetUs > 250000 ||
@@ -2792,6 +2825,10 @@ void Com_Frame(void) {
         CL_LowLatencyWait();
         CL_DemoWindowWait();
     }
+    if (ppClock.fps || stats) {
+        pp.active = 1;
+        pp.start = ppClock.start = Sys_Microseconds();
+    }
 
     IN_Frame();
 
@@ -2838,6 +2875,8 @@ void Com_Frame(void) {
     }
 
     NET_FlushPacketQueue();
+    PP_End();
+    if (com_serviceFrame && defer) Steam_Frame();
 
     if (com_speeds->integer) {
         int all, sv, ev, cl;

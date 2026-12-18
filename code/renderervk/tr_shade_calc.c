@@ -813,6 +813,8 @@ void RB_CalcEnvironmentTexCoordsFP( float *st, int screenMap ) {
 	}
 }
 
+#include "../renderercommon/pp_shading.h"
+
 void RB_CalcEnvironmentTexCoords( float *st )
 {
 	int			i;
@@ -820,10 +822,18 @@ void RB_CalcEnvironmentTexCoords( float *st )
 	vec3_t		viewer, reflected;
 	float		d;
 
-	v = tess.xyz[0];
-	normal = tess.normal[0];
+	i = 0;
+#ifdef PP_SHADING_SSE2
+	if ( ppSimd->integer && tess.numVertexes >= 4 ) {
+		i = RB_PPEnvironment( st );
+		st += i * 2;
+	}
+#endif
+	if ( i == tess.numVertexes ) return;
+	v = tess.xyz[i];
+	normal = tess.normal[i];
 
-	for (i = 0 ; i < tess.numVertexes ; i++, v += 4, normal += 4, st += 2 ) 
+	for ( ; i < tess.numVertexes ; i++, v += 4, normal += 4, st += 2 )
 	{
 		VectorSubtract (backEnd.or.viewOrigin, v, viewer);
 		VectorNormalizeFast (viewer);
@@ -972,7 +982,7 @@ void RB_CalcSpecularAlpha( unsigned char *alphas ) {
 	}
 }
 
-static void RB_CalcDiffuseColor_scalar( unsigned char *colors )
+static void RB_CalcDiffuseColor_scalar( unsigned char *colors, int first )
 {
 	int				i, j;
 	float			*normal;
@@ -989,10 +999,10 @@ static void RB_CalcDiffuseColor_scalar( unsigned char *colors )
 	VectorCopy( ent->directedLight, directedLight );
 	VectorCopy( ent->lightDir, lightDir );
 
-	normal = tess.normal[0];
+	normal = tess.normal[first];
 
 	numVertexes = tess.numVertexes;
-	for (i = 0 ; i < numVertexes ; i++, normal += 4) {
+	for (i = first ; i < numVertexes ; i++, normal += 4) {
 		incoming = DotProduct (normal, lightDir);
 		if ( incoming <= 0 ) {
 			*(int *)&colors[i*4] = ambientLightInt;
@@ -1022,5 +1032,11 @@ static void RB_CalcDiffuseColor_scalar( unsigned char *colors )
 
 void RB_CalcDiffuseColor( unsigned char *colors )
 {
-	RB_CalcDiffuseColor_scalar( colors );
+	int first = 0;
+#ifdef PP_SHADING_SSE2
+	if ( ppSimd->integer && tess.numVertexes >= 4 )
+		first = RB_PPDiffuse( colors );
+#endif
+	if ( first < tess.numVertexes )
+		RB_CalcDiffuseColor_scalar( colors, first );
 }

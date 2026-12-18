@@ -3367,7 +3367,8 @@ static void HE_BuildOpts(void) {
                                cv->widget == ST_PALETTE || cv->widget == ST_CROSSHAIR)) {
                 continue;
             }
-            if ((cv->tab != ST_TAB_HUD && Q_stricmp(cv->cvar, "cg_drawgun")) || !Q_stricmp(cv->cvar, "cg_hudfiles")) {
+            if ((cv->tab != ST_TAB_HUD && Q_stricmp(cv->cvar, "cg_drawgun")) || !Q_stricmp(cv->cvar, "cg_hudfiles") ||
+                !Q_stricmp(cv->cvar, "pp_font")) {
                 continue;
             }
             if (HE_OptGroupOf(cv) != g) {

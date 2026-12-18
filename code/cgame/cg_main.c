@@ -20,6 +20,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 #include "cg_local.h"
+#include "../game/bg_hitbeep.h"
 #include "cg_fx_compat.h"
 
 #include "../ui/ui_shared.h"
@@ -165,6 +166,7 @@ vmCvar_t cg_railTrailTime;
 vmCvar_t cg_centertime;
 vmCvar_t cg_swingSpeed;
 vmCvar_t cg_shadows;
+vmCvar_t pp_frameStats;
 vmCvar_t cg_drawFPS;
 vmCvar_t cg_drawSnapshot;
 vmCvar_t cg_draw3dIcons;
@@ -629,7 +631,18 @@ typedef struct {
     char* maxString;
 } cvarTable_t;
 
+#define PP_RANGE(name, value, low, high) vmCvar_t pp_##name;
+#define PP_STRING(name, value) vmCvar_t pp_##name;
+#include "pp_cvars.h"
+#undef PP_RANGE
+#undef PP_STRING
+
 static cvarTable_t cvarTable[] = {
+#define PP_RANGE(name, value, low, high) {&pp_##name, "pp_" #name, #value, CVAR_ARCHIVE | CVAR_CG_RANGE, #low, #high},
+#define PP_STRING(name, value) {&pp_##name, "pp_" #name, value, CVAR_ARCHIVE},
+#include "pp_cvars.h"
+#undef PP_RANGE
+#undef PP_STRING
     {&cg_autoswitch, "cg_autoswitch", "0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
     {&cg_drawGun, "cg_drawGun", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "3"},
     {&cg_gunSkin, "cg_gunSkin", "0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
@@ -687,7 +700,8 @@ static cvarTable_t cvarTable[] = {
     {&cg_gibFloatingOriginOffsetZ, "cg_gibFloatingOriginOffsetZ", "0", CVAR_ARCHIVE},
     {&cg_draw2D, "cg_draw2D", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
     {&cg_drawStatus, "cg_drawStatus", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
-    {&cg_drawFPS, "cg_drawFPS", "0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
+    {&pp_frameStats, "pp_frameStats", "", CVAR_ROM},
+    {&cg_drawFPS, "cg_drawFPS", "0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "4"},
     {&cg_drawSnapshot, "cg_drawSnapshot", "0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "2"},
     {&cg_draw3dIcons, "cg_draw3dIcons", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
     {&cg_drawIcons, "cg_drawIcons", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
@@ -827,7 +841,7 @@ static cvarTable_t cvarTable[] = {
     {&cg_flagStyle, "cg_flagStyle", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "1", "2"},
     {&cg_forceEnemyModel, "cg_forceEnemyModel", "", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
     {&cg_forceTeamModel, "cg_forceTeamModel", "", CVAR_USERSAVE | CVAR_REPLICATE | CVAR_ARCHIVE},
-    {&cg_hitBeep, "cg_hitBeep", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "10"},
+    {&cg_hitBeep, "cg_hitBeep", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", XSTRING(BG_PP_HIT_LAST)},
     {&cg_damageSound, "cg_damageSound", "0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_ARCHIVE, "0", "1"},
     {&cg_stackHitSounds, "cg_stackHitSounds", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_ARCHIVE, "0", "1"},
     {&cg_stackHitSoundsTimeout, "cg_stackHitSoundsTimeout", "500", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_ARCHIVE, "0",
@@ -845,7 +859,7 @@ static cvarTable_t cvarTable[] = {
     {&cg_lowAmmoWarningSound, "cg_lowAmmoWarningSound", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "2"},
     {&cg_muzzleFlash, "cg_muzzleFlash", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
     {&cg_obituaryRowSize, "cg_obituaryRowSize", "5", CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "5"},
-    {&cg_playerLean, "cg_playerLean", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_ARCHIVE, "0", "1"},
+    {&cg_playerLean, "cg_playerLean", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_ARCHIVE, "0", "3"},
     {&cg_plasmaStyle, "cg_plasmaStyle", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "1", "2"},
     {&cg_railStyle, "cg_railStyle", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "1", "2"},
     {&ch_animateRewardIcons, "ch_animateRewardIcons", "1", CVAR_ARCHIVE},
@@ -903,7 +917,7 @@ static cvarTable_t cvarTable[] = {
     {&cg_teamChatBeep, "cg_teamChatBeep", "0", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
     {&cg_gametype, "cg_gametype", "0", CVAR_ROM},
     {&cg_svFps, "sv_fps", "40", CVAR_ROM},
-    {&cg_comMaxfps, "com_maxfps", "250", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1000"},
+    {&cg_comMaxfps, "com_maxfps", "250", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "8000"},
 
     {&cg_announcerLastStandingVO, "cg_announcerLastStandingVO", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
     {&cg_announcerLeadsVO, "cg_announcerLeadsVO", "1", CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE, "0", "1"},
@@ -1677,26 +1691,12 @@ static void CG_RegisterSounds(void) {
     cgs.media.talkSound = trap_S_RegisterSound("sound/player/talk.ogg", qfalse);
     cgs.media.landSound = trap_S_RegisterSound("sound/player/land1.ogg", qfalse);
 
-    cgs.media.hitSounds[0] = trap_S_RegisterSound("sound/feedback/hit0.ogg", qfalse);
-    cgs.media.hitSounds[1] = trap_S_RegisterSound("sound/feedback/hit1.ogg", qfalse);
-    cgs.media.hitSounds[2] = trap_S_RegisterSound("sound/feedback/hit2.ogg", qfalse);
-    cgs.media.hitSounds[3] = trap_S_RegisterSound("sound/feedback/hit3.ogg", qfalse);
     {
-        /* OSP hit beeps, picked by the damage of the hit: classic, QC and the QC damage set */
-        static const char* const ospHitSets[3][4] = {
-            {"sound/feedback/hit25.wav", "sound/feedback/hit50.wav", "sound/feedback/hit75.wav",
-             "sound/feedback/hit100.wav"},
-            {"sound/feedback/hit25QC.wav", "sound/feedback/hit50QC.wav", "sound/feedback/hit75QC.wav",
-             "sound/feedback/hit100QC.wav"},
-            {"sound/feedback/damage_qc25.wav", "sound/feedback/damage_qc50.wav",
-             "sound/feedback/damage_qc75.wav", "sound/feedback/damage_qc100.wav"},
-        };
         int s, d;
-
-        for (s = 0; s < 3; s++) {
-            for (d = 0; d < 4; d++) {
-                cgs.media.ospHitSounds[s][d] = trap_S_RegisterSound(ospHitSets[s][d], qfalse);
-            }
+        for (d = 0; d < 4; ++d) {
+            cgs.media.hitSounds[d] = trap_S_RegisterSound(BG_HitBeepFile(0, d), qfalse);
+            for (s = 0; s < 3; ++s)
+                cgs.media.ospHitSounds[s][d] = trap_S_RegisterSound(BG_HitBeepFile(s + 1, d), qfalse);
         }
         /* the damage_qc set doubles as the damage taken sound */
         for (d = 0; d < 4; d++) {
@@ -1985,6 +1985,7 @@ static void CG_RegisterGraphics(void) {
     cgs.media.fragIconShader = trap_R_RegisterShader("icons/icon_frag");
 
     cgs.media.quadShader = trap_R_RegisterShader("powerups/quad");
+    CG_PPRegisterVisuals();
     for (i = 0; i < ARRAY_LEN(cgs.media.enemyOutlineShader); i++) {
         cgs.media.enemyOutlineShader[i] = trap_R_RegisterShader(va("ioqlOutline%i", i));
     }
@@ -3553,6 +3554,9 @@ void CG_Init(int serverMessageNum, int serverCommandSequence, int clientNum) {
 
     CG_RegisterCvars();
     CG_InitColorWheel();
+    CG_PPResetHits();
+    CG_PPResetHud();
+    CG_PPResetMedia();
 
     trap_Cvar_Set("ui_mainmenu", "0");
     trap_Cvar_Set("ui_intermission", "0");

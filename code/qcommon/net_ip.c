@@ -789,6 +789,8 @@ SOCKET NET_IPSocket(char* net_interface, int port, int* err) {
     return newsocket;
 }
 
+#include "pp_port.h"
+
 SOCKET NET_IP6Socket(char* net_interface, int port, struct sockaddr_in6* bindto, int* err) {
     SOCKET newsocket;
     struct sockaddr_in6 address;
@@ -1324,6 +1326,7 @@ void NET_Config(qboolean enableNetworking) {
     }
 
     if (stop) {
+        NET_PPPortReset();
         if (ip_socket != INVALID_SOCKET) {
             closesocket(ip_socket);
             ip_socket = INVALID_SOCKET;

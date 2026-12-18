@@ -20,6 +20,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 #include "cg_local.h"
+#include "../game/bg_hitbeep.h"
 
 void CG_CheckAmmo(void) {
     int weapon = cg.snap->ps.weapon;
@@ -193,6 +194,32 @@ void CG_Respawn(void) {
 
 extern char* eventnames[];
 
+static int cg_ospKillHitTime;
+static int cg_ospStackedDamage;
+static int cg_ospLastHitTime;
+
+// Advance the pitch stack only for a sound we actually dispatch. A predicted
+// hit and its later server confirmation share a single trip through here.
+static sfxHandle_t CG_BuiltinHitBeep(int style, int tier, int damage) {
+    bgHitBeep_t sound;
+    if (style >= 4 && style <= 9) {
+        unsigned int dt = (unsigned int)cg.time - (unsigned int)cg_ospLastHitTime;
+        // Stacking cannot change the pitch past 76 points.
+        if (cg_stackHitSounds.integer && dt < (unsigned int)cg_stackHitSoundsTimeout.integer)
+            cg_ospStackedDamage = MIN(76, cg_ospStackedDamage + MIN(damage, 76));
+        else
+            cg_ospStackedDamage = MIN(damage, 76);
+        cg_ospLastHitTime = cg.time;
+        damage = cg_ospStackedDamage;
+    }
+    sound = BG_HitBeep(style, tier, damage);
+    if (sound.bank < 0) return 0;
+    if (!sound.bank) return cgs.media.hitSounds[sound.pitch];
+    return cgs.media.ospHitSounds[sound.bank - 1][sound.pitch];
+}
+
+#include "pp_hits.h"
+
 void CG_CheckPlayerstateEvents(playerState_t* ps, playerState_t* ops) {
     int i;
     int event;
@@ -215,6 +242,7 @@ void CG_CheckPlayerstateEvents(playerState_t* ps, playerState_t* ops) {
             cent->currentState.event = event;
             cent->currentState.eventParm = ps->eventParms[i & (MAX_PS_EVENTS - 1)];
             if (!CG_EventIsStale()) {
+                if ((event & ~EV_EVENT_BITS) == EV_FIRE_WEAPON) PP_Shot(ps, i);
                 CG_EntityEvent(cent, cent->lerpOrigin);
             }
 
@@ -257,45 +285,28 @@ void CG_PushReward(sfxHandle_t sfx, qhandle_t shader, int rewardCount) {
     }
 }
 
-static int cg_ospKillHitTime;
-static int cg_ospStackedDamage;
-static int cg_ospLastHitTime;
-
-static sfxHandle_t CG_HitBeepSound(const playerState_t* ps) {
-    int tier = ps->generic1 >> 6;
-
-    if (cg_hitBeep.integer == 1) {
-        return cgs.media.hitSounds[1];
-    }
-    if (cg_hitBeep.integer == 3) {
-        tier = 3 - tier;
-    }
-    switch (tier) {
-        case 1:
-            return cgs.media.hitSounds[1];
-        case 2:
-            return cgs.media.hitSounds[2];
-        case 3:
-            return cgs.media.hitSounds[3];
-        default:
-            return cgs.media.hitSounds[0];
-    }
-}
-
 static void CG_CheckHitSounds(const playerState_t* ps, const playerState_t* ops) {
     if (ps->persistant[PERS_HITS] > ops->persistant[PERS_HITS]) {
-        if (cg_killBeep.integer >= 1 &&
-            ps->persistant[PERS_ATTACKEE_ARMOR] > ops->persistant[PERS_ATTACKEE_ARMOR]) {
+        qboolean kill = cg_killBeep.integer >= 1 &&
+                        ps->persistant[PERS_ATTACKEE_ARMOR] > ops->persistant[PERS_ATTACKEE_ARMOR];
+        qboolean handled = PP_Confirmed(ps, ps->persistant[PERS_HITS] - ops->persistant[PERS_HITS], kill);
+        if (kill) {
             cg_ospKillHitTime = cg.time;
             trap_S_StartLocalSoundVolume(cgs.media.killBeepSounds[cg_killBeep.integer - 1],
                                          CHAN_LOCAL_SOUND, s_killBeepVolume.value);
+        } else if (handled) {
+            return;
+        } else if (cg_hitBeep.integer >= BG_HIT_FIRST) {
+            // Single-sample styles also work with Game timing and in demos.
+            int tier = (ps->generic1 >> 6) & 3;
+            PP_Beep(tier, PP_ConfirmedDamage(cg.snap, tier));
         } else if (cg_hitBeep.integer == 10) {
             /* QC-2 at one pitch: always the base damage_qc sound */
             trap_S_StartLocalSound(cgs.media.ospHitSounds[2][0], CHAN_LOCAL_SOUND);
         } else if (cg_hitBeep.integer >= 4) {
             /* the OSP and QC modes play from the damage event, which knows the damage of the hit */
         } else if (cg_hitBeep.integer) {
-            trap_S_StartLocalSound(CG_HitBeepSound(ps), CHAN_LOCAL_SOUND);
+            trap_S_StartLocalSound(CG_BuiltinHitBeep(cg_hitBeep.integer, (ps->generic1 >> 6) & 3, 0), CHAN_LOCAL_SOUND);
         }
     } else if (ps->persistant[PERS_HITS] < ops->persistant[PERS_HITS] && cg_hitBeep.integer) {
         trap_S_StartLocalSound(cgs.media.hitTeamSound, CHAN_LOCAL_SOUND);
@@ -311,41 +322,11 @@ static void CG_CheckHitSounds(const playerState_t* ps, const playerState_t* ops)
     cg_stackHitSoundsTimeout, so the sound climbs while you keep hitting.
 */
 void CG_OSP_HitBeepDamage(int damage) {
-    int set, bracket, deltaTime;
+    if (pp_hitMode.integer && !cg.demoPlayback) return;
     sfxHandle_t sfx;
-
-    if (cg_hitBeep.integer < 4 || cg_hitBeep.integer > 9 || damage <= 0) {
-        return;
-    }
-    if (cg.time == cg_ospKillHitTime) {
-        return; /* the kill beep already covered this hit */
-    }
-
-    deltaTime = cg.time - cg_ospLastHitTime;
-    if (cg_stackHitSounds.integer && deltaTime >= 0 && deltaTime < cg_stackHitSoundsTimeout.integer) {
-        cg_ospStackedDamage += damage;
-    } else {
-        cg_ospStackedDamage = damage;
-    }
-    cg_ospLastHitTime = cg.time;
-    damage = cg_ospStackedDamage;
-
-    set = (cg_hitBeep.integer >= 8) ? 2 : (cg_hitBeep.integer >= 6) ? 1 : 0;
-    if (damage > 75) {
-        bracket = 3;
-    } else if (damage > 50) {
-        bracket = 2;
-    } else if (damage > 25) {
-        bracket = 1;
-    } else {
-        bracket = 0;
-    }
-    if (cg_hitBeep.integer & 1) {
-        /* odd modes raise the pitch with damage, like OSP's cg_hitSounds 2 */
-        bracket = 3 - bracket;
-    }
-
-    sfx = cgs.media.ospHitSounds[set][bracket];
+    if (cg_hitBeep.integer < 4 || cg_hitBeep.integer > 9 || damage <= 0 ||
+        cg.time == cg_ospKillHitTime) return;
+    sfx = CG_BuiltinHitBeep(cg_hitBeep.integer, 0, damage);
     if (sfx) {
         trap_S_StartLocalSound(sfx, CHAN_LOCAL_SOUND);
     }
@@ -355,7 +336,7 @@ void CG_OSP_HitBeepDamage(int damage) {
 static void CG_OSP_DamageTakenSound(int damage) {
     int bracket;
 
-    if (!cg_damageSound.integer || damage < 3) {
+    if (pp_muteHurt.integer || !cg_damageSound.integer || damage < 3) {
         return;
     }
     bracket = (damage <= 25) ? 0 : (damage <= 50) ? 1 : (damage <= 75) ? 2 : 3;
@@ -533,6 +514,9 @@ void CG_TransitionPlayerState(playerState_t* ps, playerState_t* ops) {
     CG_CheckAmmo();
 
     CG_CheckPlayerstateEvents(ps, ops);
+    if ((ps->pm_type == PM_DEAD && ops->pm_type != PM_DEAD) ||
+        ps->persistant[PERS_ATTACKEE_ARMOR] > ops->persistant[PERS_ATTACKEE_ARMOR])
+        PP_EndFight();
 
     if (ps->viewheight != ops->viewheight) {
         cg.duckChange = ps->viewheight - ops->viewheight;

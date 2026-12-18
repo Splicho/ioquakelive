@@ -157,6 +157,9 @@ qboolean NET_GetLoopPacket(netsrc_t sock, netadr_t* net_from, msg_t* net_message
 void NET_JoinMulticast6(void);
 void NET_LeaveMulticast6(void);
 void NET_Sleep(int msec);
+void NET_PPPortFrame(netadr_t peer, int mode);
+void NET_PPPortSnapshot(int serverTime);
+void NET_PPPortReset(void);
 
 #define MAX_MSGLEN 32768
 
@@ -694,6 +697,9 @@ void Com_TouchMemory(void);
 
 void Com_Init(char* commandLine);
 void Com_Frame(void);
+void Com_PresentGate(void);
+qboolean Com_PacingActive(void);
+qboolean CL_PacingAllowed(void);
 void Com_Shutdown(void);
 
 void CL_InitKeyCommands(void);

@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 #include "snd_local.h"
 #include "snd_codec.h"
+#include "pp_hitgain.h"
 
 #define DEF_COMSOUNDMEGS "16"
 
@@ -88,6 +89,9 @@ static int ResampleSfx(sfx_t* sfx, int channels, int inrate, int inwidth, int sa
     int sample, samplefrac, fracstep;
     int part;
     sndBuffer* chunk;
+
+    if (channels == 1 && inwidth == 2 && !Q_stricmpn(sfx->soundName, "pp/sounds/", 10))
+        PP_LevelHitBeep((short *)data, samples, inrate);
 
     stepscale = (float)inrate / dma.speed;
 

@@ -20,6 +20,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 #include "cg_local.h"
+#include "pp_visuals.h"
 
 markPoly_t cg_activeMarkPolys;
 markPoly_t* cg_freeMarkPolys;
@@ -78,12 +79,10 @@ markPoly_t* CG_AllocMark(void) {
 #define MAX_MARK_FRAGMENTS 128
 #define MAX_MARK_POINTS 384
 
-void CG_ImpactMark(qhandle_t markShader, const vec3_t origin, const vec3_t dir, float orientation, float red, float green, float blue, float alpha, qboolean alphaFade, float radius, qboolean temporary) {
-    CG_ImpactMarkEx(markShader, origin, dir, orientation, red, green, blue, alpha, alphaFade, radius, temporary, 0);
-}
-
-/* markFlags: MARKF_OPAQUE (only when r_markCaps has it), see tr_types.h */
-void CG_ImpactMarkEx(qhandle_t markShader, const vec3_t origin, const vec3_t dir, float orientation, float red, float green, float blue, float alpha, qboolean alphaFade, float radius, qboolean temporary, int markFlags) {
+static void CG_ProjectMark(qhandle_t markShader, const vec3_t origin, const vec3_t dir,
+                           float orientation, float red, float green, float blue, float alpha,
+                           qboolean alphaFade, float radius, qboolean temporary, int markFlags, ppDecal_t *cache) {
+    int cachedVerts = 0;
     vec3_t axis[3];
     float texCoordScale;
     vec3_t originalPoints[4];
@@ -146,6 +145,18 @@ void CG_ImpactMarkEx(qhandle_t markShader, const vec3_t origin, const vec3_t dir
         }
 
         if (temporary) {
+            if (cache) {
+                int n = mf->numPoints;
+                if (n < 3 || cache->count >= (int)ARRAY_LEN(cache->sizes) ||
+                    n + cachedVerts > (int)ARRAY_LEN(cache->verts)) {
+                    cache->count = 0;
+                    cache = NULL;
+                } else {
+                    cache->sizes[cache->count++] = (byte)n;
+                    memcpy(cache->verts + cachedVerts, verts, n * sizeof(*verts));
+                    cachedVerts += n;
+                }
+            }
             trap_R_AddPolyToScene(markShader, mf->numPoints, verts);
             continue;
         }
@@ -162,6 +173,27 @@ void CG_ImpactMarkEx(qhandle_t markShader, const vec3_t origin, const vec3_t dir
         memcpy(mark->verts, verts, mf->numPoints * sizeof(verts[0]));
         markTotal++;
     }
+}
+
+void CG_ImpactMark(qhandle_t shader, const vec3_t origin, const vec3_t dir, float orientation,
+                   float red, float green, float blue, float alpha, qboolean alphaFade,
+                   float radius, qboolean temporary) {
+    CG_ProjectMark(shader, origin, dir, orientation, red, green, blue, alpha,
+                   alphaFade, radius, temporary, 0, NULL);
+}
+
+/* markFlags: MARKF_OPAQUE (only when r_markCaps has it), see tr_types.h */
+void CG_ImpactMarkEx(qhandle_t shader, const vec3_t origin, const vec3_t dir, float orientation,
+                     float red, float green, float blue, float alpha, qboolean alphaFade,
+                     float radius, qboolean temporary, int markFlags) {
+    CG_ProjectMark(shader, origin, dir, orientation, red, green, blue, alpha,
+                   alphaFade, radius, temporary, markFlags, NULL);
+}
+
+void CG_PPShadowMark(const vec3_t origin, const vec3_t normal, float yaw, float fade, ppDecal_t *cache) {
+    if (cache) cache->count = 0;
+    CG_ProjectMark(cgs.media.shadowMarkShader, origin, normal, yaw, fade, fade, fade, 1,
+                   qfalse, 24, qtrue, 0, cache);
 }
 
 #define MARK_FADE_TIME 1000

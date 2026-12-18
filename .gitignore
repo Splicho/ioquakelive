@@ -66,3 +66,4 @@ profile
 *.pk3
 misc/msvc/.vs/
 misc/msvc/.res
+/pp-linux/

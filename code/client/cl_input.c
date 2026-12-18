@@ -21,6 +21,21 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 #include "client.h"
 
+static cvar_t *ppTaps;
+static signed char ppForward, ppRight, ppUp;
+
+static usercmd_t cl_pendingCmd;
+static qboolean cl_pendingValid;
+static int cl_pendingButtons;
+static int cl_cmdCredit;
+static int cl_cmdRealtime;
+
+void CL_ResetPendingInput(void) {
+    cl_pendingValid = qfalse;
+    cl_pendingButtons = cl_cmdCredit = cl_cmdRealtime = 0;
+    ppForward = ppRight = ppUp = 0;
+}
+
 unsigned frame_msec;
 int old_com_frameTime;
 
@@ -152,6 +167,8 @@ float CL_KeyState(kbutton_t* key) {
 
     msec = key->msec;
     key->msec = 0;
+    if (ppTaps->integer && key->wasPressed && !key->active && !msec) msec = 1;
+    key->wasPressed = qfalse;
 
     if (key->active) {
         if (!key->downtime) {
@@ -406,13 +423,17 @@ void CL_KeyMove(usercmd_t* cmd) {
     side += movespeed * CL_KeyState(&in_moveright);
     side -= movespeed * CL_KeyState(&in_moveleft);
 
-    if (in_up.active) {
+    if (in_up.active || (ppTaps->integer && in_up.wasPressed)) {
         cmd->buttons |= BUTTON_JUMP;
     } else {
         cmd->buttons &= ~BUTTON_JUMP;
     }
 
+    // A one-millisecond tap at a low frame rate can round below the
+    // upmove threshold in PM_CheckJump. Keep a single positive press.
     up += movespeed * CL_KeyState(&in_up);
+    if (ppTaps->integer && !in_up.active && (cmd->buttons & BUTTON_JUMP) && up < 10)
+        up = 10;
     up -= movespeed * CL_KeyState(&in_down);
 
     forward += movespeed * CL_KeyState(&in_forward);
@@ -759,12 +780,6 @@ usercmd_t CL_CreateCmd(void) {
     return cmd;
 }
 
-static usercmd_t cl_pendingCmd;
-static qboolean cl_pendingValid;
-static int cl_pendingButtons;
-static int cl_cmdCredit;
-static int cl_cmdRealtime;
-
 qboolean CL_GetPendingCmd(usercmd_t* ucmd) {
     if (!cl_pendingValid) {
         return qfalse;
@@ -808,12 +823,24 @@ void CL_CreateNewCommands(void) {
 
         if (cmd.serverTime >= last && (cmd.serverTime == last || credit < CL_CMD_MSEC_MIN)) {
             cl_pendingButtons |= cmd.buttons;
+            // Save a movement tap that would otherwise be consumed by a render-only frame.
+            if (ppTaps->integer) {
+                if (cmd.forwardmove) ppForward = cmd.forwardmove;
+                if (cmd.rightmove) ppRight = cmd.rightmove;
+                if (cmd.upmove) ppUp = cmd.upmove;
+            }
             cl_pendingCmd = cmd;
             cl_pendingCmd.buttons = cl_pendingButtons;
             cl_pendingValid = qtrue;
             return;
         }
     }
+    if (ppTaps->integer && !Key_GetCatcher()) {
+        if (!cmd.forwardmove) cmd.forwardmove = ppForward;
+        if (!cmd.rightmove) cmd.rightmove = ppRight;
+        if (!cmd.upmove) cmd.upmove = ppUp;
+    }
+    ppForward = ppRight = ppUp = 0;
     cmd.buttons |= cl_pendingButtons;
     cl_pendingButtons = 0;
     cl_pendingValid = qfalse;
@@ -996,6 +1023,7 @@ void CL_SendCmd(void) {
 }
 
 void CL_InitInput(void) {
+    ppTaps = Cvar_Get("pp_taps", "0", CVAR_ARCHIVE);
     Cmd_AddCommand("centerview", IN_CenterView);
 
     Cmd_AddCommand("+moveup", IN_UpDown);

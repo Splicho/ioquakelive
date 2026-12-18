@@ -1573,6 +1573,23 @@ extern markPoly_t cg_markPolys[MAX_MARK_POLYS];
 #define CVAR_CG_RANGE 0x1000
 #define CVAR_CG_CROSSHAIR_FLAGS (CVAR_USERSAVE | CVAR_VM_CREATED | CVAR_REPLICATE | CVAR_ARCHIVE)
 
+#define PP_RANGE(name, value, low, high) extern vmCvar_t pp_##name;
+#define PP_STRING(name, value) extern vmCvar_t pp_##name;
+#include "pp_cvars.h"
+#undef PP_RANGE
+#undef PP_STRING
+
+void CG_PPResetHits(void);
+void CG_PPSnapshot(const snapshot_t *snap);
+void CG_PPRegisterVisuals(void);
+void CG_PPResetHud(void);
+void CG_PPResetMedia(void);
+qboolean CG_PPReplayHud(void);
+void CG_PPFinishHud(void);
+extern vmCvar_t pp_frameStats;
+qboolean CG_PPHideName(void);
+const char *CG_PPAccuracy(void);
+
 extern vmCvar_t cg_centertime;
 extern vmCvar_t cg_swingSpeed;
 extern vmCvar_t cg_playerLean;

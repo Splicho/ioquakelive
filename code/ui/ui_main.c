@@ -5033,7 +5033,9 @@ void _UI_KeyEvent(int key, qboolean down) {
     if (Menu_Count() > 0) {
         menuDef_t* menu = Menu_GetFocused();
         if (menu) {
-            if (key == K_ESCAPE && down && !Menus_AnyFullScreenVisible()) {
+            // The settings overlay handles Escape in its controls before onESC returns to pause.
+            if (key == K_ESCAPE && down && !Menus_AnyFullScreenVisible() &&
+                menu != Menus_FindByName("settings_ingame")) {
                 Menus_CloseAll();
             } else {
                 Menu_HandleKey(menu, key, down);
@@ -5132,15 +5134,13 @@ void _UI_SetActiveMenu(uiMenuCommand_t menu) {
                 }
                 return;
             case UIMENU_MAIN_OPTIONS: {
-                uiClientState_t cs;
-                qboolean inMatch;
+                qboolean inMatch = UI_Home_InMatch();
 
-                trap_GetClientState(&cs);
-                inMatch = (qboolean)(cs.connState >= CA_ACTIVE);
-
-                trap_Cvar_Set("cl_paused", "1");
+                if (inMatch) {
+                    trap_Cvar_Set("cl_paused", "1");
+                    UI_BuildPlayerList();
+                }
                 trap_Key_SetCatcher(KEYCATCH_UI);
-                UI_BuildPlayerList();
                 uiInfo.effectsColor = UI_EffectsColorFromCvar((int)trap_Cvar_VariableValue("color1"));
                 uiInfo.currentCrosshair = (int)trap_Cvar_VariableValue("cg_drawCrosshair");
 
@@ -5923,6 +5923,9 @@ static void UI_RegisterCrosshairCvars(void) {
         const char* name;
         const char* value;
     } crosshairCvars[] = {
+        {"pp_cross", ""},
+        {"pp_crossSize", "24"},
+        {"pp_crossOwn", "1"},
         {"cg_crosshairX", "0"},
         {"cg_crosshairY", "0"},
         {"cg_crosshairSize", "32"},

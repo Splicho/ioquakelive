@@ -652,7 +652,7 @@ void CG_PainEvent(centity_t* cent, int health) {
     } else {
         snd = "*pain100_1.wav";
     }
-    trap_S_StartSound(NULL, cent->currentState.number, CHAN_VOICE, CG_CustomSound(cent->currentState.number, snd));
+    if (!pp_muteHurt.integer) trap_S_StartSound(NULL, cent->currentState.number, CHAN_VOICE, CG_CustomSound(cent->currentState.number, snd));
 
     cent->pe.painDirection ^= 1;
     cent->pe.painTime = cg.time;
@@ -835,35 +835,35 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
     switch (event) {
         case EV_FOOTSTEP:
             DEBUGNAME("EV_FOOTSTEP");
-            if (cg_footsteps.integer) {
+            if (cg_footsteps.integer && !pp_muteSteps.integer) {
                 trap_S_StartSound(NULL, es->number, CHAN_BODY,
                                   cgs.media.footsteps[ci->footsteps][rand() & 3]);
             }
             break;
         case EV_FOOTSTEP_METAL:
             DEBUGNAME("EV_FOOTSTEP_METAL");
-            if (cg_footsteps.integer) {
+            if (cg_footsteps.integer && !pp_muteSteps.integer) {
                 trap_S_StartSound(NULL, es->number, CHAN_BODY,
                                   cgs.media.footsteps[FOOTSTEP_METAL][rand() & 3]);
             }
             break;
         case EV_FOOTSPLASH:
             DEBUGNAME("EV_FOOTSPLASH");
-            if (cg_footsteps.integer) {
+            if (cg_footsteps.integer && !pp_muteSteps.integer) {
                 trap_S_StartSound(NULL, es->number, CHAN_BODY,
                                   cgs.media.footsteps[FOOTSTEP_SPLASH][rand() & 3]);
             }
             break;
         case EV_FOOTWADE:
             DEBUGNAME("EV_FOOTWADE");
-            if (cg_footsteps.integer) {
+            if (cg_footsteps.integer && !pp_muteSteps.integer) {
                 trap_S_StartSound(NULL, es->number, CHAN_BODY,
                                   cgs.media.footsteps[FOOTSTEP_SPLASH][rand() & 3]);
             }
             break;
         case EV_SWIM:
             DEBUGNAME("EV_SWIM");
-            if (cg_footsteps.integer) {
+            if (cg_footsteps.integer && !pp_muteSteps.integer) {
                 trap_S_StartSound(NULL, es->number, CHAN_BODY,
                                   cgs.media.footsteps[FOOTSTEP_SPLASH][rand() & 3]);
             }
@@ -871,7 +871,7 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
 
         case EV_FALL_SHORT:
             DEBUGNAME("EV_FALL_SHORT");
-            trap_S_StartSound(NULL, es->number, CHAN_AUTO, cgs.media.landSound);
+            if (!pp_muteLand.integer) trap_S_StartSound(NULL, es->number, CHAN_AUTO, cgs.media.landSound);
             if (clientNum == cg.predictedPlayerState.clientNum) {
                 cg.landChange = -8;
                 cg.landTime = cg.time;
@@ -879,7 +879,7 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
             break;
         case EV_FALL_MEDIUM:
             DEBUGNAME("EV_FALL_MEDIUM");
-            trap_S_StartSound(NULL, es->number, CHAN_VOICE, CG_CustomSound(es->number, "*pain100_1.wav"));
+            if (!pp_muteLand.integer) trap_S_StartSound(NULL, es->number, CHAN_VOICE, CG_CustomSound(es->number, "*pain100_1.wav"));
             if (clientNum == cg.predictedPlayerState.clientNum) {
                 cg.landChange = -16;
                 cg.landTime = cg.time;
@@ -887,7 +887,7 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
             break;
         case EV_FALL_FAR:
             DEBUGNAME("EV_FALL_FAR");
-            trap_S_StartSound(NULL, es->number, CHAN_AUTO, CG_CustomSound(es->number, "*fall1.wav"));
+            if (!pp_muteLand.integer) trap_S_StartSound(NULL, es->number, CHAN_AUTO, CG_CustomSound(es->number, "*fall1.wav"));
             cent->pe.painTime = cg.time;
             if (clientNum == cg.predictedPlayerState.clientNum) {
                 cg.landChange = -24;
@@ -914,12 +914,12 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
             }
 
             trap_S_StartSound(cent->lerpOrigin, ENTITYNUM_WORLD, CHAN_AUTO, cgs.media.jumpPadSound);
-            trap_S_StartSound(NULL, es->number, CHAN_VOICE, CG_CustomSound(es->number, "*jump1.wav"));
+            if (!pp_muteJump.integer) trap_S_StartSound(NULL, es->number, CHAN_VOICE, CG_CustomSound(es->number, "*jump1.wav"));
             break;
 
         case EV_JUMP:
             DEBUGNAME("EV_JUMP");
-            trap_S_StartSound(NULL, es->number, CHAN_VOICE, CG_CustomSound(es->number, "*jump1.wav"));
+            if (!pp_muteJump.integer) trap_S_StartSound(NULL, es->number, CHAN_VOICE, CG_CustomSound(es->number, "*jump1.wav"));
             break;
         case EV_TAUNT:
             DEBUGNAME("EV_TAUNT");
@@ -1632,12 +1632,12 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
         case EV_DEATH2:
         case EV_DEATH3:
             DEBUGNAME("EV_DEATHx");
-            trap_S_StartSound(NULL, es->number, CHAN_VOICE, CG_CustomSound(es->number, va("*death%i.wav", event - EV_DEATH1 + 1)));
+            if (!pp_muteHurt.integer) trap_S_StartSound(NULL, es->number, CHAN_VOICE, CG_CustomSound(es->number, va("*death%i.wav", event - EV_DEATH1 + 1)));
             break;
 
         case EV_DROWN:
             DEBUGNAME("EV_DROWN");
-            trap_S_StartSound(NULL, es->number, CHAN_VOICE, CG_CustomSound(es->number, "*drown.wav"));
+            if (!pp_muteHurt.integer) trap_S_StartSound(NULL, es->number, CHAN_VOICE, CG_CustomSound(es->number, "*drown.wav"));
             break;
 
         case EV_OBITUARY:
@@ -1713,13 +1713,13 @@ void CG_EntityEvent(centity_t* cent, vec3_t position) {
 
         case EV_FOOTSTEP_SNOW:
             DEBUGNAME("EV_FOOTSTEP_SNOW");
-            if (cg_footsteps.integer) {
+            if (cg_footsteps.integer && !pp_muteSteps.integer) {
                 trap_S_StartSound(NULL, es->number, CHAN_BODY, cgs.media.footsteps[FOOTSTEP_SNOW][rand() & 3]);
             }
             break;
         case EV_FOOTSTEP_WOOD:
             DEBUGNAME("EV_FOOTSTEP_WOOD");
-            if (cg_footsteps.integer) {
+            if (cg_footsteps.integer && !pp_muteSteps.integer) {
                 trap_S_StartSound(NULL, es->number, CHAN_BODY, cgs.media.footsteps[FOOTSTEP_WOOD][rand() & 3]);
             }
             break;

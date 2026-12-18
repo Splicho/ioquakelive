@@ -20,6 +20,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 #include "cg_local.h"
+#include "pp_visuals.h"
 #include "cg_fx_compat.h"
 
 char* cg_customSoundNames[MAX_CUSTOM_SOUNDS] = {
@@ -1830,10 +1831,14 @@ static qboolean CG_ProjectedShadows(void) {
     return mode == 1 || (mode == 2 && cg.demoPlayback);
 }
 
+#include "pp_shadows.h"
+
 static qboolean CG_PlayerShadow(centity_t* cent, float* shadowPlane) {
     vec3_t end, mins = {-15, -15, 0}, maxs = {15, 15, 2};
     trace_t trace;
-    float alpha;
+    int number = cent->currentState.number;
+    ppShadow_t *cache = NULL;
+    qboolean drawMark;
 
     *shadowPlane = 0;
 
@@ -1843,6 +1848,16 @@ static qboolean CG_PlayerShadow(centity_t* cent, float* shadowPlane) {
 
     if (cent->currentState.powerups & (1 << PW_INVIS)) {
         return qfalse;
+    }
+
+    drawMark = cg_shadows.integer == 1 && !CG_ProjectedShadows();
+    if (drawMark && pp_shadowCache.integer && number >= 0 && number < MAX_CLIENTS) {
+        cache = &ppShadows[number];
+        if (PP_ReplayShadow(cache, cent)) {
+            *shadowPlane = cache->plane;
+            return qtrue;
+        }
+        cache->decal.count = 0;
     }
 
     VectorCopy(cent->lerpOrigin, end);
@@ -1856,14 +1871,7 @@ static qboolean CG_PlayerShadow(centity_t* cent, float* shadowPlane) {
 
     *shadowPlane = trace.endpos[2] + 1;
 
-    if (cg_shadows.integer != 1 || CG_ProjectedShadows()) {
-        return qtrue;
-    }
-
-    alpha = 1.0 - trace.fraction;
-
-    CG_ImpactMark(cgs.media.shadowMarkShader, trace.endpos, trace.plane.normal,
-                  cent->pe.legs.yawAngle, alpha, alpha, alpha, 1, qfalse, 24, qtrue);
+    if (drawMark) PP_ProjectShadow(cache, cent, &trace, *shadowPlane);
 
     return qtrue;
 }
@@ -2375,6 +2383,8 @@ void CG_Draw3DPlayerModel(int clientNum, int torsoAnim, float x, float y, float 
     trap_R_RenderScene(&refdef);
 }
 
+#include "pp_geometry.h"
+
 static void CG_AddEnemyOutline(const refEntity_t* part, const centity_t* cent, qboolean enemy) {
     static const float widths[] = {0.4f, 0.6f, 0.9f, 1.3f, 1.8f, 2.5f, 3.5f, 5.0f};
     refEntity_t outline;
@@ -2387,7 +2397,8 @@ static void CG_AddEnemyOutline(const refEntity_t* part, const centity_t* cent, q
     }
 
     perUnit = cg.refdef.height * 0.5f / tan(DEG2RAD(cg.refdef.fov_y * 0.5f));
-    want = (cg_enemyOutline.integer > 1 ? 2.2f : 1.4f) * Distance(cg.refdef.vieworg, part->origin) / perUnit;
+    want = pp_outlineWidth.value > 0 ? pp_outlineWidth.value : (cg_enemyOutline.integer > 1 ? 2.2f : 1.4f);
+    want *= Distance(cg.refdef.vieworg, part->origin) / perUnit;
     i = 0;
     while (i < (int)ARRAY_LEN(widths) - 1 && widths[i] < want) {
         i++;
@@ -2458,6 +2469,8 @@ void CG_Player(centity_t* cent) {
     memset(&head, 0, sizeof(head));
 
     enemy = CG_PlayerTeamSkins(cent, &legs, &torso, &head);
+    if (enemy && (pp_material.integer || pp_box.integer))
+        PP_StylePlayer(cent, &legs, &torso, &head);
 
     CG_PlayerAngles(cent, legs.axis, torso.axis, head.axis);
 

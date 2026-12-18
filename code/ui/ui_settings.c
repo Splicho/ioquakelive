@@ -137,7 +137,6 @@ static struct {
     float listTop, view, content;
     float listBottom;
     int selectFocus;
-    qboolean fromIngame;
 } st;
 
 static const vec4_t strBlack80 = {0.0f, 0.0f, 0.0f, 0.8f};
@@ -200,6 +199,9 @@ static void ST_ReadBind(int i) {
     }
 }
 
+static void PP_UpdateCrossPreview(void);
+static char ppPreviewPath[MAX_CVAR_VALUE_STRING];
+
 static void ST_Read(int i) {
     if (!stCvars[i].cvar) {
         return;
@@ -209,6 +211,23 @@ static void ST_Read(int i) {
         return;
     }
     trap_Cvar_VariableStringBuffer(stCvars[i].cvar, st.values[i], sizeof(st.values[i]));
+    // Show the effective forced skin without modifying a saved configuration.
+    if (!Q_stricmp(stCvars[i].cvar, "cg_forceEnemySkin")) {
+        if (trap_Cvar_VariableValue("cg_fullbright")) {
+            Q_strncpyz(st.values[i], "fb", sizeof(st.values[i]));
+        } else if (!st.values[i][0]) {
+            char model[MAX_QPATH], *slash;
+            trap_Cvar_VariableStringBuffer("cg_forceEnemyModel", model, sizeof(model));
+            slash = strchr(model, '/');
+            if (slash) Q_strncpyz(st.values[i], slash + 1, sizeof(st.values[i]));
+        }
+    }
+    if (st.tab == ST_TAB_CROSSHAIR && stCvars[i].options == ppCrosses &&
+        Q_stricmp(ppPreviewPath, st.values[i])) PP_UpdateCrossPreview();
+    if (stCvars[i].widget == ST_RGB && !Q_stricmp(stCvars[i].cvar, "r_fastSkyColor")) {
+        int rgb = (int)trap_Cvar_VariableValue("r_fastSkyColor");
+        Com_sprintf(st.values[i], sizeof(st.values[i]), "0x%06XFF", rgb & 0xffffff);
+    }
 }
 
 static void ST_ReadAll(void) {
@@ -300,9 +319,15 @@ static void ST_ApplyCrosshairPreset(int index) {
     ST_ReadAll();
 }
 
+#include "ui_pp.h"
+
 static void ST_Set(int i, const char* value) {
-    trap_Cvar_Set(stCvars[i].cvar, value);
-    Q_strncpyz(st.values[i], value, sizeof(st.values[i]));
+    if (stCvars[i].widget == ST_RGB && !Q_stricmp(stCvars[i].cvar, "r_fastSkyColor"))
+        trap_Cvar_Set(stCvars[i].cvar, va("%.8s", value));
+    else
+        trap_Cvar_Set(stCvars[i].cvar, value);
+    if (value != st.values[i]) Q_strncpyz(st.values[i], value, sizeof(st.values[i]));
+    if (stCvars[i].cvar) PP_Set(i, value);
     if (stCvars[i].cvar && !Q_stricmp(stCvars[i].cvar, "cg_crosshairpreset")) {
         ST_ApplyCrosshairPreset(atoi(value));
     }
@@ -375,11 +400,17 @@ static const char* ST_Shown(int i) {
     const stCvar_t* cv = &stCvars[i];
     int k;
 
-    for (k = 0; k < cv->numOptions; k++) {
+    if (cv->options == ppSounds) return PP_SoundLabel(atoi(st.values[i]));
+    if (cv->options == ppCrosses && st.values[i][0]) {
+        if (!ppCrossPreview) return "Game (image unavailable)";
+        if (ppCrossSubstitute) return va("%s (fallback)", ppCrossSubstitute);
+    }
+    for (k = 0; k < PP_OptionCount(cv); k++) {
         if (!Q_stricmp(cv->options[k].value, st.values[i])) {
             return cv->options[k].label;
         }
     }
+    if (cv->options == ppFonts) return "Game (font unavailable)";
     return st.values[i][0] ? st.values[i] : "Custom";
 }
 
@@ -456,6 +487,7 @@ static const char* ST_TabAction(int tab) {
 
 static void ST_ResetCrosshair(void) {
     static const char* const names[] = {
+        "pp_cross",               "pp_crossSize",            "pp_crossOwn",
         "cg_crosshairstyle",      "cg_crosshairshape",       "cg_crosshairsides",
         "cg_crosshairscale",      "cg_crosshairthickness",   "cg_crosshairgap",
         "cg_crosshairlength",     "cg_crosshairinneralpha",  "cg_crosshairouter",
@@ -473,6 +505,7 @@ static void ST_ResetCrosshair(void) {
     }
 
     /* the reset only reaches the cvars, so pull the new values back into the page */
+    PP_UpdateCrossPreview();
     ST_ReadAll();
 }
 
@@ -496,10 +529,9 @@ static void ST_DoTabAction(int tab) {
                 ST_Set(st.edit, st.values[st.edit]);
                 st.edit = -1;
             }
-            if (!st.fromIngame) {
+            if (!UI_Home_InMatch()) {
                 UI_HudEditor_Start();
             } else {
-                st.fromIngame = qfalse;
                 _UI_SetActiveMenu(UIMENU_NONE);
                 trap_Cmd_ExecuteText(EXEC_APPEND, "hudedit\n");
             }
@@ -887,10 +919,16 @@ static void ST_DrawSelect(int i, float x, float y, const smRect_t* clip) {
     float base = SM_Baseline(FONT_SANS, 15, y + SM_Len(8.0f), STR_TEXT_LINE);
     int k;
 
-    for (k = 0; k < cv->numOptions; k++) {
-        if (!Q_stricmp(cv->options[k].value, st.values[i])) {
-            label = cv->options[k].label;
-            chosen = qtrue;
+    if (cv->options == ppSounds || cv->options == ppCrosses || cv->options == ppFonts) {
+        label = ST_Shown(i);
+        chosen = qtrue;
+    } else {
+        for (k = 0; k < PP_OptionCount(cv); k++) {
+            if (!Q_stricmp(cv->options[k].value, st.values[i])) {
+                label = cv->options[k].label;
+                chosen = qtrue;
+                break;
+            }
         }
     }
     ST_DrawSelectBox(i, x, y, w, ST_SelectHeight(), clip);
@@ -1198,6 +1236,22 @@ void UI_CustomCrosshair_DrawPx(float cx, float cy, float unitScale) {
     trap_R_SetColor(NULL);
 }
 
+static void ST_DrawImportedCrosshair(const smRect_t* box, float zoom, const smRect_t* clip) {
+    smRect_t visible = *box;
+    vec4_t color;
+    float size = trap_Cvar_VariableValue("pp_crossSize") * (uiInfo.uiDC.glconfig.vidWidth / 640.0f) * zoom / smScale;
+
+    if (!SM_Clip(&visible, clip)) return;
+    if (trap_Cvar_VariableValue("pp_crossOwn")) {
+        VectorScale(colorWhite, trap_Cvar_VariableValue("cg_crosshairBrightness"), color);
+        color[3] = 1.0f;
+    } else {
+        ST_CrosshairFillColor(color);
+    }
+    SM_PicColor(box->x + (box->w - size) * 0.5f, box->y + (box->h - size) * 0.5f,
+                size, size, ppCrossPreview, color, &visible);
+}
+
 static void ST_DrawCrosshairBox(const smRect_t* box, float zoom, const smRect_t* clip) {
     float cx = box->x + box->w * 0.5f, cy = box->y + box->h * 0.5f;
     float scale = (float)uiInfo.uiDC.glconfig.vidWidth / CH_REFERENCE_WIDTH;
@@ -1208,7 +1262,9 @@ static void ST_DrawCrosshairBox(const smRect_t* box, float zoom, const smRect_t*
     SM_Fill(box->x, box->y, box->w, box->h, strBlack80, clip);
     SM_Border(box->x, box->y, box->w, box->h, SM_LenBorder(1.0f), strBorder, clip);
 
-    if (style == CH_STYLE_CUSTOM) {
+    if (ppCrossPreview) {
+        ST_DrawImportedCrosshair(box, zoom, clip);
+    } else if (style == CH_STYLE_CUSTOM) {
         float clipf[4];
 
         clipf[0] = box->x;
@@ -1231,7 +1287,7 @@ static void ST_DrawCrosshairBox(const smRect_t* box, float zoom, const smRect_t*
         }
     }
 
-    Com_sprintf(label, sizeof(label), "%s %s", style == CH_STYLE_CUSTOM ? "CUSTOM" : "CLASSIC",
+    Com_sprintf(label, sizeof(label), "%s %s", ppCrossPreview ? "++" : style == CH_STYLE_CUSTOM ? "CUSTOM" : "CLASSIC",
                 zoom > 1.0f ? "4X" : "1:1");
     labelBase = SM_Baseline(FONT_SANS, 10, box->y + SM_Len(5.0f), labelLine);
     if (SM_TextInside(labelBase, 10, clip)) {
@@ -1764,7 +1820,7 @@ static int ST_OptionCount(int i) {
                     return caps + 1;
                 }
             }
-            return stCvars[i].numOptions;
+            return PP_OptionCount(&stCvars[i]);
     }
 }
 
@@ -1981,6 +2037,7 @@ static void ST_DrawHeader(float y, const smRect_t* clip) {
     float left = st.left;
     float x = left;
     float navY = y + STR_TITLE_H;
+    float totalWidth = 0, pad;
     int i;
 
     SM_Fill(left, y, HM_CONTAINER_W - STR_BAR, STR_TITLE_H, strBlack80, clip);
@@ -1991,6 +2048,9 @@ static void ST_DrawHeader(float y, const smRect_t* clip) {
         SM_SetSpacing(0);
     }
 
+    for (i = 0; i < ST_NUM_TABS; i++)
+        if (ST_TabShown(i)) totalWidth += SM_NavTabWidth(stTabNames[i]);
+    pad = MAX(0.0f, totalWidth - (HM_CONTAINER_W - STR_BAR)) / (ST_NUM_TABS - (ST_TabShown(ST_TAB_GAMEPAD) ? 0 : 1));
     SM_Fill(left, navY, HM_CONTAINER_W - STR_BAR, STR_NAV_H, strBlack80, clip);
     for (i = 0; i < ST_NUM_TABS; i++) {
         qboolean on = i == st.tab;
@@ -1999,7 +2059,7 @@ static void ST_DrawHeader(float y, const smRect_t* clip) {
         if (!ST_TabShown(i)) {
             continue;
         }
-        w = SM_NavTabWidth(stTabNames[i]);
+        w = SM_NavTabWidth(stTabNames[i]) - pad;
         if (on) {
             SM_Fill(x, navY, w, STR_NAV_H, strYellow, clip);
         }
@@ -2008,7 +2068,7 @@ static void ST_DrawHeader(float y, const smRect_t* clip) {
 
             Q_strncpyz(upper, stTabNames[i], sizeof(upper));
             Q_strupr(upper);
-            SM_SpacedText(x + STR_NAV_PAD, SM_Baseline(FONT_SANS, 11, navY, STR_NAV_H), FONT_SANS, 11,
+            SM_SpacedText(x + STR_NAV_PAD - pad * 0.5f, SM_Baseline(FONT_SANS, 11, navY, STR_NAV_H), FONT_SANS, 11,
                           on ? colorBlack : SM_Over(ST_HIT_TAB, i) ? smText : strOption, upper, 1.0f, qtrue);
         }
         SM_Hit(x, navY, w, STR_NAV_H, ST_HIT_TAB, i, clip);
@@ -2042,9 +2102,10 @@ static void ST_DrawAction(float y, float sectionTop, const smRect_t* clip) {
 static void ST_DrawPage(void) {
     float frameTop, bottom, y, sectionTop, sectionH;
     smRect_t clip;
+    qboolean inMatch = UI_Home_InMatch();
     int i;
 
-    if (!st.fromIngame) {
+    if (!inMatch) {
         UI_Home_Backdrop();
     }
     UI_Home_PageTop(HM_NAV_SETTINGS);
@@ -2055,7 +2116,7 @@ static void ST_DrawPage(void) {
 
     st.left = UI_Home_Left();
     st.top = frameTop;
-    bottom = UI_Home_FrameBottom() - (UI_Home_InMatch() ? 38 : 0);
+    bottom = UI_Home_FrameBottom() - (inMatch ? 38 : 0);
     st.view = bottom - frameTop;
     ST_Layout();
     st.listTop = frameTop + STR_TITLE_H + STR_NAV_H + STR_NAV_GAP + STR_SECTION_PAD;
@@ -2154,13 +2215,15 @@ static void ST_OpenSelect(int i) {
     } else if (cv->widget == ST_CROSSHAIR) {
         chosen = atoi(st.values[i]);
     } else {
-        for (k = 0; k < cv->numOptions; k++) {
+        for (k = 0; k < PP_OptionCount(cv); k++) {
             if (!Q_stricmp(cv->options[k].value, st.values[i])) {
                 chosen = k;
             }
         }
     }
     st.selectFocus = chosen >= 0 && chosen < ST_OptionCount(i) ? chosen : 0;
+    if (cv->options == ppSounds || cv->options == ppFonts || cv->options == ppCrosses)
+        st.selectScroll = MAX(0, st.selectFocus - 2) * STR_OPTION_H;
 }
 
 static void ST_DragRange(int i) {
@@ -2356,11 +2419,9 @@ static void ST_Click(void) {
         if (type == ST_HIT_MENU) {
             return;
         }
-        if (type == ST_HIT_SELECT && index == st.select) {
-            st.select = -1;
-            return;
-        }
+        // Dismiss the dropdown without activating a control underneath it.
         st.select = -1;
+        return;
     }
     if (st.rgb >= 0) {
         if (type == ST_HIT_RGBSLIDER) {
@@ -2385,16 +2446,14 @@ static void ST_Click(void) {
         st.binding = -1;
     }
 
-    if (!st.fromIngame && UI_Home_NavClick()) {
-        return;
-    }
-    if (st.fromIngame && UI_Home_NavClick()) {
+    if (UI_Home_NavClick()) {
         return;
     }
 
     switch (type) {
         case ST_HIT_TAB:
             st.tab = index;
+            PP_OpenPage();
             ST_ClosePopups();
             break;
         case ST_HIT_ACTION:
@@ -2427,7 +2486,7 @@ static void ST_Click(void) {
         case ST_HIT_RESET:
             if (stCvars[index].cvar) {
                 trap_Cvar_Reset(stCvars[index].cvar);
-                ST_Read(index);
+                PP_OpenPage();
             }
             break;
         case ST_HIT_RGB:
@@ -2582,7 +2641,7 @@ static void ST_EditNext(int dir) {
 
     ST_Set(st.edit, st.values[st.edit]);
     for (i = st.edit + dir; i >= 0 && i < ST_NUM_CVARS; i += dir) {
-        if (stCvars[i].tab == st.tab && stCvars[i].widget == ST_INPUT) {
+        if (ST_InTab(i) && stCvars[i].widget == ST_INPUT) {
             st.edit = i;
             st.editAnchor = 0;
             st.editCursor = (int)strlen(st.values[i]);
@@ -2718,23 +2777,29 @@ void UI_Settings_Open(void) {
         st.previewYaw[1] = 210;
         st.loaded = qtrue;
     }
-    menu = Menus_FindByName("settings_ingame");
-    st.fromIngame = menu && (menu->window.flags & WINDOW_VISIBLE);
     ST_ClosePopups();
     st.drag = -1;
     st.rgbDrag = -1;
     st.model = -1;
     st.previewDrag = -1;
     st.scrollDrag = qfalse;
-    ST_ReadAll();
+    PP_OpenPage();
 
-    if (!st.fromIngame) {
+    menu = Menus_FindByName("settings_ingame");
+    if (!menu || !(menu->window.flags & WINDOW_VISIBLE)) {
         menu = Menus_FindByName("settings");
     }
     item = menu ? Menu_FindItemByName(menu, "settings") : NULL;
     if (item) {
         item->window.flags |= WINDOW_HASFOCUS;
     }
+}
+
+void UI_PlusPlus_Open(void) {
+    _UI_SetActiveMenu(UIMENU_MAIN_OPTIONS);
+    st.tab = ST_TAB_PP;
+    st.scroll[st.tab] = 0;
+    PP_OpenPage();
 }
 
 void UI_Settings_Paint(void) {
@@ -2854,6 +2919,9 @@ qboolean UI_Settings_HandleKey(int key) {
             }
             return qfalse;
         case K_ESCAPE:
+            if (UI_Home_DismissPopup()) {
+                return qtrue;
+            }
             if (st.model >= 0) {
                 st.model = -1;
                 return qtrue;
@@ -2870,18 +2938,12 @@ qboolean UI_Settings_HandleKey(int key) {
 }
 
 void UI_Settings_Close(void) {
-    qboolean fromIngame = st.fromIngame;
-
     if (st.edit >= 0) {
         ST_Set(st.edit, st.values[st.edit]);
         st.edit = -1;
     }
-    Menus_CloseByName("settings");
-    Menus_CloseByName("settings_ingame");
-    st.fromIngame = qfalse;
-    if (fromIngame) {
-        Menus_ActivateByName("ingame");
-        Menus_ActivateByName("ingame_about");
+    if (UI_Home_InMatch()) {
+        _UI_SetActiveMenu(UIMENU_INGAME);
     } else {
         Menus_CloseAll();
         Menus_ActivateByName("main");

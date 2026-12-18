@@ -394,11 +394,12 @@ static int fons__allocFont(FONScontext *stash) {
     FONSfont *font = NULL;
     if (stash->nfonts + 1 > stash->cfonts) {
         FONSfont **fonts;
-        stash->cfonts = stash->cfonts == 0 ? 8 : stash->cfonts * 2;
-        fonts = (FONSfont **)realloc(stash->fonts, sizeof(FONSfont *) * stash->cfonts);
+        int capacity = stash->cfonts == 0 ? 8 : stash->cfonts * 2;
+        fonts = (FONSfont **)realloc(stash->fonts, sizeof(FONSfont *) * capacity);
         if (fonts == NULL)
             return -1;
         stash->fonts = fonts;
+        stash->cfonts = capacity;
     }
     font = (FONSfont *)malloc(sizeof(FONSfont));
     if (font == NULL)
@@ -566,7 +567,10 @@ int fonsAddFont(FONScontext *stash, const char *name, unsigned char *data, int d
     int i, ascent, descent, fh, lineGap;
     FONSfont *font;
 
-    int idx = fons__allocFont(stash);
+    int idx;
+    if (!data || dataSize < 12 || data[4] * 256 + data[5] > (dataSize - 12) / 16)
+        return FONS_INVALID;
+    idx = fons__allocFont(stash);
     if (idx == FONS_INVALID)
         return FONS_INVALID;
 
@@ -580,15 +584,16 @@ int fonsAddFont(FONScontext *stash, const char *name, unsigned char *data, int d
 
     font->dataSize = dataSize;
     font->data = data;
-    font->freeData = (unsigned char)freeData;
 
     stash->nscratch = 0;
     font->font.userdata = stash;
     if (!R_LoadFontTables(&font->font, data, 0)) {
         fons__freeFont(font);
-        stash->nfonts--;
+        stash->fonts[--stash->nfonts] = NULL;
         return FONS_INVALID;
     }
+    /* The renderer frees its copy on failure. Take ownership only on success. */
+    font->freeData = (unsigned char)freeData;
 
     R_GetFontLineMetrics(&font->font, &ascent, &descent, &lineGap);
     fh = ascent - descent;

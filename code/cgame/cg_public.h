@@ -19,7 +19,7 @@ along with Quake III Arena source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
-#define CMD_BACKUP 64
+#define CMD_BACKUP 4096
 #define CMD_MASK (CMD_BACKUP - 1)
 
 #define MAX_ENTITIES_IN_SNAPSHOT 256

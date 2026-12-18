@@ -30,7 +30,9 @@ typedef unsigned char steamBool_t;
 #define SD_LIB_NAME "steamclient.so"
 #endif
 
-#ifdef _MSC_VER
+// steamclient64.dll uses the Microsoft C++ ABI even when the client is
+// compiled with MinGW. This affects overloaded slots and class return values.
+#ifdef _WIN32
 #define SD_SLOT_GS_GETUSERSTAT 2
 #define SD_SLOT_GS_SETUSERSTAT 5
 #define SD_SLOT_GETUSERSTAT 18
@@ -583,7 +585,7 @@ static int QDECL SD_HandleIncomingPacket(void* self, const void* data, int len, 
                : 0;
 }
 
-#ifdef _MSC_VER
+#ifdef _WIN32
 static uint64_t QDECL SD_GetSteamID(void* self) {
     uint64_t id = 0;
 

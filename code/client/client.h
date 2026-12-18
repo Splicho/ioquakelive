@@ -391,6 +391,7 @@ typedef struct {
 } kbutton_t;
 
 void CL_InitInput(void);
+void CL_ResetPendingInput(void);
 void CL_ShutdownInput(void);
 void CL_SendCmd(void);
 qboolean CL_GetPendingCmd(usercmd_t* ucmd);

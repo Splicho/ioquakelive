@@ -427,6 +427,7 @@ void SCR_UpdateScreen(void) {
             SCR_DrawScreenField(STEREO_CENTER);
         }
 
+        if (cls.glconfig.smpActive) Com_PresentGate();
         if (com_speeds->integer) {
             re.EndFrame(&time_frontend, &time_backend);
         } else {

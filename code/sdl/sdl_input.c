@@ -929,6 +929,9 @@ static void IN_InputRate_f(void) {
 }
 
 static void IN_ProcessEvents(void) {
+    static cvar_t *batch;
+    int motionX = 0, motionY = 0;
+    if (!batch) batch = Cvar_Get("pp_mouseBatch", "0", CVAR_ARCHIVE);
     SDL_Event e;
     keyNum_t key = 0;
     static keyNum_t lastKeyDown = 0;
@@ -937,6 +940,11 @@ static void IN_ProcessEvents(void) {
         return;
 
     while (SDL_PollEvent(&e)) {
+        // Don't reorder movement across click, focus, keyboard or wheel events.
+        if (e.type != SDL_EVENT_MOUSE_MOTION && (motionX || motionY)) {
+            Com_QueueEvent(in_eventTime, SE_MOUSE, motionX, motionY, 0, NULL);
+            motionX = motionY = 0;
+        }
         if (in_rateWanted) {
             in_rateEvents++;
             if (e.type == SDL_EVENT_MOUSE_MOTION) {
@@ -1028,7 +1036,10 @@ static void IN_ProcessEvents(void) {
 
                     if (!dx && !dy)
                         break;
-                    Com_QueueEvent(in_eventTime, SE_MOUSE, dx, dy, 0, NULL);
+                    if (batch->integer && !Key_GetCatcher()) {
+                        motionX += dx;
+                        motionY += dy;
+                    } else Com_QueueEvent(in_eventTime, SE_MOUSE, dx, dy, 0, NULL);
                 }
                 break;
 
@@ -1157,6 +1168,7 @@ static void IN_ProcessEvents(void) {
                 break;
         }
     }
+    if (motionX || motionY) Com_QueueEvent(in_eventTime, SE_MOUSE, motionX, motionY, 0, NULL);
 }
 
 void IN_Frame(void) {

@@ -181,7 +181,8 @@ static const cvarHelp_t cvarHelp[] = {
                     HV("ui/hud.txt") "Normal\n"
                     HV("ui/hud2.txt") "Small\n"
                     HV("ui/hud3.txt") "Large"},
-    {"cg_drawFPS", "shows the frame rate"},
+    {"cg_drawFPS", "frame statistics\n" HV("0") "Off\n" HV("1") "FPS\n" HV("2") "FPS and frame time\n"
+                    HV("3") "FPS and 1% and 0.1% lows\n" HV("4") "All readings including worst frame"},
     {"cg_drawSnapshot", "shows the number of the current snapshot"},
     {"cg_lagometer", "network graph in the lower right\n"
                      HV("0") "Off\n"
@@ -337,9 +338,10 @@ static const cvarHelp_t cvarHelp[] = {
                    HV("7") "QC: the same sounds, higher pitch with more damage\n"
                    HV("8") "QC-2: damage_qc25, 50, 75 or 100, lower pitch with more damage\n"
                    HV("9") "QC-2: the same sounds, higher pitch with more damage\n"
-                   HV("10") "QC-2 at one pitch: always damage_qc25\n"
-                   "The OSP and QC styles need the damage of the hit, which the server sends with "
-                   HC("cg_damagePlum") " on;\n" HC("cg_stackHitSounds") " adds up quick hits so the sound climbs."},
+                   HV("10") "QC-2 at one pitch\n"
+                   HV("11-1034") "Imported WAVs, sorted by filename. Unavailable imports use QC.\n"
+                   HV("1035-1054") "Built-in ++ tones, including Pulse (1035) and 808 Perc (1036)\n"
+                   "Use Settings > Sound to search and preview. " HC("cg_stackHitSounds") " stacks rapid OSP and QC hits."},
     {"cg_damageSound", "OSP Quake Champions damage_qc25, 50, 75 or 100 sounds when you take damage,\n"
                        "picked by how much damage you took"},
     {"cg_stackHitSounds", "add up the damage of hits that land within " HC("cg_stackHitSoundsTimeout") " milliseconds,\n"
@@ -1013,7 +1015,7 @@ static const cvarHelp_t cvarHelp[] = {
     {"r_measureOverdraw", "measures overdraw"},
     {"r_verbose", "prints more renderer messages"},
 
-    {"com_maxfps", "most frames per second, any value from 0 to 1000; 0 for no limit"},
+    {"com_maxfps", "most frames per second, any value from 0 to 8000; 0 for no limit"},
     {"com_maxfpsUnfocused", "most frames per second while the window is in the background; 0 for no limit"},
     {"com_maxfpsMinimized", "most frames per second while the window is minimized; 0 for no limit"},
     {"com_busyWait", "waits for the next frame by spinning instead of sleeping"},

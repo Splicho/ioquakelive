@@ -209,7 +209,9 @@ void S_TransferPaintBuffer(int endtime) {
 
 static void S_PaintChannelFrom16_scalar(channel_t* ch, const sfx_t* sc, int count, int sampleOffset, int bufferOffset) {
     int data, aoff, boff;
-    int leftvol, rightvol;
+    // Master and local effect gain can both reach 200%. Widen the
+    // intermediate multiplication before scaling back to the paint buffer.
+    int64_t leftvol, rightvol;
     int i, j;
     portable_samplepair_t* samp;
     sndBuffer* chunk;

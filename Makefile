@@ -2347,3 +2347,13 @@ endif
 ifneq ($(findstring clean, $(MAKECMDGOALS)),)
 .NOTPARALLEL:
 endif
+
+# Optional x86-64 Linux game and launcher package. Standalone and Windows
+# release targets deliberately have no dependency on ioql-headless.
+.PHONY: ioql ioql-test
+ioql:
+	@bash contrib/ioql/build.sh
+
+ioql-test: ioql
+	@python3 tests/ioql_bundle.py build/ioql-release/ioquakelive
+	@bash contrib/plusplus/test-linux.sh

@@ -337,6 +337,10 @@ void trap_S_StartLocalSound(sfxHandle_t sfx, int channelNum) {
     syscall(UI_S_STARTLOCALSOUND, sfx, channelNum);
 }
 
+void trap_S_StartLocalSoundVolume(sfxHandle_t sfx, int channelNum, float volume) {
+    syscall(UI_S_STARTLOCALSOUNDVOLUME, sfx, channelNum, PASSFLOAT(volume));
+}
+
 sfxHandle_t trap_S_RegisterSound(const char* sample, qboolean compressed) {
     return syscall(UI_S_REGISTERSOUND, sample, compressed);
 }

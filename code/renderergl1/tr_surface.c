@@ -843,6 +843,8 @@ static void LerpMeshVertexes(md3Surface_t *surf, float backlerp)
 	LerpMeshVertexes_scalar( surf, backlerp );
 }
 
+#include "../renderercommon/pp_mesh.h"
+
 static void RB_SurfaceMesh(md3Surface_t *surface) {
 	int				j;
 	float			backlerp;
@@ -866,7 +868,7 @@ static void RB_SurfaceMesh(md3Surface_t *surface) {
 		backlerp = backEnd.currentEntity->e.backlerp;
 	}
 
-	LerpMeshVertexes (surface, backlerp);
+	RB_PPLerpMesh(surface, backlerp);
 
 	triangles = (int *) ((byte *)surface + surface->ofsTriangles);
 	indexes = surface->numTriangles * 3;

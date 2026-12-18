@@ -816,6 +816,7 @@ typedef struct model_s {
 #define	MAX_MOD_KNOWN	1024
 
 void		R_ModelInit (void);
+void		R_PPResetPoses (void);
 model_t		*R_GetModelByHandle( qhandle_t hModel );
 int			R_LerpTag( orientation_t *tag, qhandle_t handle, int startFrame, int endFrame, 
 					 float frac, const char *tagName );
@@ -1185,6 +1186,7 @@ extern	cvar_t	*r_offsetUnits;
 
 extern	cvar_t	*r_fullbright;
 extern	cvar_t	*r_lightmap;
+extern	cvar_t	*ppSimd;
 extern	cvar_t	*r_vertexLight;
 
 extern	cvar_t	*r_showtris;

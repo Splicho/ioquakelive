@@ -20,6 +20,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 #include "cg_local.h"
+#include "pp_visuals.h"
 #include "cg_fx_compat.h"
 #include "../../ui/menudef.h"
 
@@ -1171,12 +1172,18 @@ static void CG_LightningBolt(centity_t* cent, vec3_t origin) {
     vec3_t muzzlePoint, endPoint;
     int anim, style;
     float opacity;
+    qboolean hide;
 
     if (cent->currentState.weapon != WP_LIGHTNING) {
         return;
     }
 
-    if (CG_FX_RunScript(EffectScripts.weapons[WP_LIGHTNING].trailScript, cent, origin, NULL, NULL)) {
+    hide = pp_beam.integer == 1 || (pp_beam.integer && !pp_beamOpacity.integer) ||
+           (pp_hideBeams.integer && cent->currentState.number != cg.predictedPlayerState.clientNum);
+    // A hidden beam still needs its endpoint if impact effects are enabled.
+    if (hide && !cg_lightningImpact.integer) return;
+    if (!hide && !pp_beam.integer &&
+        CG_FX_RunScript(EffectScripts.weapons[WP_LIGHTNING].trailScript, cent, origin, NULL, NULL)) {
         return;
     }
 
@@ -1271,8 +1278,9 @@ static void CG_LightningBolt(centity_t* cent, vec3_t origin) {
         beam.shaderRGBA[3] = (byte)(opacity * 255.0f);
     }
 
-    if (opacity > 0.0f) {
-        trap_R_AddRefEntityToScene(&beam);
+    if (!hide) {
+        if (pp_beam.integer >= 2) CG_PPDrawBeam(beam.origin, beam.oldorigin);
+        else if (opacity > 0.0f) trap_R_AddRefEntityToScene(&beam);
     }
 
     if (cg_lightningImpact.integer && trace.fraction != 1.0f && !(trace.surfaceFlags & SURF_NOIMPACT)) {
@@ -1436,8 +1444,10 @@ void CG_AddPlayerWeapon(refEntity_t* parent, playerState_t* ps, centity_t* cent,
     qboolean own = (cent->currentState.clientNum == cg.snap->ps.clientNum);
     qboolean fxFlash = qfalse;
     qboolean flashOn;
+    qboolean hideGun;
 
     weaponNum = cent->currentState.weapon;
+    hideGun = !ps && weaponNum == WP_LIGHTNING && pp_hideLG.integer;
 
     CG_RegisterWeapon(weaponNum);
     weapon = &cg_weapons[weaponNum];
@@ -1446,7 +1456,10 @@ void CG_AddPlayerWeapon(refEntity_t* parent, playerState_t* ps, centity_t* cent,
         cent->pe.lightningFiring = qfalse;
         cent->pe.continuousFiring = qfalse;
         if ((cent->currentState.eFlags & EF_FIRING) && weapon->firingSound) {
-            if (VectorCompare(cg.snap->ps.grapplePoint, vec3_origin)) {
+            if (weaponNum == WP_LIGHTNING &&
+                (cent->currentState.number == cg.clientNum ? pp_muteOwn.integer : pp_muteOthers.integer)) {
+                // Keep the animation and continuous-fire bookkeeping below.
+            } else if (VectorCompare(cg.snap->ps.grapplePoint, vec3_origin)) {
                 trap_S_AddLoopingSound(cent->currentState.number, cent->lerpOrigin, vec3_origin,
                                        weapon->firingSound);
             } else {
@@ -1459,7 +1472,7 @@ void CG_AddPlayerWeapon(refEntity_t* parent, playerState_t* ps, centity_t* cent,
             if (cg.predictedPlayerState.weapon == WP_GRAPPLING_HOOK) {
                 cent->pe.lightningFiring = qtrue;
             }
-        } else if (weapon->readySound) {
+        } else if (weapon->readySound && !(weaponNum == WP_LIGHTNING && pp_muteHum.integer)) {
             trap_S_AddLoopingSound(cent->currentState.number, cent->lerpOrigin, vec3_origin, weapon->readySound);
         }
         if (cent->currentState.eFlags & EF_FIRING) {
@@ -1515,9 +1528,9 @@ void CG_AddPlayerWeapon(refEntity_t* parent, playerState_t* ps, centity_t* cent,
     gun.backlerp = parent->backlerp;
 
     CG_BrightWeapon(&gun, weaponNum, cent->currentState.clientNum, ps ? BRIGHTWEAPON_OWN_VIEW : BRIGHTWEAPON_CARRIED);
-    CG_AddWeaponWithPowerups(&gun, cent->currentState.powerups, own);
+    if (!hideGun) CG_AddWeaponWithPowerups(&gun, cent->currentState.powerups, own);
 
-    if (weapon->barrelModel) {
+    if (weapon->barrelModel && !hideGun) {
         memset(&barrel, 0, sizeof(barrel));
         VectorCopy(parent->lightingOrigin, barrel.lightingOrigin);
         barrel.shadowPlane = parent->shadowPlane;
@@ -1596,7 +1609,7 @@ void CG_AddPlayerWeapon(refEntity_t* parent, playerState_t* ps, centity_t* cent,
     CG_PositionRotatedEntityOnTag(&flash, &gun, weapon->weaponModel, "tag_flash");
     if (flashOn) {
         fxFlash = CG_FX_RunScript(EffectScripts.weapons[weaponNum].flashScript, cent, flash.origin, angles, NULL);
-        if (!fxFlash && (!ps || (cg_muzzleFlash.integer && cg_drawGun.integer))) {
+        if (!hideGun && !fxFlash && (!ps || (cg_muzzleFlash.integer && cg_drawGun.integer))) {
             trap_R_AddRefEntityToScene(&flash);
         }
     }
@@ -2143,7 +2156,8 @@ void CG_FireWeapon(centity_t* cent) {
     }
     if (c > 0) {
         c = rand() % c;
-        if (weap->flashSound[c]) {
+        if (weap->flashSound[c] && !(ent->weapon == WP_LIGHTNING &&
+            (ent->number == cg.clientNum ? pp_muteOwn.integer : pp_muteOthers.integer))) {
             trap_S_StartSound(NULL, ent->number, CHAN_WEAPON, weap->flashSound[c]);
         }
     }

@@ -1438,6 +1438,7 @@ void GLimp_UpdateFullscreen(void) {
 
 void GLimp_EndFrame(void) {
     if (Q_stricmp(r_drawBuffer->string, "GL_FRONT") != 0) {
+        if (!glConfig.smpActive) ri.PresentGate();
         SDL_GL_SwapWindow(SDL_window);
     }
 

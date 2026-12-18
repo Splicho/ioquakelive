@@ -876,6 +876,10 @@ static void LerpMeshVertexes(mdvSurface_t* surf, float backlerp) {
     }
 }
 
+#define PP_POSE_GL2
+#include "../renderercommon/pp_mesh.h"
+#undef PP_POSE_GL2
+
 static void RB_SurfaceMesh(mdvSurface_t* surface) {
     int j;
     float backlerp;
@@ -893,7 +897,7 @@ static void RB_SurfaceMesh(mdvSurface_t* surface) {
 
     RB_CHECKOVERFLOW(surface->numVerts, surface->numIndexes);
 
-    LerpMeshVertexes(surface, backlerp);
+    RB_PPLerpMesh(surface, backlerp);
 
     Bob = tess.numIndexes;
     Doug = tess.numVertexes;

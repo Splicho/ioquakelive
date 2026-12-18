@@ -95,6 +95,7 @@ void fonsGetAtlasSize(FONScontext *s, int *width, int *height);
 int fonsExpandAtlas(FONScontext *s, int width, int height);
 int fonsResetAtlas(FONScontext *stash, int width, int height);
 
+/* freeData transfers ownership only on success. On failure data stays with the caller. */
 int fonsAddFont(FONScontext *s, const char *name, unsigned char *data, int ndata, int freeData);
 int fonsGetFontByName(FONScontext *s, const char *name);
 int fonsAddFallbackFont(FONScontext *stash, int base, int fallback);

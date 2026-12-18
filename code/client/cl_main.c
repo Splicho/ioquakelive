@@ -46,6 +46,7 @@ cvar_t* rconAddress;
 cvar_t* cl_timeout;
 cvar_t* cl_demoRecordMessage;
 cvar_t* cl_maxpackets;
+static cvar_t *ppPortCheck;
 cvar_t* cl_packetdup;
 cvar_t* cl_timeNudge;
 cvar_t* cl_autoTimeNudge;
@@ -1625,6 +1626,7 @@ void CL_MapLoading(void) {
 }
 
 void CL_ClearState(void) {
+    CL_ResetPendingInput();
 
     Com_Memset(&cl, 0, sizeof(cl));
 }
@@ -1645,6 +1647,7 @@ void CL_Disconnect(qboolean showMainMenu) {
     Cvar_Set("r_uiFullScreen", "1");
 
     CL_ReplayDisconnect();
+    NET_PPPortReset();
 
     if (clc.demorecording) {
         CL_StopRecord_f();
@@ -3006,20 +3009,26 @@ void CL_PacketEvent(netadr_t from, msg_t* msg) {
     }
 }
 
-void CL_CheckTimeout(void) {
-    if (clc.demoplaying) {
-        cl.timeoutcount = 0;
-        return;
-    }
-
-    if ((!CL_CheckPaused() || !sv_paused->integer) && clc.state >= CA_CONNECTED && clc.state != CA_CINEMATIC && cls.realtime - clc.lastPacketTime > cl_timeout->value * 1000) {
-        if (++cl.timeoutcount > 5) {
-            Com_Printf("\nServer connection timed out.\n");
-            CL_Disconnect(qtrue);
-            return;
+static qboolean CL_ConnectionTimedOut(void) {
+    if (!clc.demoplaying && clc.state >= CA_CONNECTED && clc.state != CA_CINEMATIC) {
+        // The local server sends no snapshots while paused. Keep the shared
+        // timeout/reconnect clock current until it resumes. The modified bit
+        // can stay set until a snapshot arrives, even after a real stall.
+        if (clc.state == CA_ACTIVE && clc.netchan.remoteAddress.type == NA_LOOPBACK &&
+            com_sv_running->integer && sv_paused->integer && cl_paused->integer) {
+            clc.lastPacketTime = cls.realtime;
+        } else if (cls.realtime - clc.lastPacketTime > cl_timeout->value * 1000) {
+            return ++cl.timeoutcount > 5;
         }
-    } else {
-        cl.timeoutcount = 0;
+    }
+    cl.timeoutcount = 0;
+    return qfalse;
+}
+
+void CL_CheckTimeout(void) {
+    if (CL_ConnectionTimedOut()) {
+        Com_Printf("\nServer connection timed out.\n");
+        CL_Disconnect(qtrue);
     }
 }
 
@@ -3057,6 +3066,10 @@ qboolean CL_SubMsecFrames(void) {
         return qfalse;
     }
     return qtrue;
+}
+
+qboolean CL_PacingAllowed(void) {
+    return CL_SubMsecFrames() && !Key_GetCatcher() && !CL_CheckPaused();
 }
 
 static int CL_DemoFrameMsec(int msec) {
@@ -3251,6 +3264,8 @@ void CL_Frame(int msec) {
     Steam_SetPlaying(clc.state == CA_ACTIVE && !(Key_GetCatcher() & KEYCATCH_UI) ? qtrue : qfalse);
 
     if (com_serviceFrame) {
+        if (clc.state == CA_ACTIVE && !clc.demoplaying && !com_sv_running->integer)
+            NET_PPPortFrame(clc.netchan.remoteAddress, ppPortCheck->integer);
         CL_SteamServersFrame();
 
         CL_WorkshopFrame();
@@ -3447,6 +3462,8 @@ void CL_InitRef(void) {
     ri.Milliseconds = CL_ScaledMilliseconds;
     ri.Microseconds = Sys_Microseconds;
     ri.SleepMicroseconds = Sys_SleepMicroseconds;
+    ri.PresentGate = Com_PresentGate;
+    ri.PacingActive = Com_PacingActive;
     ri.JobsSubmit = Com_JobsSubmit;
     ri.JobWorkers = Com_JobWorkers;
     ri.Sleep = Sys_Sleep;
@@ -3834,6 +3851,9 @@ void CL_Init(void) {
 
     cl_timeNudge = Cvar_GetRange("cl_timeNudge", "0", "-20", "0", CVAR_ARCHIVE | CVAR_REPLICATE);
     cl_autoTimeNudge = Cvar_GetRange("cl_autoTimeNudge", "0", "0", "1", CVAR_ARCHIVE | CVAR_REPLICATE);
+    Cvar_Get("pp_dpi", "800", CVAR_ARCHIVE);
+    // Sound previews are available before cgame starts.
+    Cvar_GetRange("pp_hitVolume", "100", "0", "200", CVAR_ARCHIVE);
     cl_shownet = Cvar_Get("cl_shownet", "0", CVAR_TEMP);
     cl_showSend = Cvar_Get("cl_showSend", "0", CVAR_TEMP);
     cl_showTimeDelta = Cvar_Get("cl_showTimeDelta", "0", CVAR_TEMP);
@@ -3864,6 +3884,7 @@ void CL_Init(void) {
     cl_anglespeedkey = Cvar_Get("cl_anglespeedkey", "1.5", CVAR_CHEAT);
 
     cl_maxpackets = Cvar_Get("cl_maxpackets", "125", CVAR_CHEAT);
+    ppPortCheck = Cvar_GetRange("pp_portCheck", "0", "0", "2", CVAR_ARCHIVE);
     cl_packetdup = Cvar_Get("cl_packetdup", "1", CVAR_ARCHIVE | CVAR_USERSAVE);
 
     cl_run = Cvar_Get("cl_run", "1", CVAR_ARCHIVE);
