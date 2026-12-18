@@ -2430,6 +2430,9 @@ void RE_LoadWorldMap(const char* name) {
 
     R_EdgeChipWorld(&s_worldData, fileBase, fileLen, header);
 
+    // r_caustics: the water brushes
+    R_CausticsWorld(&s_worldData, fileBase, header);
+
     if (0) {
         world_t* w;
         uint8_t *primaryLightGrid, *data;

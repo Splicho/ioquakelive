@@ -188,21 +188,45 @@ static qboolean RB_SoftSpritesView(void) {
     return tr.renderFbo && glState.currentFBO == tr.renderFbo;
 }
 
-// any surface among these that may be drawn soft
+/*
+Any surface among these that will be drawn soft: as RB_SoftSpriteSize decides
+it, a polygon facing the camera (softSize) or a sprite entity outside the depth
+hack.  Polygons of a soft shader that do not face the camera (streaks, chips
+lying on the floor, FX-41) are drawn hard anyway: on their own they must not
+cost the depth copy (about 0.5 ms at 1600x900 on Apple GPUs).
+*/
 static qboolean RB_SoftSpritesAny(const drawSurf_t* drawSurfs, int numDrawSurfs) {
     uint64_t oldSort = ~(uint64_t)0;
-    int i;
+    qboolean soft = qfalse;
+    int i, entityNum = 0;
 
     for (i = 0; i < numDrawSurfs; i++) {
-        int entityNum, fogNum, dlighted, pshadowed;
+        int fogNum, dlighted, pshadowed;
         shader_t* shader;
+        const trRefEntity_t* ent;
 
-        if (drawSurfs[i].sort == oldSort)
+        if (drawSurfs[i].sort != oldSort) {
+            oldSort = drawSurfs[i].sort;
+            R_DecomposeSort(oldSort, &entityNum, &shader, &fogNum, &dlighted, &pshadowed);
+            soft = shader->softSprite;
+        }
+        if (!soft)
             continue;
-        oldSort = drawSurfs[i].sort;
-        R_DecomposeSort(oldSort, &entityNum, &shader, &fogNum, &dlighted, &pshadowed);
-        if (shader->softSprite)
-            return qtrue;
+        switch (*drawSurfs[i].surface) {
+            case SF_POLY:
+                if (((const srfPoly_t*)drawSurfs[i].surface)->softSize > 0.0f)
+                    return qtrue;
+                break;
+            case SF_ENTITY:
+                if (entityNum == REFENTITYNUM_WORLD)
+                    break;
+                ent = &backEnd.refdef.entities[entityNum];
+                if (ent->e.reType == RT_SPRITE && !(ent->e.renderfx & (RF_DEPTHHACK | RF_FIRST_PERSON)))
+                    return qtrue;
+                break;
+            default:
+                break;
+        }
     }
     return qfalse;
 }
