@@ -9,7 +9,26 @@ uniform vec4      u_EffectParams;  // x: blur radius in shadow map space, y: dar
 #if defined(USE_CONTACT_SHADOW)
 // the contact shadows (tr_contactshadow.c) the main pass already applied
 uniform sampler2D u_ContactShadowMap;
-uniform vec4      u_ContactShadowParams;  // x 1 where they apply, y share of the light they act on
+uniform vec4      u_ContactShadowParams;  // x 1 where they apply, y share of the light they act on, w 1 the occlusion took its share first (2 with multiple bounce)
+  #if defined(USE_AO)
+uniform sampler2D u_AoMap;
+  #endif
+
+// what the main pass took of the contact shadow c: with r_ao it took
+// min(occlusion, c), so beyond the occlusion only min(ao, c) / ao
+float ContactBeyondOcclusion(float c)
+{
+  #if defined(USE_AO)
+	if (u_ContactShadowParams.w > 0.5)
+	{
+		float v = texture2D(u_AoMap, gl_FragCoord.xy * r_FBufScale).r;
+		if (u_ContactShadowParams.w > 1.5)
+			v = max(v, ((v * 0.4838 - 1.2763) * v + 1.7924) * v);
+		return min(v, c) / max(v, 0.001);
+	}
+  #endif
+	return c;
+}
 #endif
 varying vec3      var_Position;
 varying vec3      var_Normal;
@@ -87,7 +106,7 @@ void main()
 	// result is the darker of the two shadows, not both on top of each other.
 	if (u_ContactShadowParams.x > 0.5)
 	{
-		float m = mix(1.0, texture2D(u_ContactShadowMap, gl_FragCoord.xy * r_FBufScale).r, u_ContactShadowParams.y);
+		float m = mix(1.0, ContactBeyondOcclusion(texture2D(u_ContactShadowMap, gl_FragCoord.xy * r_FBufScale).r), u_ContactShadowParams.y);
 		darkness = clamp(1.0 - (1.0 - darkness) / max(m, 0.001), 0.0, 1.0);
 		if (darkness <= 0.0)
 			discard;

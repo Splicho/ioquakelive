@@ -403,6 +403,11 @@ qboolean R_ContactShadowActive(void) {
     return cs.active;
 }
 
+/* whether this view's contact shadows were marched toward the map's sun */
+qboolean R_ContactShadowSunLit(void) {
+    return cs.lastSun;
+}
+
 void RB_ContactShadowBindResult(void) {
     CS_Bind(CS_TMU, cs.result.tex);
 }

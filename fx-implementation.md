@@ -257,12 +257,21 @@ Eased over 0.2 s, reset on cuts. Only the viewer's position is used.
 
 **Combining** (no double darkening): lightall multiplies the directed
 share only (light grid directed light, the 75% directed split of the
-lightmap, the r_sunlightMode sun); with r_sunShadows the contact shadow is
-folded into the screen shadow mask as `min()`; with r_ao the directed share
-gets `min(ao, contact)`; generic / vertex-lit stages (r_vertexLight) get
-`0.25*ao + 0.75*min(ao, contact)`; r_playerShadows and the `markShadow` blob
-add only the darkness beyond what the contact shadow gave. Dynamic lights
-and the view weapon never get it.
+lightmap, the r_sunlightMode sun); with r_sunShadows and contact shadows
+marched toward the sun, the contact shadow is folded into the screen shadow
+mask as `min()` where the mask is lit and stays on the baked direct share
+where it is dark (per pixel: `contact = mix(c, 1, mask)`), marched toward
+the light grid it is never folded in (`u_ContactShadowParams.w`); with r_ao
+the directed share gets `min(ao, contact)`; generic / vertex-lit stages
+(r_vertexLight) get `0.25*ao + 0.75*min(ao, contact)`; r_playerShadows and
+the `markShadow` blob add only the darkness beyond what the contact shadow
+gave: they take back `mix(1, c', 0.75)` with `c' = min(ao, c) / ao` when
+r_ao ran (they read the AO result too), and nothing over lightall receivers
+in a view whose contact shadows went into the sun mask (Titan, FX-38
+integration: taking back the full share there made the floor brighter with
+the effect on). Dynamic lights and the view weapon never get it. Fullbright
+skins (the cine preset's `keel/bright` enemies) take no light, so no
+contact shadow either.
 
 ## Weapon effects (FX-52)
 

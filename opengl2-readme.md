@@ -151,9 +151,11 @@ Cvars for simple rendering features:
                                    grounded on floors and stairs. Only the
                                    direct share of the light is darkened;
                                    with r_ao, r_sunShadows, r_playerShadows
-                                   and the blob shadow the darker one wins,
-                                   never both. Only what the viewer sees can
-                                   cast. Needs a restart.
+                                   and the blob shadow the darker one wins
+                                   (with the sun's shadow mask a player
+                                   shadow may add to it, never lighten).
+                                   Fullbright skins get none. Only what the
+                                   viewer sees can cast. Needs a restart.
                                      0 - Off. (default)
                                      1 - Always.
                                      2 - Only while a demo plays.

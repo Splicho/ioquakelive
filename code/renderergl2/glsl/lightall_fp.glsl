@@ -55,7 +55,7 @@ uniform vec4      u_AoParams;  // x 1 where it applies, y detail from the normal
 #if defined(USE_CONTACT_SHADOW)
 // contact shadows (tr_contactshadow.c), on the direct light only
 uniform sampler2D u_ContactShadowMap;
-uniform vec4      u_ContactShadowParams;  // x 1 where they apply, y share of an unsplit light taken as direct
+uniform vec4      u_ContactShadowParams;  // x 1 where they apply, y share of an unsplit light taken as direct, w 1 they were marched toward the sun
 #endif
 
 varying vec4      var_TexCoords;
@@ -394,10 +394,17 @@ void main()
 	float shadowValue = texture2D(u_ShadowMap, shadowTex).r;
 
     #if defined(USE_CONTACT_SHADOW)
-	// one shadow toward the sun: the darker of the shadow map and the
-	// contact shadow, and nothing more below
-	shadowValue = min(shadowValue, contact);
-	contact = 1.0;
+	// one shadow toward the sun: where the sun reaches, the darker of the
+	// shadow map and the contact shadow, and nothing more below.  Where the
+	// mask is dark the sun's share is gone and the contact shadow stays for
+	// the direct share of the baked light below; so it does everywhere when
+	// it was marched toward the light grid instead (w 0)
+	if (u_ContactShadowParams.w > 0.5)
+	{
+		float sunlit = shadowValue;
+		shadowValue = min(shadowValue, contact);
+		contact = mix(contact, 1.0, sunlit);
+	}
     #endif
 
 	shadowValue *= clamp(dot(N, var_PrimaryLightDir.xyz), 0.0, 1.0);
@@ -577,8 +584,12 @@ void main()
 	float shadowValue = texture2D(u_ShadowMap, gl_FragCoord.xy * r_FBufScale).r;
 
     #if defined(USE_CONTACT_SHADOW)
-	shadowValue = min(shadowValue, contact);
-	contact = 1.0;
+	if (u_ContactShadowParams.w > 0.5)
+	{
+		float sunlit = shadowValue;
+		shadowValue = min(shadowValue, contact);
+		contact = mix(contact, 1.0, sunlit);
+	}
     #endif
 
     #if defined(USE_AO) && defined(USE_LIGHT)

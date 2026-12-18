@@ -11,7 +11,23 @@ uniform vec4      u_AoParams;  // x 1 where it applies, z 1 multiple bounces
 #if defined(USE_CONTACT_SHADOW)
 // contact shadows (tr_contactshadow.c): set on lightmap and light grid stages only
 uniform sampler2D u_ContactShadowMap;
-uniform vec4      u_ContactShadowParams;  // x 1 where they apply, y share of the light taken as direct, z 1 a shadow decal (blob shadow)
+uniform vec4      u_ContactShadowParams;  // x 1 where they apply, y share of the light taken as direct, z 1 a shadow decal (blob shadow), w 1 the occlusion took its share first (2 with multiple bounce)
+
+// a shadow decal: what the main pass took of the contact shadow c; with r_ao
+// it took min(occlusion, c), so beyond the occlusion only min(ao, c) / ao
+float ContactBeyondOcclusion(float c)
+{
+  #if defined(USE_AO)
+	if (u_ContactShadowParams.w > 0.5)
+	{
+		float v = texture2D(u_AoMap, gl_FragCoord.xy * r_FBufScale).r;
+		if (u_ContactShadowParams.w > 1.5)
+			v = max(v, ((v * 0.4838 - 1.2763) * v + 1.7924) * v);
+		return min(v, c) / max(v, 0.001);
+	}
+  #endif
+	return c;
+}
 #endif
 
 // soft sprites (tr_softsprites.c): a blended sprite fades where it meets the
@@ -70,7 +86,7 @@ void main()
 			// a blob shadow, blended dst * (1 - src): the surface below
 			// already took the contact shadow m, so take away only what the
 			// blob would darken beyond it
-			float m = mix(1.0, raw, u_ContactShadowParams.y);
+			float m = mix(1.0, ContactBeyondOcclusion(raw), u_ContactShadowParams.y);
 			gl_FragColor.rgb = vec3(1.0) - min(vec3(1.0), (vec3(1.0) - gl_FragColor.rgb) / max(m, 0.001));
 		}
 		else

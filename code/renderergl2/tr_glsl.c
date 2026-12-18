@@ -1286,6 +1286,7 @@ void GLSL_InitGPUShaders(void) {
 
     GLSL_SetUniformInt(&tr.pshadowShader, UNIFORM_SHADOWMAP, TB_DIFFUSEMAP);
     GLSL_SetUniformInt(&tr.pshadowShader, UNIFORM_CONTACTSHADOWMAP, CS_TMU);
+    GLSL_SetUniformInt(&tr.pshadowShader, UNIFORM_AOMAP, AO_TMU);
 
     GLSL_FinishGPUShader(&tr.pshadowShader);
 

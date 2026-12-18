@@ -2546,6 +2546,7 @@ void R_ContactShadowInit(void);
 void R_ContactShadowShutdown(void);
 void R_ContactShadowStartup(void);
 qboolean R_ContactShadowActive(void);
+qboolean R_ContactShadowSunLit(void);
 const char* R_ContactShadowFailure(void);
 void R_ContactShadowLight(vec3_t dir, float* weight, qboolean* sun);
 void RB_ContactShadowBindResult(void);

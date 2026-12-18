@@ -677,6 +677,8 @@ static void ComputeFogColorMask(shaderStage_t* pStage, vec4_t fogColorMask) {
 static void RB_SetAoParams(shaderProgram_t* sp, qboolean on);
 static void RB_SetContactShadowParams(shaderProgram_t* sp, qboolean on);
 static void RB_SetContactShadowParamsMode(shaderProgram_t* sp, qboolean on, qboolean decal);
+static qboolean RB_ContactShadowDecalReceiver(const shaderCommands_t* input);
+static qboolean RB_SunMaskView(void);
 
 static void ForwardDlight(void) {
     int l;
@@ -905,7 +907,8 @@ static void ProjectPshadowVBOGLSL(void) {
 
         // where the contact shadows already darkened the surface, add only
         // the darkness that is missing (r_contactShadows)
-        RB_SetContactShadowParams(sp, R_ContactShadowActive() && !(backEnd.currentEntity && (backEnd.currentEntity->e.renderfx & RF_DEPTHHACK)));
+        RB_SetContactShadowParamsMode(sp, R_ContactShadowActive() && !(backEnd.currentEntity && (backEnd.currentEntity->e.renderfx & RF_DEPTHHACK)) &&
+                                              RB_ContactShadowDecalReceiver(input), qtrue);
 
         GL_State(GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA | GLS_DEPTHFUNC_EQUAL);
         GLSL_SetUniformInt(sp, UNIFORM_ALPHATEST, 0);
@@ -1073,7 +1076,10 @@ static void RB_SetContactShadowParams(shaderProgram_t* sp, qboolean on) {
 /*
 decal: the stage is a shadow multiplied over what is already drawn (the
 blob shadow, r_playerShadows): it adds only the darkness the contact shadow
-has not already given, the darker of the two, not both.
+has not already given, the darker of the two, not both.  What the main pass
+gave is mix(1, c, y) of the light; with r_ao the main pass took min(occlusion,
+c), so beyond the occlusion only min(ao, c) / ao: w 1 has the decal read the
+occlusion (2 with its multiple bounce), as the main pass did.
 */
 static void RB_SetContactShadowParamsMode(shaderProgram_t* sp, qboolean on, qboolean decal) {
     vec4_t params;
@@ -1086,8 +1092,49 @@ static void RB_SetContactShadowParamsMode(shaderProgram_t* sp, qboolean on, qboo
         params[0] = 1.0f;
         params[1] = 0.75f;
         params[2] = decal ? 1.0f : 0.0f;
+        if (decal && R_AoActive()) {
+            RB_AoBindResult();
+            params[3] = r_aoMultiBounce->integer ? 2.0f : 1.0f;
+        } else if (!decal) {
+            // lightall: marched toward the sun, they join its screen shadow mask
+            params[3] = R_ContactShadowSunLit() ? 1.0f : 0.0f;
+        }
     }
     GLSL_SetUniformVec4(sp, UNIFORM_CONTACTSHADOWPARAMS, params);
+}
+
+/*
+Whether lightall stages take the contact shadow into the sun's screen shadow
+mask in this view (r_sunShadows, r_sunlightMode 1, contact shadows marched
+toward the sun): min(mask, c) on the sun's share where the sun reaches, the
+direct share of the baked light where it does not; a shadow decal cannot tell
+the two apart (it does not read the mask), so it does not take anything back.
+*/
+static qboolean RB_SunMaskView(void) {
+    return R_SUNLIGHT_MODE() && (backEnd.viewParms.flags & VPF_USESUNLIGHT) && R_ContactShadowSunLit();
+}
+
+/*
+A shadow decal over this receiver (r_playerShadows: the receiver is the
+batch being drawn) may take back what the contact shadow gave: not over a
+lightall stage that took it through the sun mask, where taking back
+mix(1, c, y) would brighten the surface.  There the decal darkens as without
+contact shadows: never lighter than with them off, at worst both shadows.
+*/
+static qboolean RB_ContactShadowDecalReceiver(const shaderCommands_t* input) {
+    int stage;
+
+    if (!RB_SunMaskView())
+        return qtrue;
+    for (stage = 0; stage < MAX_SHADER_STAGES; stage++) {
+        const shaderStage_t* pStage = input->xstages[stage];
+
+        if (!pStage)
+            break;
+        if (pStage->glslShaderGroup == tr.lightallShader && (pStage->glslShaderIndex & LIGHTDEF_LIGHTTYPE_MASK))
+            return qfalse;
+    }
+    return qtrue;
 }
 
 static void RB_SetAoParams(shaderProgram_t* sp, qboolean on) {
@@ -1217,7 +1264,10 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
 
             RB_SetAoParams(sp, baked && R_AoActive());
             if (input->shader->shadowDecal)
-                RB_SetContactShadowParamsMode(sp, R_ContactShadowActive(), qtrue);
+                // the blob does not know what it lies on: with the sun mask
+                // running, the floor is most likely a lightall stage that took
+                // the contact shadow into it (RB_ContactShadowDecalReceiver)
+                RB_SetContactShadowParamsMode(sp, R_ContactShadowActive() && !RB_SunMaskView(), qtrue);
             else
                 RB_SetContactShadowParams(sp, (baked || RB_VertexLitStage(input, pStage)) && R_ContactShadowActive());
         }
