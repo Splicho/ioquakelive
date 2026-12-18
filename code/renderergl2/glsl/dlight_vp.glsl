@@ -15,6 +15,10 @@ uniform mat4   u_ModelViewProjectionMatrix;
 
 varying vec2   var_Tex1;
 varying vec4   var_Color;
+#if defined(USE_DSHADOW)
+varying vec3   var_LightVec;
+varying vec3   var_Normal;
+#endif
 
 #if defined(USE_DEFORM_VERTEXES)
 vec3 DeformPosition(const vec3 pos, const vec3 normal, const vec2 st)
@@ -89,4 +93,8 @@ void main()
 	dlightmod *= clamp(2.0 * (1.0 - abs(dist.z) * u_DlightInfo.a), 0.0, 1.0);
 
 	var_Color = u_Color * dlightmod;
+#if defined(USE_DSHADOW)
+	var_LightVec = dist;
+	var_Normal = normal;
+#endif
 }
