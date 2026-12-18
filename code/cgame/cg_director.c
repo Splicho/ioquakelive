@@ -165,6 +165,10 @@ static float CG_Ease(float f, dcEase_t ease) {
     }
 }
 
+float CG_DirectorSmooth(float f) {
+    return CG_Ease(f, EASE_SMOOTH);
+}
+
 static float CG_ItemFrac(const dcItem_t* it, float t, dcEase_t ease) {
     return CG_Ease((t - it->t0) / MAX(it->t1 - it->t0, 0.001f), ease);
 }
@@ -543,6 +547,31 @@ static void CG_ClipCamera(const vec3_t anchor, vec3_t pos) {
 
     CG_Trace(&tr, anchor, mins, maxs, pos, -1, MASK_SOLID);
     VectorCopy(tr.endpos, pos);
+}
+
+// A live pair of endpoints, using the same smooth dolly and short-angle
+// interpolation as the timeline. Check the full path and the step since the
+// last frame (a moving endpoint can sweep the camera through a corner).
+qboolean CG_DirectorBlendView(refdef_t* view, const vec3_t eye, const vec3_t angles, float fraction,
+                              const vec3_t previous) {
+    vec3_t mins = {-4, -4, -4}, maxs = {4, 4, 4};
+    vec3_t delta, aim;
+    trace_t tr;
+    float f = CG_DirectorSmooth(fraction);
+
+    CG_Trace(&tr, view->vieworg, mins, maxs, eye, -1, MASK_SOLID);
+    if (tr.startsolid || tr.allsolid || tr.fraction < 1.0f) {
+        return qfalse;
+    }
+    VectorSubtract(eye, view->vieworg, delta);
+    VectorMA(view->vieworg, f, delta, view->vieworg);
+    CG_Trace(&tr, previous, mins, maxs, view->vieworg, -1, MASK_SOLID);
+    if (tr.startsolid || tr.allsolid || tr.fraction < 1.0f) {
+        return qfalse;
+    }
+    CG_LerpAngles(cg.refdefViewAngles, angles, f, aim);
+    AnglesToAxis(aim, view->viewaxis);
+    return qtrue;
 }
 
 static void CG_ParseVec(const char* s, vec3_t v) {

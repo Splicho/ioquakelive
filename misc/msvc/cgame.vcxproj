@@ -423,6 +423,7 @@
       <PreprocessorDefinitions Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">WIN32;NDEBUG;_WINDOWS;MISSIONPACK;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <ClCompile Include="..\..\code\cgame\cg_demolog.c" />
+    <ClCompile Include="..\..\code\cgame\cg_broadcast.c" />
     <ClCompile Include="..\..\code\cgame\cg_director.c" />
     <ClCompile Include="..\..\code\cgame\cg_event.c">
       <Optimization Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Disabled</Optimization>

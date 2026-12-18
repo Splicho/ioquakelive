@@ -80,6 +80,12 @@ typedef struct dlight_s {
 
     vec3_t transformed;
     int additive;
+
+    // r_dlightShadows (tr_dlightshadow.c): the light's place in the shadow
+    // atlas, -1 without a shadow, and which of its six faces were drawn
+    int shadowSlot;
+    int shadowFaces;
+    float shadowNear, shadowFar;  // the depth range its faces were drawn with
 } dlight_t;
 
 // A shock wave the game wants bent into the view: see RT_SHOCKWAVE.
@@ -742,6 +748,11 @@ typedef enum {
     UNIFORM_SOFTDEPTHMAP,
     UNIFORM_SOFTPARAMS,
 
+    UNIFORM_DSHADOWMAP,
+    UNIFORM_DSHADOWINFO0,
+    UNIFORM_DSHADOWINFO1,
+    UNIFORM_DSHADOWINFO2,
+
     UNIFORM_COUNT
 } uniform_t;
 
@@ -849,7 +860,8 @@ typedef enum {
     VPF_ORTHOGRAPHIC = 0x10,
     VPF_USESUNLIGHT = 0x20,
     VPF_FARPLANEFRUSTUM = 0x40,
-    VPF_NOCUBEMAPS = 0x80
+    VPF_NOCUBEMAPS = 0x80,
+    VPF_DLIGHTSHADOW = 0x100  // a face of a dynamic light's shadow (r_dlightShadows)
 } viewParmFlags_t;
 
 typedef struct {
@@ -871,8 +883,14 @@ typedef struct {
     cplane_t frustum[5];
     vec3_t visBounds[2];
     float zFar;
-    float zNear;
+    float zNear;  // > 0: the near plane of this view instead of r_znear
     stereoFrame_t stereoFrame;
+
+    // r_dlightShadows: the light this view is a face of (an index in the
+    // refdef's dlights), and 1 on the first and 2 on the last face of the
+    // frame's shadow pass (its GPU timer)
+    int dlightShadowLight;
+    int dlightShadowMark;
 
     // r_taa (tr_taa.c): the anti-aliased view of the frame, its jitter
     // (added to projectionMatrix[8] and [9]) and the camera of the frame before
@@ -1498,6 +1516,7 @@ typedef struct {
     image_t* targetLevelsImage;
     image_t* fixedLevelsImage;
     image_t* sunShadowDepthImage[4];
+    image_t* dlightShadowImage;  // r_dlightShadows: the depth atlas of the lights' cube faces
     image_t* screenShadowImage;
     image_t* screenSsaoImage;
     image_t* hdrDepthImage;
@@ -1510,6 +1529,7 @@ typedef struct {
     FBO_t* sunRaysFbo;
     FBO_t* depthFbo;
     FBO_t* pshadowFbos[MAX_DRAWN_PSHADOWS];
+    FBO_t* dlightShadowFbo;
     FBO_t* screenScratchFbo;
     image_t* videoAccumImage; /* motion blur sum of video sub-frames, created on first use */
     FBO_t* videoAccumFbo;
@@ -2526,7 +2546,7 @@ float RB_SoftSpriteSize(const drawSurf_t* drawSurf, int entityNum, const shader_
 void RB_SetSoftParams(shaderProgram_t* sp, const shaderStage_t* pStage);
 
 /* wet surfaces, FX-42 (tr_fluid.c) */
-#define WET_TMU 13 /* the main pass and the ssr material pass read the wetness mask here */
+#define WET_TMU 10 /* the main pass and the ssr material pass read the wetness mask here (13 is the dlight shadow atlas, a sampler2DShadow in lightall) */
 extern cvar_t* r_wetness;
 extern cvar_t* r_wetnessStrength;
 extern cvar_t* r_wetnessDebug;
@@ -2535,6 +2555,33 @@ qboolean R_WetnessActive(void);
 void RB_WetnessBind(int unit);
 void RB_WetnessPass(FBO_t* viewFbo);
 void RB_WetnessEndView(void);
+
+/* shadows of the dynamic lights (tr_dlightshadow.c) */
+#define DSHADOW_TMU 13 /* the light pass reads the shadow atlas here */
+#define DSHADOW_MAX_LIGHTS 8 /* rows of the atlas */
+extern cvar_t* r_dlightShadows;
+extern cvar_t* r_dlightShadowsMax;
+extern cvar_t* r_dlightShadowsSize;
+extern cvar_t* r_dlightShadowsPCF;
+extern cvar_t* r_dlightShadowsBias;
+extern cvar_t* r_dlightShadowsSlopeBias;
+extern cvar_t* r_dlightShadowsNormalBias;
+extern cvar_t* r_dlightShadowsCasterGap;
+extern cvar_t* r_dlightShadowsNear;
+extern cvar_t* r_dlightShadowsLift;
+extern cvar_t* r_dlightShadowsProfile;
+void R_DlightShadowsRegister(void);
+qboolean R_DlightShadowsWanted(void);
+void R_DlightShadowsCreateImages(void);
+void R_DlightShadowsCreateFbo(void);
+void R_RenderDlightShadowMaps(const refdef_t* fd);
+qboolean R_DlightShadowSkipEntity(const trRefEntity_t* ent);
+void RB_DlightShadowUniforms(shaderProgram_t* sp, const dlight_t* dl);
+void RB_DlightShadowViewBegin(void);
+void RB_DlightShadowViewEnd(void);
+void RB_DlightShadowDebug(FBO_t* dstFbo);
+extern cvar_t* r_dlightShadowsDebug;
+extern const char* fallbackShader_dshadow_common;
 
 /* ambient occlusion (tr_ao.c) */
 #define AO_TMU 7 /* the main pass reads the occlusion here; bound again before each draw */
