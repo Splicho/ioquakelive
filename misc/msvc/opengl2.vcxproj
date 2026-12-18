@@ -161,6 +161,8 @@ cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\lavasmoke_fp.glsl ..\
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\sunshafts_march_fp.glsl ..\..\build\dynamic\renderergl2\sunshafts_march_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\sunshafts_post_fp.glsl ..\..\build\dynamic\renderergl2\sunshafts_post_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\sunshafts_vp.glsl ..\..\build\dynamic\renderergl2\sunshafts_vp.c
+cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlightvol_fp.glsl ..\..\build\dynamic\renderergl2\dlightvol_fp.c
+cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlightvol_vp.glsl ..\..\build\dynamic\renderergl2\dlightvol_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\fogpass_fp.glsl ..\..\build\dynamic\renderergl2\fogpass_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\fogpass_vp.glsl ..\..\build\dynamic\renderergl2\fogpass_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\generic_fp.glsl ..\..\build\dynamic\renderergl2\generic_fp.c
@@ -264,6 +266,8 @@ cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\lavasmoke_fp.glsl ..\
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\sunshafts_march_fp.glsl ..\..\build\dynamic\renderergl2\sunshafts_march_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\sunshafts_post_fp.glsl ..\..\build\dynamic\renderergl2\sunshafts_post_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\sunshafts_vp.glsl ..\..\build\dynamic\renderergl2\sunshafts_vp.c
+cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlightvol_fp.glsl ..\..\build\dynamic\renderergl2\dlightvol_fp.c
+cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlightvol_vp.glsl ..\..\build\dynamic\renderergl2\dlightvol_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\fogpass_fp.glsl ..\..\build\dynamic\renderergl2\fogpass_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\fogpass_vp.glsl ..\..\build\dynamic\renderergl2\fogpass_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\generic_fp.glsl ..\..\build\dynamic\renderergl2\generic_fp.c
@@ -372,6 +376,8 @@ cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\lavasmoke_fp.glsl ..\
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\sunshafts_march_fp.glsl ..\..\build\dynamic\renderergl2\sunshafts_march_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\sunshafts_post_fp.glsl ..\..\build\dynamic\renderergl2\sunshafts_post_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\sunshafts_vp.glsl ..\..\build\dynamic\renderergl2\sunshafts_vp.c
+cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlightvol_fp.glsl ..\..\build\dynamic\renderergl2\dlightvol_fp.c
+cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlightvol_vp.glsl ..\..\build\dynamic\renderergl2\dlightvol_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\fogpass_fp.glsl ..\..\build\dynamic\renderergl2\fogpass_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\fogpass_vp.glsl ..\..\build\dynamic\renderergl2\fogpass_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\generic_fp.glsl ..\..\build\dynamic\renderergl2\generic_fp.c
@@ -462,6 +468,8 @@ cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\lavasmoke_fp.glsl ..\
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\sunshafts_march_fp.glsl ..\..\build\dynamic\renderergl2\sunshafts_march_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\sunshafts_post_fp.glsl ..\..\build\dynamic\renderergl2\sunshafts_post_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\sunshafts_vp.glsl ..\..\build\dynamic\renderergl2\sunshafts_vp.c
+cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlightvol_fp.glsl ..\..\build\dynamic\renderergl2\dlightvol_fp.c
+cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlightvol_vp.glsl ..\..\build\dynamic\renderergl2\dlightvol_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\fogpass_fp.glsl ..\..\build\dynamic\renderergl2\fogpass_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\fogpass_vp.glsl ..\..\build\dynamic\renderergl2\fogpass_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\generic_fp.glsl ..\..\build\dynamic\renderergl2\generic_fp.c
@@ -552,6 +560,8 @@ cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\lavasmoke_fp.glsl ..\
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\sunshafts_march_fp.glsl ..\..\build\dynamic\renderergl2\sunshafts_march_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\sunshafts_post_fp.glsl ..\..\build\dynamic\renderergl2\sunshafts_post_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\sunshafts_vp.glsl ..\..\build\dynamic\renderergl2\sunshafts_vp.c
+cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlightvol_fp.glsl ..\..\build\dynamic\renderergl2\dlightvol_fp.c
+cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlightvol_vp.glsl ..\..\build\dynamic\renderergl2\dlightvol_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\fogpass_fp.glsl ..\..\build\dynamic\renderergl2\fogpass_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\fogpass_vp.glsl ..\..\build\dynamic\renderergl2\fogpass_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\generic_fp.glsl ..\..\build\dynamic\renderergl2\generic_fp.c
@@ -642,6 +652,8 @@ cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\lavasmoke_fp.glsl ..\
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\sunshafts_march_fp.glsl ..\..\build\dynamic\renderergl2\sunshafts_march_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\sunshafts_post_fp.glsl ..\..\build\dynamic\renderergl2\sunshafts_post_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\sunshafts_vp.glsl ..\..\build\dynamic\renderergl2\sunshafts_vp.c
+cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlightvol_fp.glsl ..\..\build\dynamic\renderergl2\dlightvol_fp.c
+cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\dlightvol_vp.glsl ..\..\build\dynamic\renderergl2\dlightvol_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\fogpass_fp.glsl ..\..\build\dynamic\renderergl2\fogpass_fp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\fogpass_vp.glsl ..\..\build\dynamic\renderergl2\fogpass_vp.c
 cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\generic_fp.glsl ..\..\build\dynamic\renderergl2\generic_fp.c
@@ -728,6 +740,8 @@ cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\qlcombine_fp.glsl ..\
     <ClCompile Include="..\..\build\dynamic\renderergl2\sunshafts_march_fp.c" />
     <ClCompile Include="..\..\build\dynamic\renderergl2\sunshafts_post_fp.c" />
     <ClCompile Include="..\..\build\dynamic\renderergl2\sunshafts_vp.c" />
+    <ClCompile Include="..\..\build\dynamic\renderergl2\dlightvol_fp.c" />
+    <ClCompile Include="..\..\build\dynamic\renderergl2\dlightvol_vp.c" />
     <ClCompile Include="..\..\build\dynamic\renderergl2\fogpass_fp.c" />
     <ClCompile Include="..\..\build\dynamic\renderergl2\fogpass_vp.c" />
     <ClCompile Include="..\..\build\dynamic\renderergl2\generic_fp.c" />
@@ -827,6 +841,7 @@ cscript.exe glsl_stringify.vbs ..\..\code\renderergl2\glsl\qlcombine_fp.glsl ..\
     <ClCompile Include="..\..\code\renderergl2\tr_shockwave.c" />
     <ClCompile Include="..\..\code\renderergl2\tr_heathaze.c" />
     <ClCompile Include="..\..\code\renderergl2\tr_sunshafts.c" />
+    <ClCompile Include="..\..\code\renderergl2\tr_dlightvol.c" />
     <ClCompile Include="..\..\code\renderergl2\tr_flares.c" />
     <ClCompile Include="..\..\code\renderergl2\tr_glsl.c" />
     <ClCompile Include="..\..\code\renderergl2\tr_image.c" />

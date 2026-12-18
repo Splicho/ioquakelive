@@ -128,8 +128,8 @@ The binaries are written to `build/release-darwin-arm64/`.
 
 macOS stops at OpenGL 4.1 core, so in the OpenGL 2 renderer:
 
-- `cg_smoke 2` (volumetric smoke) needs compute shaders (OpenGL 4.3). On macOS it falls back to `cg_smoke 1` (lit particles) and says so in the console. All the other effects (`r_film`, `r_dof`, `r_waterRefraction`, `r_sunShadows`, `r_playerShadows`, `r_depthHaze`, `r_sunShafts`, `r_shockwave`, `cg_ambientParticles`, `cg_eventFx*`, `cg_gore`, `cg_lightFx`) work.
-- `r_smokeStats` shows no GPU time, because Apple's OpenGL has no GPU timestamps. `r_sunShaftsProfile` and `r_shockwaveProfile` do show GPU times.
+- `cg_smoke 2` (volumetric smoke) needs compute shaders (OpenGL 4.3). On macOS it falls back to `cg_smoke 1` (lit particles) and says so in the console. All the other effects (`r_film`, `r_dof`, `r_waterRefraction`, `r_sunShadows`, `r_playerShadows`, `r_depthHaze`, `r_sunShafts`, `r_dlightVolumetric`, `r_shockwave`, `cg_ambientParticles`, `cg_eventFx*`, `cg_gore`, `cg_lightFx`) work.
+- `r_smokeStats` shows no GPU time, because Apple's OpenGL has no GPU timestamps. `r_sunShaftsProfile`, `r_dlightVolumetricProfile` and `r_shockwaveProfile` do show GPU times.
 
 The exact commands used by CI, including packaging, are in [`.github/workflows/macos.yml`](.github/workflows/macos.yml).
 
