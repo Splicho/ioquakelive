@@ -1061,7 +1061,7 @@ static void CG_Portal(centity_t* cent) {
     ent.reType = RT_PORTALSURFACE;
     ent.oldframe = s1->powerups;
     ent.frame = s1->frame;
-    ent.skinNum = s1->clientNum / 256.0 * 360;
+    ent.skinNum = (int)s1->angles2[ROLL];
 
     trap_R_AddRefEntityToScene(&ent);
 }
