@@ -300,6 +300,8 @@ void FBO_Init(void) {
         }
     }
 
+    R_DlightShadowsCreateFbo();
+
     if (tr.screenShadowImage) {
         tr.screenShadowFbo = FBO_Create("_screenshadow", tr.screenShadowImage->width, tr.screenShadowImage->height);
         FBO_AttachImage(tr.screenShadowFbo, tr.screenShadowImage, GL_COLOR_ATTACHMENT0, 0);

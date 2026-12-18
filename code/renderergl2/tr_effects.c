@@ -348,6 +348,14 @@ void R_EffectsStatus_f(void) {
         EF_IntLine("gore", EF_ON, "cg_goreQuality", value, "liquid gore");
     }
 
+    if (!r_caustics->integer) {
+        EF_Line("caustics", EF_OFF, "r_caustics", r_caustics->string, "off");
+    } else if ((why = R_CausticsStatus()) == NULL) {
+        EF_Line("caustics", EF_FAIL, "r_caustics", r_caustics->string, "no caustics program or image");
+    } else {
+        EF_Line("caustics", R_EffectActive(r_caustics) ? EF_ON : EF_OFF, "r_caustics", r_caustics->string, "%s", why);
+    }
+
     /* over the finished scene, in drawing order */
     EF_ScenePass("refraction", r_waterRefraction, scene, &tr.refractShader, tr.waterDepthFbo != NULL, "no water depth target (needs a vid_restart)",
                  "on");

@@ -1429,6 +1429,7 @@ Q3R2OBJ = \
   $(B)/renderergl2/tr_cmds.o \
   $(B)/renderergl2/tr_curve.o \
   $(B)/renderergl2/tr_depthhaze.o \
+  $(B)/renderergl2/tr_dlightshadow.o \
   $(B)/renderergl2/tr_dof.o \
   $(B)/renderergl2/tr_effects.o \
   $(B)/renderergl2/tr_dsa.o \
@@ -1459,6 +1460,7 @@ Q3R2OBJ = \
   $(B)/renderergl2/tr_noise.o \
   $(B)/renderergl2/tr_postprocess.o \
   $(B)/renderergl2/tr_refract.o \
+  $(B)/renderergl2/tr_caustics.o \
   $(B)/renderergl2/tr_shockwave.o \
   $(B)/renderergl2/tr_beamfx.o \
   $(B)/renderergl2/tr_plasma.o \
@@ -1497,6 +1499,7 @@ Q3R2STRINGOBJ = \
   $(B)/renderergl2/glsl/depthhaze_vp.o \
   $(B)/renderergl2/glsl/dof_fp.o \
   $(B)/renderergl2/glsl/dlight_fp.o \
+  $(B)/renderergl2/glsl/dshadow_common.o \
   $(B)/renderergl2/glsl/dlight_vp.o \
   $(B)/renderergl2/glsl/down4x_fp.o \
   $(B)/renderergl2/glsl/down4x_vp.o \
@@ -1557,6 +1560,8 @@ Q3R2STRINGOBJ = \
   $(B)/renderergl2/glsl/tonemap_vp.o \
   $(B)/renderergl2/glsl/qlpost_vp.o \
   $(B)/renderergl2/glsl/refract_fp.o \
+  $(B)/renderergl2/glsl/caustics_vp.o \
+  $(B)/renderergl2/glsl/caustics_fp.o \
   $(B)/renderergl2/glsl/shockwave_fp.o \
   $(B)/renderergl2/glsl/beamfx_vp.o \
   $(B)/renderergl2/glsl/beamfx_fp.o \
@@ -2011,6 +2016,7 @@ Q3CGOBJ_ = \
   $(B)/$(BASEGAME)/cgame/cg_lightfx.o \
   $(B)/$(BASEGAME)/cgame/cg_eventfx.o \
   $(B)/$(BASEGAME)/cgame/cg_weaponfx.o \
+  $(B)/$(BASEGAME)/cgame/cg_impactdebris.o \
   $(B)/$(BASEGAME)/cgame/cg_ents.o \
   $(B)/$(BASEGAME)/cgame/cg_event.o \
   $(B)/$(BASEGAME)/cgame/cg_info.o \

@@ -1601,6 +1601,7 @@ void R_Register(void) {
     r_showImages = ri.Cvar_Get("r_showImages", "0", CVAR_TEMP);
 
     r_debugLight = ri.Cvar_Get("r_debuglight", "0", CVAR_TEMP);
+    R_DlightShadowsRegister();
     r_dlightModelMax = ri.Cvar_Get("r_dlightModelMax", "2.5", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_dlightModelMax, "Most dynamic light a model takes, in times a fully lit texture: above 1 the light rolls off smoothly towards this, so a gun next to its own muzzle flash glows instead of burning to white. 0: no ceiling (before FX-55).");
     r_debugSort = ri.Cvar_Get("r_debugSort", "0", CVAR_CHEAT);
@@ -1764,6 +1765,7 @@ void R_Init(void) {
     R_FilmInit();
     R_DofInit();
     R_WaterRefractionInit();
+    R_CausticsInit();
     R_SmokeInit();
     R_FluidInit();
     R_MarkInit();
