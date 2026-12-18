@@ -1576,6 +1576,7 @@ static const cvarHelp_t cvarHelp[] = {
                          "lines come and go, and fade out; "
                          "the chat history and the chat behind the scoreboard come and go the same way"},
     {"ch_chatLines", "lines of chat shown with " HC("ch_animateScroll")},
+    {"ch_chatScale", "scales chat text and history from 0.5 to 2.0 (1 is the HUD default, 1.5 is 50% larger)"},
     {"cg_zoomAnimationTime", "milliseconds the zoom takes to go in or out, up to 500"},
     {"cg_drawBrightWeapons", "draws weapons as flat, bright shapes; add the values\n"
                              HV("1") "Your own\n"
