@@ -2641,6 +2641,19 @@ void CG_StreamerFrag(const entityState_t* es);
 void CG_StreamerTeamSound(int sound);
 void CG_StreamerChat(int sender, qboolean team, const char* text);
 
+float CG_DirectorSmooth(float f);
+qboolean CG_DirectorBlendView(refdef_t* view, const vec3_t eye, const vec3_t angles, float fraction,
+                              const vec3_t previous);
+void CG_Broadcast_f(void);
+qboolean CG_BroadcastBeginFrame(void);
+qboolean CG_BroadcastRender(void);
+void CG_BroadcastOverlay(void);
+qboolean CG_BroadcastRoundPreviewActive(void);
+qboolean CG_SplitLocalAllowed(void);
+qboolean CG_SplitPlayerView(int client, vec3_t eye, vec3_t angles);
+void CG_SplitReplay(int client);
+void CG_SplitViewport(refdef_t* view, int x, int y, int width, int height);
+
 void CG_Split_f(void);
 void CG_SplitNext_f(void);
 qboolean CG_SplitActive(void);

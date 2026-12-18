@@ -1320,6 +1320,41 @@ Found in the EV-02 showcase (cine preset v5, 2560x1440). Evidence, stills and pe
   dark. The cine preset should set 1500.
 - **Gauntlet styles on bodies**: see `cg_gauntletWorldScale` above.
 
+## FX-58: edge chips over the sky, and the audit that catches it
+
+Bug (live, CA, `r_edgeChip 1`): large streaked or smeared patches where the sky should be. Cause: the FX-43 inner
+hulls (`r_edgeChipSafety 1`) were built in every solid brush near a chipped stretch, sky brushes included. The sky is
+drawn at infinity, so nothing at a sky side hides what is inside the brush: the hull, 0.25 units in, covered the
+sky, drawn with a neighbouring wall's surface whose texture was projected straight onto hull sides across its
+plane (one texel row smeared along them: the streaks).
+
+Fix (`tr_edgechip.c`, `EC_BrushLook`/`EC_HullOk`): a brush gets a hull only when its sides hide it (no sky side,
+nothing seen through: blended, alpha tested, portal, translucent; a brush of nodraw sides only when none of its
+sides is open to the map). A stretch on a brush that cannot hold a hull, or on one of its planes, stays plain.
+The other safety nets had the same fault (found by the audit below): a V under the edge of a brush thinner than
+the V stood in the open, a sunk face could sit in a brush with a sky side. Every net and hull triangle is now kept
+only when its corners and centre are each inside a brush that can hide it (`EC_NetTriHidden`, 0.1 unit slack).
+Hull sides and Vs are textured after turning them onto their surface's plane, from one triangle of the surface
+(`EC_HullSample`), so their mapping is an undistorted copy of the face's, never degenerate.
+
+**Audit** (`r_edgeChipDebug 16`, latched, load time): every triangle the chips added or rebuilt (cut faces,
+chamfers, sunk faces, Vs, hulls) is checked for
+- `uv` (chamfers, Vs, hulls): texture scale stretched or squeezed more than 3x against its surface's own over
+  more than 16 units (a chamfer's few projected units do not count);
+- `outside` (all but cut faces): its centre in no solid brush (0.1 unit tolerance), i.e. past the brush it came from;
+- `unhidden` (all but cut faces): its centre only in brushes that cannot hide it (sky, see-through, exposed nodraw).
+
+Cut faces are pieces of the map's own faces in place, sunk faces copies of them with their texture: what they
+could flag is the map's own (faces of nonsolid brushes, unevenly mapped surfaces), so they are left out of `uv`,
+and cut faces out of `outside`. It prints `edgechip audit: <map>: N triangles checked; uv U, outside O, unhidden H | ...` (per kind), plus the
+first 24 offenders with their position and shader. `r_edgeChipDebug 48` (16 + 32) builds the hulls and safety
+nets as before FX-58, so the audit can be checked to still find them. Regression run over Quake Live's CA and duel pools:
+
+    python3 /mnt/4TB/ioquakelive-videos/tools/edgechip_audit.py --game <game dir> --home <home> --out <dir>/after.json
+    python3 /mnt/4TB/ioquakelive-videos/tools/edgechip_audit.py ... --debug 48 --out <dir>/before.json
+
+A good build reports 0 on every count, every map. Results and stills: `/mnt/500ssd/ioquakelive/work/FX-58/`.
+
 ## 11. Debugging
 
 ### Cvars / commands

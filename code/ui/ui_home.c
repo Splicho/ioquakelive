@@ -426,7 +426,7 @@ void UI_Home_Go(int nav) {
             Menus_ActivateByName("settings");
             break;
         case HM_NAV_QUIT:
-            trap_Cmd_ExecuteText(EXEC_APPEND, "quit\n");
+            trap_Cmd_ExecuteText(EXEC_APPEND, "brandquit\n");
             break;
         default:
             break;
@@ -637,7 +637,7 @@ static const hmItem_t hmMenus[HM_NUM_MENUS][HM_MAX_ITEMS] = {
 
 #define HM_GRADIENT_SIDE 256
 #define HM_GRADIENT_CACHE 16
-#define HM_OWN_BACKGROUND "ui/assets/backscreen_classic.jpg"
+#define HM_OWN_BACKGROUND "gfx/openql/menu-background.jpg"
 
 static struct {
     qboolean loaded;
@@ -755,10 +755,10 @@ static void UI_Home_LoadRetail(void) {
     }
     hr.loaded = qtrue;
     hr.bg = trap_R_RegisterShaderNoMip("webui/img/bg.jpg");
-    hr.logo = trap_R_RegisterShaderNoMip("webui/img/logo.png");
+    hr.logo = trap_R_RegisterShaderNoMip("gfx/openql/overtake.png");
     hr.ranger = trap_R_RegisterShaderNoMip("webui/img/characters/ranger.png");
     // the OpenQL word mark on the startup splash: 1024x320 with a transparent margin
-    hr.splash = trap_R_RegisterShaderNoMip("gfx/openql/splash.png");
+    hr.splash = trap_R_RegisterShaderNoMip("gfx/openql/overtake.png");
 
     trap_Cvar_Register(NULL, "ui_legalsViewed", "0", CVAR_TEMP | CVAR_NORESTART);
     trap_Cvar_Register(NULL, "ui_updateNotesSeen", "", CVAR_TEMP | CVAR_NORESTART);
@@ -854,7 +854,7 @@ static float UI_Home_LogoW(void) {
 }
 
 static float UI_Home_LogoH(void) {
-    return SM_Len(UI_Home_LogoW() * (485.0f / 1920.0f));
+    return SM_Len(UI_Home_LogoW() * (320.0f / 1024.0f));
 }
 
 static float UI_Home_ItemsTop(void) {
