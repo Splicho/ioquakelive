@@ -783,6 +783,10 @@ const void* RB_DrawSurfs(const void* data) {
 
     isShadowView = !!(backEnd.viewParms.flags & VPF_DEPTHSHADOW);
 
+    // r_dlightShadowsProfile: the GPU timer opens on the first face
+    if (backEnd.viewParms.flags & VPF_DLIGHTSHADOW)
+        RB_DlightShadowViewBegin();
+
     RB_BeginDrawingView();
 
     if (glRefConfig.framebufferObject && (backEnd.viewParms.flags & VPF_DEPTHCLAMP) && glRefConfig.depthClamp) {
@@ -1086,6 +1090,9 @@ const void* RB_DrawSurfs(const void* data) {
     }
 
     RB_AoEndView();
+
+    if (backEnd.viewParms.flags & VPF_DLIGHTSHADOW)
+        RB_DlightShadowViewEnd();
 
     backEnd.viewParms.isMirror = qfalse;
     backEnd.viewParms.flags = 0;
@@ -1513,6 +1520,9 @@ const void* RB_PostProcess(const void* data) {
 		FBO_Bind(NULL);
 	}
 #endif
+
+    // r_dlightShadowsDebug: the dynamic light shadow atlas in a corner
+    RB_DlightShadowDebug(dstFbo);
 
     if (0 && R_SUNLIGHT_MODE()) {
         ivec4_t dstBox;

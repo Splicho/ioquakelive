@@ -4,6 +4,10 @@ uniform int       u_AlphaTest;
 
 varying vec2      var_Tex1;
 varying vec4      var_Color;
+#if defined(USE_DSHADOW)
+varying vec3      var_LightVec;
+varying vec3      var_Normal;
+#endif
 
 void main()
 {
@@ -27,5 +31,10 @@ void main()
 	}
 
 	gl_FragColor.rgb = color.rgb * var_Color.rgb;
+#if defined(USE_DSHADOW)
+	// r_dlightShadows
+	vec3 n = normalize(var_Normal);
+	gl_FragColor.rgb *= DlightShadow(-var_LightVec, n, dot(n, normalize(var_LightVec)));
+#endif
 	gl_FragColor.a = alpha;
 }
