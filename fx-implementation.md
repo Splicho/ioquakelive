@@ -308,6 +308,56 @@ call `RB_TaaMotion` for the view without jittering (`taaJitter` 0).
 * Entities are matched by model and distance: two identical models crossing
   in one frame can swap (one frame of wrong motion, clipped).
 
+## Lens flares and lens dirt (FX-40)
+
+`r_lensFlare` 0/1/2 (2 = demos only), `r_lensFlareStrength`, `r_lensDirt` (strength, 0 = off), plus
+`r_lensFlareThreshold`, `r_lensFlareSun`, `r_lensFlareDebug` (cheat) and `r_lensFlareProfile` (GPU ms).
+`code/renderergl2/tr_lensflare.c`, `glsl/lensflare_{vp,fp}.glsl` (one fragment file, one `PASS_*` define per
+pass), one call in `RB_PostProcess` right after `RB_Taa`. All off by default; off, nothing is allocated and
+`RB_LensFlare` returns on its first line. Setting either cvar makes the scene render target at the next
+renderer start (`R_LensFlareWanted` in `R_ScenePassWanted`), so it takes a vid_restart.
+
+**Why not QL's bloom.** `RB_Bloom` (tr_qlpost.c) runs after the whole post process (tone map, DOF, film) on the
+graded 8-bit image (`r_enableBloom 1` by default, active under the cine preset; no scene FBO at all in a clean
+config). Its bright pass cannot feed a pre-tonemap composite, so the lens keeps its own chain, built the same
+way: bright pass at 1/4 (scene x the exposure the tone map is about to apply, soft threshold), halved to 1/64, a 32x18
+"energy" image (every 1/64 texel under a wide Cauchy kernel; alpha = mean brightness of the screen), the ghosts
+at 1/4 (five ghosts scaled through the centre, coating tints, slight per-channel scale; all from the 1/16 image
+through a four-tap rotated-grid defocus kernel, 0.9 texel for the small ones and 1.6 for the two large ones, so
+they are soft blobs and not copies of a lit wall's relief, which the small ones were when read from 1/8 on Titan
+with HD textures (1/32 made small lights blocky); a halo ring from 1/32; a soft glare from 1/8), then one full-res additive composite into the
+scene FBO divided by the exposure. A screen bright all over dims ghosts (1/(1+20 mean)) and dirt
+(1/(1+3 mean)) so a blast filling the view does not copy itself in coloured slabs. The lens goes in after TAA
+has stored its history, so it never enters it.
+
+**Exposure and threshold (Titan, FX-40 outcome).** The bright pass thresholds what will be on screen, so it needs
+the exposure the tone map applies; the composite divides it back out. With `r_toneMap` that exposure is not
+known on the CPU: `tonemap_fp.glsl` multiplies `2^(r_cameraExposure - autoExposure)` by the average level it
+reads from `tr.calcLevelsImage` (`r_autoExposure`, adapting over ~1 s) or `tr.fixedLevelsImage` (a fixed -1,
+which halves it). The lens reads the same image (unit 8, shared with the halo, which those passes do not read)
+and works it out the same way (`toneExposure` in lensflare_fp.glsl), divided by the white level, so 1 is white
+in every preset. The delivered code assumed `2^(r_cameraExposure - 1)` = 1 under the cine preset (real: ~0.78
+on cliffside, 0.06 to 1 by the auto exposure range) and 2 with fixed levels (real: 1). Automatic threshold:
+0.9 in LDR; 1.5 with r_hdr alone (r_cameraExposure 1 is a stop over: cliffside's sky ~1.2, blasts 1.5-2); 0.7
+with r_hdr + r_toneMap, where the filmic curve reaches white at 1: under the cine preset cliffside's sky sits
+at ~0.45 (0.6 at the darkest auto exposure), floor lit by a blast 0.5-0.6, blast cores 0.6-0.8+. With the
+delivered 1.5 the cine preset got no flares from rocket blasts at all, only from the map's sun.
+
+**The sun.** Quake 3 skies do not draw the sun: q3map_sun is a direction (cliffside's sky box peaks at 0.69, its
+`q3adm02_skyflare` sprites at ~0.2). The bright pass adds the map's sun (`tr.sunLight`, `refdef.sunDir`) as a
+disc 6x white where the sky shows (depth 1.0, so walls and players hide it pixel by pixel); the composite draws
+its core and glow and lets it light the dirt around it. Only when a sky was drawn this view
+(`backEnd.skyRenderedThisView`), so nothing with `r_fastsky 1` (the clean config's default).
+
+**The dirt** is generated at first use from a fixed seed (768x432 RGBA8, value-noise film, 14 smudges and wipe
+marks, ~830 dust specks of many sizes, the big ones out of focus with a rim); no image file. It is lit by
+`1 - exp(-gain * energy)` plus the sun term, so it shows only while something bright is in view, in that light's
+colour.
+
+Everything is private (own programs, VAO, RGBA16F targets outside `tr.fbos`, texture units 7-12), like
+tr_sunshafts.c. Needs GL 3.2 and FBOs, no compute. Perf and evidence: FX-40 delivery (perf.md,
+EVIDENCE-HINTS.md).
+
 ## Weapon effects (FX-52)
 
 `code/cgame/cg_weaponfx.c`, shaders in `scripts/ioql_weaponfx.shader`, sprites
