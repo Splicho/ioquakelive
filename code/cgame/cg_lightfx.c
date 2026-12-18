@@ -947,6 +947,22 @@ qboolean CG_LightFxAmbient(const vec3_t origin, float radius, float r, float g, 
     return qtrue;
 }
 
+/*
+The glow of hot embers lying about after an impact (cg_impactdebris.c,
+FX-41): small, warm, ranked below the blasts.  Culled like the impact's own
+light where the viewer cannot see it.  Returns qfalse when lightFx is off.
+*/
+qboolean CG_LightFxDebris(const vec3_t origin, float radius, const vec3_t color) {
+    vec3_t c;
+
+    if (!CG_LightFxOn()) {
+        return qfalse;
+    }
+    VectorScale(color, cg_lightFxIntensity.value, c);
+    CG_LightFxEmitSource(origin, radius, c, 0.8f);
+    return qtrue;
+}
+
 static lfxLight_t* CG_LightFxAlloc(void) {
     int i, oldest = 0;
 

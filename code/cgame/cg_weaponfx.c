@@ -98,12 +98,18 @@ enum {
     WS_ENERGY,
     WS_PUFF,
     WS_HEAT,
+    WS_CHIP0, // FX-41 impact debris: blended, not additive
+    WS_CHIP1,
+    WS_CHIP2,
+    WS_CHIP3,
+    WS_SPLINTER,
     WS_NUM
 };
 
 static const char* const wfxShaderNames[WS_NUM] = {
     "wfxAtlas", "wfxAtlas", "wfxAtlas", "wfxAtlas", "wfxAtlas",
     "wfxAtlas", "wfxAtlas", "wfxEnergy", "wfxAtlas", "wfxHeat",
+    "wfxAtlas", "wfxAtlas", "wfxAtlas", "wfxAtlas", "wfxAtlas",
 };
 static qhandle_t wfxShaders[WS_NUM];
 
@@ -127,7 +133,18 @@ static const short wfxAtlas[WS_NUM][4] = {
     {276, 4, 128, 128}, /* scorch */
     {0, 0, 0, 0},       /* energy */
     {412, 76, 64, 64},  /* puff */
+    {0, 0, 0, 0},       /* heat */
+    {204, 148, 32, 32}, /* chip0 */
+    {240, 148, 32, 32}, /* chip1 */
+    {276, 148, 32, 32}, /* chip2 */
+    {312, 148, 32, 32}, /* chip3 */
+    {348, 148, 16, 32}, /* splinter */
 };
+
+/* Tiles drawn blended (their coverage in the vertex alpha), not additive. */
+static qboolean WFX_Blended(int shader) {
+    return (qboolean)(shader == WS_PUFF || (shader >= WS_CHIP0 && shader <= WS_SPLINTER));
+}
 
 /* ----------------------------------------------------------------------- */
 /* Cvars                                                                    */
@@ -475,8 +492,9 @@ static void WFX_FlushQuads(void) {
         for (k = 0; k < 4; k++) {
             q->v[k].st[0] = (t[0] + 0.5f + q->v[k].st[0] * (t[2] - 1.0f)) / WFX_ATLAS_W;
             q->v[k].st[1] = (t[1] + 0.5f + q->v[k].st[1] * (t[3] - 1.0f)) / WFX_ATLAS_H;
-            // Premultiplied blending: alpha 0 adds, smoke keeps its cover.
-            if (wfxQuadShader[i] != WS_PUFF) {
+            // Premultiplied blending: alpha 0 adds, smoke and chips keep
+            // their cover.
+            if (!WFX_Blended(wfxQuadShader[i])) {
                 q->v[k].modulate[3] = 0;
             }
         }
@@ -2436,6 +2454,7 @@ void CG_WeaponFxFrame(void) {
     WFX_DrawScorches();
     WFX_DrawCones();
     WFX_DrawNails();
+    CG_ImpactDebrisDraw(); // FX-41: in the same batch
     WFX_FlushQuads();
 
     if (cg_weaponFxProfile.integer) {
@@ -2629,6 +2648,57 @@ static void WFX_RunTest(void) {
             pt->alpha = 0.9f;
         }
     }
+}
+
+/* ----------------------------------------------------------------------- */
+/* The batch, for the impact debris (cg_impactdebris.c, FX-41)              */
+
+static const byte wfxTileShader[WFXT_NUM] = {
+    WS_GLOW, WS_STREAK, WS_PUFF, WS_CHIP0, WS_CHIP1, WS_CHIP2, WS_CHIP3, WS_SPLINTER,
+};
+
+/* A camera facing square of tile; blended tiles take rgb premultiplied by alpha. */
+void CG_WfxSprite(int tile, const vec3_t p, float radius, float rot, const vec3_t rgb, float alpha) {
+    if (tile >= 0 && tile < WFXT_NUM) {
+        WFX_Sprite(wfxTileShader[tile], p, radius, rot, rgb, alpha);
+    }
+}
+
+/* A line from a to b facing the view (the streak runs along it). */
+void CG_WfxLine(int tile, const vec3_t a, const vec3_t b, float width, const vec3_t rgb, float alpha) {
+    if (tile >= 0 && tile < WFXT_NUM) {
+        WFX_Line(wfxTileShader[tile], a, b, width, rgb, alpha);
+    }
+}
+
+/* A quad centred on p with half axes ax (along s) and ay (along t). */
+void CG_WfxQuadAxes(int tile, const vec3_t p, const vec3_t ax, const vec3_t ay, const vec3_t rgb, float alpha) {
+    wfxQuad_t* q;
+
+    if (tile < 0 || tile >= WFXT_NUM) {
+        return;
+    }
+    q = WFX_Quad(wfxTileShader[tile], rgb, alpha);
+    if (!q) {
+        return;
+    }
+    VectorAdd(p, ax, q->v[0].xyz);
+    VectorSubtract(q->v[0].xyz, ay, q->v[0].xyz);
+    VectorSubtract(p, ax, q->v[1].xyz);
+    VectorSubtract(q->v[1].xyz, ay, q->v[1].xyz);
+    VectorSubtract(p, ax, q->v[2].xyz);
+    VectorAdd(q->v[2].xyz, ay, q->v[2].xyz);
+    VectorAdd(p, ax, q->v[3].xyz);
+    VectorAdd(q->v[3].xyz, ay, q->v[3].xyz);
+}
+
+unsigned CG_WfxHash(unsigned a, unsigned b, unsigned c) {
+    return WFX_Hash(a, b, c);
+}
+
+/* cg_weaponFxProfile 2: this frame's batch is measured hidden (A/B). */
+qboolean CG_WfxHiddenFrame(void) {
+    return wfxABHide;
 }
 
 void CG_WeaponFxInit(void) {

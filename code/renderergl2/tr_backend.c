@@ -365,6 +365,22 @@ static qboolean RB_SpritesMergeable(const shader_t* shader, int oldEntityNum, in
     return (qboolean)(shader->spriteMergable && RB_SameSpriteState(oldEntityNum, entityNum));
 }
 
+/*
+Draws the list, with the water caustics (r_caustics) after its opaque
+surfaces when the view has any.
+*/
+static void RB_RenderSurfsWithCaustics(drawSurf_t* drawSurfs, int numDrawSurfs) {
+    int split = RB_CausticsSplit(drawSurfs, numDrawSurfs);
+
+    if (split < 0) {
+        RB_RenderDrawSurfList(drawSurfs, numDrawSurfs);
+        return;
+    }
+    RB_RenderDrawSurfList(drawSurfs, split);
+    RB_CausticsPass(drawSurfs, split);
+    RB_RenderDrawSurfList(drawSurfs + split, numDrawSurfs - split);
+}
+
 void RB_RenderDrawSurfList(drawSurf_t* drawSurfs, int numDrawSurfs) {
     shader_t *shader = NULL, *oldShader;
     int fogNum, oldFogNum;
@@ -1014,9 +1030,9 @@ const void* RB_DrawSurfs(const void* data) {
         if (opaque < 0)
             opaque = RB_SoftSpritesOpaqueSurfs(cmd->drawSurfs, cmd->numDrawSurfs);
         if (opaque < 0) {
-            RB_RenderDrawSurfList(cmd->drawSurfs, cmd->numDrawSurfs);
+            RB_RenderSurfsWithCaustics(cmd->drawSurfs, cmd->numDrawSurfs);
         } else {
-            RB_RenderDrawSurfList(cmd->drawSurfs, opaque);
+            RB_RenderSurfsWithCaustics(cmd->drawSurfs, opaque);
             RB_FluidMidScene();
             RB_SmokeMidScene();
             RB_SoftSpritesMidScene(cmd->drawSurfs + opaque, cmd->numDrawSurfs - opaque);
@@ -1399,6 +1415,11 @@ const void* RB_PostProcess(const void* data) {
     // the resolved image and the grain never gets into its history.
     if (cmd)
         RB_Taa(srcFbo, srcBox);
+
+    // Lens flares and lens dirt: light scattered inside the camera, added to
+    // the resolved scene (after the TAA history is kept) before the exposure
+    // and tone mapping.
+    RB_LensFlare(srcFbo, srcBox);
 
     if (srcFbo) {
         if (r_hdr->integer && (r_toneMap->integer || r_forceToneMap->integer)) {
