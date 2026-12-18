@@ -3263,7 +3263,7 @@ static void UI_RunMenuScript(char** args) {
                 trap_Cmd_ExecuteText(EXEC_APPEND, va("connect %s\n", uiInfo.foundPlayerServerAddresses[uiInfo.currentFoundPlayerServer]));
             }
         } else if (Q_stricmp(name, "Quit") == 0) {
-            trap_Cmd_ExecuteText(EXEC_NOW, "quit");
+            trap_Cmd_ExecuteText(EXEC_APPEND, "brandquit\n");
         } else if (Q_stricmp(name, "Controls") == 0) {
             trap_Cvar_Set("cl_paused", "1");
             trap_Key_SetCatcher(KEYCATCH_UI);

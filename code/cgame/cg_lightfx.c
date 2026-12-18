@@ -44,6 +44,19 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // over cg_railTrailTime, or with the spiral's rings (cg_railStyle 2), which
 // last longer the farther they are from the muzzle.
 //
+// Lights in open space (cg_lightFxClamp, FX-34c): the light of an impact
+// (14 units off the surface it hit) and of a flying missile can end up inside
+// a brush or behind a thin wall (a corner, a step against a pillar, a bolt
+// interpolated across a bounce).  A light there lights the wrong side of the
+// wall and, with the dynamic-light shadow maps, shadows from inside solid.
+// Each is walked from a point known to be open to where it wants to be with
+// one CG_Trace; if the path is clear it is not touched at all, otherwise it
+// stops just short of what the path hit.  cg_lightFxClamp 1 (the default)
+// moves only the lights that were inside a brush, 2 also those that were in
+// open space but past a wall; cg_lightFxDebug counts them (1 per frame, 2 per
+// light, 3 also lists every light sent to the renderer, 4 also draws a red dot
+// where a light was and a green one where it went).
+//
 // cg_lightFx 0 (the default) leaves every light exactly as stock.
 
 #include "cg_local.h"
@@ -68,6 +81,7 @@ typedef struct {
     int startTime;
     float scale; // per-type cvar product, taken at spawn
     qboolean hold; // lightfxtest: loop forever
+    int still;     // lightfxclamp place: held at this age (ms), 0 = not
     int age;       // this frame
     float life;    // this frame, after cg_lightFxDuration
     lfxProfile_t p;
@@ -145,6 +159,8 @@ static vmCvar_t cg_lightFxMax;
 static vmCvar_t cg_lightFxMuzzle;
 static vmCvar_t cg_lightFxMissile;
 static vmCvar_t cg_lightFxRailBeam;
+static vmCvar_t cg_lightFxClamp;
+static vmCvar_t cg_lightFxDebug;
 static vmCvar_t cg_lightFxPeak;
 static qboolean lfx_registered;
 static int lfx_updateFrame = -1;
@@ -200,6 +216,8 @@ static void CG_LightFxUpdateCvars(void) {
         trap_Cvar_Register(&cg_lightFxMuzzle, "cg_lightFxMuzzle", "1", CVAR_ARCHIVE);
         trap_Cvar_Register(&cg_lightFxMissile, "cg_lightFxMissile", "1", CVAR_ARCHIVE);
         trap_Cvar_Register(&cg_lightFxRailBeam, "cg_lightFxRailBeam", "0", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_lightFxClamp, "cg_lightFxClamp", "1", CVAR_ARCHIVE);
+        trap_Cvar_Register(&cg_lightFxDebug, "cg_lightFxDebug", "0", 0);
         trap_Cvar_Register(&cg_lightFxPeak, "cg_lightFxPeak", "1.6", CVAR_ARCHIVE);
         lfx_registered = qtrue;
     }
@@ -221,6 +239,8 @@ static void CG_LightFxUpdateCvars(void) {
     trap_Cvar_Update(&cg_lightFxMuzzle);
     trap_Cvar_Update(&cg_lightFxMissile);
     trap_Cvar_Update(&cg_lightFxRailBeam);
+    trap_Cvar_Update(&cg_lightFxClamp);
+    trap_Cvar_Update(&cg_lightFxDebug);
     trap_Cvar_Update(&cg_lightFxPeak);
     // Peaks above 1 only make sense on a float framebuffer.
     lfx_hdr = cg_lightFxHdr.integer && trap_Cvar_VariableValue("r_hdr") != 0.0f;
@@ -428,6 +448,10 @@ static void CG_LightFxFlush(void) {
                 VectorScale(o->color, f, o->color);
             }
         }
+        if (cg_lightFxDebug.integer > 2) {
+            CG_Printf("lightfx light %i: %.5f %.5f %.5f radius %.1f color %.3f %.3f %.3f\n", cg.time, o->origin[0],
+                      o->origin[1], o->origin[2], o->radius, o->color[0], o->color[1], o->color[2]);
+        }
         trap_R_AddLightToScene(o->origin, o->radius, o->color[0], o->color[1], o->color[2]);
     }
     lfx_lastCount = n;
@@ -583,11 +607,313 @@ qboolean CG_LightFxMuzzle(int clientNum, const vec3_t origin, float radius, cons
 }
 
 /*
+FX-34c: keeping the lights of impacts and missiles in open space.
+
+CG_LightFxClampPath walks `to` from `from`, a point known to be open, with one
+point trace against MASK_SOLID.  A clear path leaves `to` exactly as it was
+(bit for bit).  A path that hits something sets it LFX_CLAMP_MARGIN units short
+of the hit, along the path, so it is a point the path reached through open
+space.  The result tells which light that was:
+ LFX_CLAMP_INSIDE  the light itself was inside a brush;
+ LFX_CLAMP_BEHIND  the light was in open space, but past a wall the path hit
+                   (a thin wall, a floor, a step against a pillar);
+ LFX_CLAMP_STUCK   `from` itself is in solid: nothing is known and `to` is
+                   left alone.
+cg_lightFxClamp 1 applies the move to the first kind only, 2 to both.
+*/
+#define LFX_CLAMP_CLEAR 0
+#define LFX_CLAMP_INSIDE 1
+#define LFX_CLAMP_BEHIND 2
+#define LFX_CLAMP_STUCK 3
+#define LFX_CLAMP_MARGIN 2.0f // units short of the surface a path hit
+#define LFX_CLAMP_SLACK 0.5f  // a path that ends this close behind its hit, in open space, is clear (grazing)
+
+enum { LFX_KIND_IMPACT, LFX_KIND_MISSILE, LFX_KINDS };
+
+typedef struct {
+    int checked;  // lights tested
+    int inside;   // lights inside a brush
+    int behind;   // lights in open space past a wall
+    int stuck;    // lights whose starting point was in solid too: left as they were
+    int applied;  // lights moved (cg_lightFxClamp: inside; 2: behind as well)
+    int traces;
+    int peakTraces; // most traces of one frame, both kinds together (kept in the impact totals)
+    float disp;   // sum of the displacements of the lights moved
+    float maxDisp;
+} lfxClampStats_t;
+
+static lfxClampStats_t lfx_clampFrame[LFX_KINDS]; // since the last CG_AddLightFx
+static lfxClampStats_t lfx_clampTotal[LFX_KINDS]; // since lightfxstats reset
+
+// cg_lightFxDebug 4: a dot where a light was (red) and where it went or would
+// go (green), kept for LFX_MARK_MS, so a clamped light can be found on screen
+#define LFX_MARKS 64
+#define LFX_MARK_MS 1500
+typedef struct {
+    vec3_t origin;
+    byte rgb[3];
+    int time;
+} lfxMark_t;
+static lfxMark_t lfx_marks[LFX_MARKS];
+static int lfx_numMarks;
+
+static void CG_LightFxClampMark(const vec3_t origin, byte r, byte g, byte b) {
+    lfxMark_t* m = &lfx_marks[lfx_numMarks++ % LFX_MARKS];
+
+    VectorCopy(origin, m->origin);
+    m->rgb[0] = r;
+    m->rgb[1] = g;
+    m->rgb[2] = b;
+    m->time = cg.time;
+}
+
+/*
+0: off.  1, 2: lights are moved as cg_lightFxClamp says.  3: cg_lightFxClamp is
+0 but cg_lightFxDebug is on: lights are tested and counted and left where they
+are (to see how often they would have moved).
+*/
+static int CG_LightFxClampMode(void) {
+    if (cg_lightFxClamp.integer > 0) {
+        return cg_lightFxClamp.integer > 1 ? 2 : 1;
+    }
+    return cg_lightFxDebug.integer > 0 ? 3 : 0;
+}
+
+static int CG_LightFxClampPath(const vec3_t from, vec3_t to, lfxClampStats_t* st) {
+    trace_t tr;
+    vec3_t dir;
+    float len, hit;
+    qboolean inSolid;
+
+    CG_Trace(&tr, from, NULL, NULL, to, ENTITYNUM_NONE, MASK_SOLID);
+    st->traces++;
+    if (tr.startsolid || tr.allsolid) {
+        return LFX_CLAMP_STUCK;
+    }
+    if (tr.fraction >= 1.0f) {
+        return LFX_CLAMP_CLEAR;
+    }
+    VectorSubtract(to, from, dir);
+    len = VectorNormalize(dir);
+    inSolid = (CG_PointContents(to, ENTITYNUM_NONE) & CONTENTS_SOLID) != 0;
+    // The end of the path sits right behind the surface the trace stopped at
+    // (a missile's origin is a hair off the wall it exploded on): in open
+    // space, so it stays.
+    if (len * (1.0f - tr.fraction) <= LFX_CLAMP_SLACK && !inSolid) {
+        return LFX_CLAMP_CLEAR;
+    }
+    hit = len * tr.fraction - LFX_CLAMP_MARGIN;
+    VectorMA(from, hit > 0.0f ? hit : 0.0f, dir, to);
+    return inSolid ? LFX_CLAMP_INSIDE : LFX_CLAMP_BEHIND;
+}
+
+/*
+Counts one light and says whether `to` (the clamped place) is to be used.
+*/
+static qboolean CG_LightFxClampNote(int kind, int result, int mode, const vec3_t before, const vec3_t after) {
+    lfxClampStats_t* st = &lfx_clampFrame[kind];
+    qboolean apply;
+
+    st->checked++;
+    if (result == LFX_CLAMP_STUCK) {
+        st->stuck++;
+        return qfalse;
+    }
+    if (result == LFX_CLAMP_CLEAR) {
+        return qfalse;
+    }
+    if (result == LFX_CLAMP_INSIDE) {
+        st->inside++;
+    } else {
+        st->behind++;
+    }
+    apply = (qboolean)(mode == 2 || (mode == 1 && result == LFX_CLAMP_INSIDE));
+    if (apply) {
+        float d = Distance(before, after);
+
+        st->applied++;
+        st->disp += d;
+        if (d > st->maxDisp) {
+            st->maxDisp = d;
+        }
+    }
+    if (cg_lightFxDebug.integer > 3) {
+        CG_LightFxClampMark(before, 255, 40, 40);
+        CG_LightFxClampMark(after, 40, 255, 40);
+    }
+    if (cg_lightFxDebug.integer > 1) {
+        CG_Printf("lightfx clamp %s: time %i (%.1f %.1f %.1f) -> (%.1f %.1f %.1f), %.1f units, %s%s\n",
+                  kind == LFX_KIND_IMPACT ? "impact" : "missile", cg.time, before[0], before[1], before[2],
+                  after[0], after[1], after[2], Distance(before, after),
+                  result == LFX_CLAMP_INSIDE ? "inside a brush" : "behind a wall", apply ? ", moved" : ", left");
+    }
+    return apply;
+}
+
+/*
+Where the light of an impact wants to be, 14 units off the surface as before,
+walked from a point a unit or two off the surface (known open).  At a corner
+that point can be in solid too, so it tries closer ones, down to the impact
+point itself.  `want` is the place after the walk when it moved; returns the
+result of the walk (LFX_CLAMP_...).
+*/
+static int CG_LightFxImpactWalk(const vec3_t origin, const vec3_t dir, vec3_t want, lfxClampStats_t* st) {
+    static const float starts[3] = {1.5f, 0.5f, 0.0f};
+    vec3_t from, wanted;
+    int i, r = LFX_CLAMP_STUCK;
+
+    VectorMA(origin, 14.0f, dir, wanted);
+    for (i = 0; i < 3; i++) {
+        VectorMA(origin, starts[i], dir, from);
+        VectorCopy(wanted, want);
+        r = CG_LightFxClampPath(from, want, st);
+        if (r != LFX_CLAMP_STUCK) {
+            break;
+        }
+    }
+    return r;
+}
+
+static void CG_LightFxImpactOrigin(const vec3_t origin, const vec3_t dir, vec3_t org) {
+    vec3_t want;
+    int mode, r;
+
+    VectorMA(origin, 14.0f, dir, org); // lifted off the wall so the light falls on it instead of grazing
+    mode = CG_LightFxClampMode();
+    if (!mode) {
+        return;
+    }
+    r = CG_LightFxImpactWalk(origin, dir, want, &lfx_clampFrame[LFX_KIND_IMPACT]);
+    if (r != LFX_CLAMP_CLEAR && cg_lightFxDebug.integer > 1) {
+        CG_Printf("lightfx clamp impact at (%.1f %.1f %.1f), normal (%.2f %.2f %.2f)%s\n", origin[0], origin[1],
+                  origin[2], dir[0], dir[1], dir[2], r == LFX_CLAMP_STUCK ? ", no open start point" : "");
+    }
+    if (CG_LightFxClampNote(LFX_KIND_IMPACT, r, mode, org, want)) {
+        VectorCopy(want, org);
+    }
+}
+
+/*
+The light of a flying missile: its origin, walked from where the missile was a
+moment ago along its own trajectory (a point it reached through open space,
+and no further back than where the trajectory began, so a shooter with a wall
+behind them is never traced into).  A missile that exploded on a wall is drawn
+for a frame or two more, extrapolated into the brush before the snapshot that
+removes it arrives; a grenade can do the same across a bounce, or an
+interpolated bolt across a corner.  This pulls the light back to the surface.
+*/
+#define LFX_CLAMP_BACK_MS 100 // how far back along the trajectory the path starts
+
+static void CG_LightFxMissileOrigin(const trajectory_t* pos, vec3_t org) {
+    static const float shrink[2] = {1.0f, 0.25f};
+    vec3_t now, before, back, from, want;
+    lfxClampStats_t* st;
+    int mode, i, dt, r = LFX_CLAMP_STUCK;
+
+    mode = CG_LightFxClampMode();
+    if (!mode) {
+        return;
+    }
+    dt = cg.time - pos->trTime;
+    dt = dt < 0 ? 0 : (dt > LFX_CLAMP_BACK_MS ? LFX_CLAMP_BACK_MS : dt);
+    BG_EvaluateTrajectory(pos, cg.time, now);
+    BG_EvaluateTrajectory(pos, cg.time - dt, before);
+    VectorSubtract(before, now, back); // where it was, relative to where it is
+    if (VectorLengthSquared(back) < 1.0f) {
+        VectorSet(back, 0.0f, 0.0f, 8.0f); // at rest, or just launched: from above
+    }
+    st = &lfx_clampFrame[LFX_KIND_MISSILE];
+    for (i = 0; i < 2; i++) {
+        VectorMA(org, shrink[i], back, from);
+        VectorCopy(org, want);
+        r = CG_LightFxClampPath(from, want, st);
+        if (r != LFX_CLAMP_STUCK) {
+            break;
+        }
+    }
+    if (r == LFX_CLAMP_STUCK && cg_lightFxDebug.integer > 1) {
+        CG_Printf("lightfx clamp missile at (%.1f %.1f %.1f), no open start point\n", org[0], org[1], org[2]);
+    }
+    if (CG_LightFxClampNote(LFX_KIND_MISSILE, r, mode, org, want)) {
+        VectorCopy(want, org);
+    }
+}
+
+/*
+Called once a frame (CG_AddLightFx): adds the frame's counts to the totals
+and, with cg_lightFxDebug, prints a line when a light was inside a brush,
+behind a wall or stuck (2 adds a line per light).
+*/
+static void CG_LightFxClampFrame(void) {
+    int k;
+    qboolean any = qfalse;
+
+    for (k = 0; k < LFX_KINDS; k++) {
+        const lfxClampStats_t* f = &lfx_clampFrame[k];
+        lfxClampStats_t* t = &lfx_clampTotal[k];
+
+        if (f->inside || f->behind || f->stuck) {
+            any = qtrue;
+        }
+        t->checked += f->checked;
+        t->inside += f->inside;
+        t->behind += f->behind;
+        t->stuck += f->stuck;
+        t->applied += f->applied;
+        t->traces += f->traces;
+        t->disp += f->disp;
+        if (f->maxDisp > t->maxDisp) {
+            t->maxDisp = f->maxDisp;
+        }
+    }
+    if (cg_lightFxDebug.integer > 3) {
+        int i;
+
+        for (i = 0; i < LFX_MARKS && i < lfx_numMarks; i++) {
+            const lfxMark_t* m = &lfx_marks[i];
+            refEntity_t ent;
+
+            if (cg.time < m->time || cg.time - m->time > LFX_MARK_MS) {
+                continue;
+            }
+            memset(&ent, 0, sizeof(ent));
+            ent.reType = RT_SPRITE;
+            ent.customShader = cgs.media.whiteShader;
+            ent.radius = 2.5f;
+            VectorCopy(m->origin, ent.origin);
+            ent.shaderRGBA[0] = m->rgb[0];
+            ent.shaderRGBA[1] = m->rgb[1];
+            ent.shaderRGBA[2] = m->rgb[2];
+            ent.shaderRGBA[3] = 255;
+            trap_R_AddRefEntityToScene(&ent);
+        }
+    }
+    {
+        int n = lfx_clampFrame[LFX_KIND_IMPACT].traces + lfx_clampFrame[LFX_KIND_MISSILE].traces;
+
+        if (n > lfx_clampTotal[LFX_KIND_IMPACT].peakTraces) {
+            lfx_clampTotal[LFX_KIND_IMPACT].peakTraces = n;
+        }
+    }
+    if (any && cg_lightFxDebug.integer > 0) {
+        const lfxClampStats_t* i = &lfx_clampFrame[LFX_KIND_IMPACT];
+        const lfxClampStats_t* m = &lfx_clampFrame[LFX_KIND_MISSILE];
+
+        CG_Printf("lightfx clamp (%i) time %i: impact %i of %i inside a brush, %i behind a wall, %i stuck; "
+                  "missile %i of %i, %i, %i; %i moved by %.1f units (max %.1f), %i traces\n",
+                  cg_lightFxClamp.integer, cg.time, i->inside, i->checked, i->behind, i->stuck, m->inside,
+                  m->checked, m->behind, m->stuck, i->applied + m->applied, i->disp + m->disp,
+                  i->maxDisp > m->maxDisp ? i->maxDisp : m->maxDisp, i->traces + m->traces);
+    }
+    memset(lfx_clampFrame, 0, sizeof(lfx_clampFrame));
+}
+
+/*
 The light a flying missile carries (stock: rockets, 200 units).  Queued with
 the frame's other lights.  Returns qtrue when it took it.
 */
-qboolean CG_LightFxMissile(const vec3_t origin, float radius, const float* color) {
-    vec3_t c;
+qboolean CG_LightFxMissile(const vec3_t origin, float radius, const float* color, const trajectory_t* pos) {
+    vec3_t c, org;
 
     if (!CG_LightFxOn()) {
         return qfalse;
@@ -595,9 +921,13 @@ qboolean CG_LightFxMissile(const vec3_t origin, float radius, const float* color
     if (cg_lightFxMissile.value <= 0.0f) {
         return qtrue;
     }
+    VectorCopy(origin, org);
+    if (pos && CG_SphereInView(org, radius)) { // a light nobody sees needs no trace
+        CG_LightFxMissileOrigin(pos, org);
+    }
     CG_LightFxSoften(color, c);
     VectorScale(c, 0.7f * cg_lightFxMissile.value * cg_lightFxIntensity.value, c);
-    CG_LightFxEmitSource(origin, radius, c, 1.5f);
+    CG_LightFxEmitSource(org, radius, c, 1.5f);
     return qtrue;
 }
 
@@ -647,6 +977,8 @@ static lfxLight_t* CG_LightFxAlloc(void) {
     return &lfx_lights[oldest];
 }
 
+static lfxLight_t* lfx_lastSpawn;
+
 static void CG_LightFxSpawn(const lfxProfile_t* p, const vec3_t origin, float scale) {
     lfxLight_t* l;
 
@@ -660,6 +992,7 @@ static void CG_LightFxSpawn(const lfxProfile_t* p, const vec3_t origin, float sc
     l->scale = scale;
     l->startTime = cg.time;
     VectorCopy(origin, l->origin);
+    lfx_lastSpawn = l;
 }
 
 /*
@@ -720,8 +1053,7 @@ qboolean CG_LightFxImpact(int weapon, const vec3_t origin, const vec3_t dir, con
         default:
             return qfalse;
     }
-    // Lift it off the wall so the light falls on it instead of grazing.
-    VectorMA(origin, 14.0f, dir, org);
+    CG_LightFxImpactOrigin(origin, dir, org);
     CG_LightFxSpawn(p, org, typeScale * cg_lightFxExplosion.value);
     return qtrue;
 }
@@ -1111,6 +1443,30 @@ static int QDECL CG_LightFxHaloCmp(const void* a, const void* b) {
     return d < 0 ? -1 : d > 0 ? 1 : 0;
 }
 
+/*
+lightfxclamp missile: a missile light that stays where the command put it, as
+a missile 100 ms into its flight would be, through the same CG_LightFxMissile
+a real one takes.
+*/
+static struct {
+    qboolean on;
+    trajectory_t pos;
+    vec3_t base; // where it is now
+    float radius;
+    vec3_t color;
+} lfx_testMissile;
+
+static void CG_LightFxTestMissile(void) {
+    vec3_t now;
+
+    if (!lfx_testMissile.on) {
+        return;
+    }
+    lfx_testMissile.pos.trTime = cg.time - 100;
+    BG_EvaluateTrajectory(&lfx_testMissile.pos, cg.time, now);
+    CG_LightFxMissile(now, lfx_testMissile.radius, lfx_testMissile.color, &lfx_testMissile.pos);
+}
+
 /* Every frame after the local entities: explosions first, then halos. */
 void CG_AddLightFx(void) {
     int i, n, now;
@@ -1127,6 +1483,7 @@ void CG_AddLightFx(void) {
     }
     lfx_lastMs = now;
     lfx_lastCount = 0;
+    CG_LightFxClampFrame();
 
     if (!CG_LightFxOn()) {
         lfx_numHalos = 0;
@@ -1143,7 +1500,9 @@ void CG_AddLightFx(void) {
         }
         life = l->p.life * (cg_lightFxDuration.value > 0.05f ? cg_lightFxDuration.value : 0.05f);
         age = cg.time - l->startTime;
-        if (l->hold) {
+        if (l->still > 0) {
+            age = l->still; // lightfxclamp place: one frame of the light, held
+        } else if (l->hold) {
             // lightfxtest: loop through the bright first third of the life
             age = (int)(age % (int)(life * 0.33f));
             if (age < 0) {
@@ -1208,6 +1567,8 @@ void CG_AddLightFx(void) {
             CG_LightFxBeamShade(i, scale);
         }
     }
+
+    CG_LightFxTestMissile();
 
     if (lfx_haloFrame == cg.clientFrame && lfx_numHalos > 0) {
         n = lfx_numHalos;
@@ -1343,6 +1704,7 @@ void CG_LightFxStats_f(void) {
     trap_Argv(1, arg, sizeof(arg));
     if (!Q_stricmp(arg, "reset")) {
         lfx_numFrames = 0;
+        memset(lfx_clampTotal, 0, sizeof(lfx_clampTotal));
         return;
     }
     n = lfx_numFrames < 512 ? lfx_numFrames : 512;
@@ -1355,4 +1717,216 @@ void CG_LightFxStats_f(void) {
               "%i lights sent, hdr peaks %s\n",
               lfx_frameMs, lfx_frameMs > 0 ? 1000.0f / lfx_frameMs : 0.0f, n > 1 ? fast / (n / 2) : 0.0f,
               n ? sorted[n / 2] : 0, n, lfx_lastCount, lfx_hdr ? "on" : "off");
+    {
+        const lfxClampStats_t* ti = &lfx_clampTotal[LFX_KIND_IMPACT];
+        const lfxClampStats_t* tm = &lfx_clampTotal[LFX_KIND_MISSILE];
+
+        CG_Printf("lightfx clamp (cg_lightFxClamp %i, cg_lightFxDebug %i; counted while either is on): "
+                  "impact %i lights, %i inside a brush, %i behind a wall, %i stuck; "
+                  "missile %i lights, %i inside a brush, %i behind a wall, %i stuck; "
+                  "%i moved by %.1f units (max %.1f), %i traces (at most %i in a frame)\n",
+                  cg_lightFxClamp.integer, cg_lightFxDebug.integer, ti->checked, ti->inside, ti->behind, ti->stuck,
+                  tm->checked, tm->inside, tm->behind, tm->stuck, ti->applied + tm->applied, ti->disp + tm->disp,
+                  ti->maxDisp > tm->maxDisp ? ti->maxDisp : tm->maxDisp, ti->traces + tm->traces, ti->peakTraces);
+    }
+}
+
+/*
+lightfxclamp bench [n]: what one clamp costs here.  Walks n paths of 14 and 48
+units from the view in a fixed spread of directions (the lengths of an impact
+and of a missile's step), through CG_LightFxClampPath, and times them
+together, so the cost of a trace shows over the millisecond clock.
+*/
+static void CG_LightFxClampBench(int n) {
+    lfxClampStats_t st;
+    int i, t0, t1, hits = 0;
+
+    n = n < 100 ? 100 : (n > 2000000 ? 2000000 : n);
+    memset(&st, 0, sizeof(st));
+    t0 = trap_Milliseconds();
+    for (i = 0; i < n; i++) {
+        // a spread over the sphere (golden angle), no randomness
+        float z = 1.0f - 2.0f * ((i % 997) + 0.5f) / 997.0f;
+        float r = (float)sqrt(1.0f - z * z);
+        float a = (float)i * 2.399963f;
+        vec3_t dir, from, to;
+
+        VectorSet(dir, r * (float)cos(a), r * (float)sin(a), z);
+        VectorMA(cg.refdef.vieworg, 1.5f, dir, from);
+        VectorMA(cg.refdef.vieworg, (i & 1) ? 14.0f : 48.0f, dir, to);
+        if (CG_LightFxClampPath(from, to, &st) != LFX_CLAMP_CLEAR) {
+            hits++;
+        }
+    }
+    t1 = trap_Milliseconds();
+    CG_Printf("lightfxclamp bench: %i paths in %i ms, %.2f us each, %i of them hit or started in solid\n", n, t1 - t0,
+              n > 0 ? (t1 - t0) * 1000.0f / n : 0.0f, hits);
+}
+
+/*
+lightfxclamp scan [n]: n rays in a fixed spread from the view, each to the
+first surface it meets (sky left out): what the impact light of a shot at that
+point would do, so a map's corners can be found.  Counts how many pushes (14
+units off the surface) end in a brush or behind a wall, and lists the five
+that move farthest, ready for `lightfxclamp place`.  Nothing is changed.
+*/
+static void CG_LightFxClampScan(int n) {
+    enum { BEST = 5 };
+    struct {
+        vec3_t origin, normal, from, to;
+        float d;
+        int kind;
+    } best[BEST];
+    lfxClampStats_t st;
+    int i, j, hits = 0, inside = 0, behind = 0, stuck = 0;
+
+    n = n < 100 ? 100 : (n > 200000 ? 200000 : n);
+    memset(&st, 0, sizeof(st));
+    memset(best, 0, sizeof(best));
+    for (i = 0; i < n; i++) {
+        float z = 1.0f - 2.0f * ((i % 1009) + 0.5f) / 1009.0f;
+        float r = (float)sqrt(1.0f - z * z);
+        float a = (float)i * 2.399963f;
+        vec3_t dir, end, want, wanted;
+        trace_t tr;
+        int res;
+        float d;
+
+        VectorSet(dir, r * (float)cos(a), r * (float)sin(a), z);
+        VectorMA(cg.refdef.vieworg, 3000.0f, dir, end);
+        CG_Trace(&tr, cg.refdef.vieworg, NULL, NULL, end, ENTITYNUM_NONE, MASK_SOLID);
+        if (tr.fraction >= 1.0f || tr.startsolid || (tr.surfaceFlags & SURF_SKY)) {
+            continue;
+        }
+        hits++;
+        res = CG_LightFxImpactWalk(tr.endpos, tr.plane.normal, want, &st);
+        if (res == LFX_CLAMP_STUCK) {
+            stuck++;
+            continue;
+        }
+        if (res == LFX_CLAMP_CLEAR) {
+            continue;
+        }
+        res == LFX_CLAMP_INSIDE ? inside++ : behind++;
+        VectorMA(tr.endpos, 14.0f, tr.plane.normal, wanted);
+        d = Distance(wanted, want);
+        for (j = 0; j < BEST; j++) {
+            if (d > best[j].d) {
+                memmove(&best[j + 1], &best[j], (BEST - 1 - j) * sizeof(best[0]));
+                VectorCopy(tr.endpos, best[j].origin);
+                VectorCopy(tr.plane.normal, best[j].normal);
+                VectorCopy(wanted, best[j].from);
+                VectorCopy(want, best[j].to);
+                best[j].d = d;
+                best[j].kind = res;
+                break;
+            }
+        }
+    }
+    CG_Printf("lightfxclamp scan: %i rays, %i surfaces, %i pushes end inside a brush, %i behind a wall, %i with no open start\n",
+              n, hits, inside, behind, stuck);
+    for (j = 0; j < BEST && best[j].d > 0.0f; j++) {
+        // a place to look at it from: on the ray the view saw it by, 160 units off at most
+        vec3_t back, cam;
+        float dist = Distance(cg.refdef.vieworg, best[j].origin);
+
+        VectorSubtract(cg.refdef.vieworg, best[j].origin, back);
+        VectorNormalize(back);
+        VectorMA(best[j].origin, dist < 160.0f ? dist : 160.0f, back, cam);
+        CG_Printf("  %s, %.1f units: lightfxclamp place rocket %.2f %.2f %.2f %.3f %.3f %.3f\n"
+                  "    seen from cg_demoCam \"%.1f %.1f %.1f %.1f %.1f %.1f\"\n",
+                  best[j].kind == LFX_CLAMP_INSIDE ? "inside" : "behind", best[j].d, best[j].origin[0],
+                  best[j].origin[1], best[j].origin[2], best[j].normal[0], best[j].normal[1], best[j].normal[2],
+                  cam[0], cam[1], cam[2], best[j].origin[0], best[j].origin[1], best[j].origin[2]);
+    }
+}
+
+/*
+lightfxclamp place <weapon> <x y z> <nx ny nz> [age]: the explosion light of
+a shot that hit that point (a surface with that normal), through the same
+CG_LightFxImpact a real one takes (so cg_lightFxClamp counts), held still at
+age ms (default 60, the hot flash) until `lightfxclamp clear`.
+lightfxclamp missile <x y z> <vx vy vz>: a rocket's light where a missile
+travelling with that velocity would be 100 ms into its flight, held there.
+*/
+void CG_LightFxClamp_f(void) {
+    char arg[64];
+    vec3_t a, b;
+    int i, weapon = WP_ROCKET_LAUNCHER;
+
+    trap_Argv(1, arg, sizeof(arg));
+    if (!Q_stricmp(arg, "bench")) {
+        trap_Argv(2, arg, sizeof(arg));
+        CG_LightFxClampBench(arg[0] ? atoi(arg) : 20000);
+        return;
+    }
+    if (!Q_stricmp(arg, "scan")) {
+        trap_Argv(2, arg, sizeof(arg));
+        CG_LightFxClampScan(arg[0] ? atoi(arg) : 20000);
+        return;
+    }
+    if (!Q_stricmp(arg, "clear")) {
+        for (i = 0; i < LFX_MAX_LIGHTS; i++) {
+            if (lfx_lights[i].still) {
+                lfx_lights[i].active = qfalse;
+                lfx_lights[i].still = 0;
+                lfx_lights[i].hold = qfalse;
+            }
+        }
+        lfx_testMissile.on = qfalse;
+        return;
+    }
+    if (!Q_stricmp(arg, "place") && trap_Argc() >= 9) {
+        char w[16];
+        int age;
+
+        trap_Argv(2, w, sizeof(w));
+        if (!Q_stricmp(w, "grenade")) {
+            weapon = WP_GRENADE_LAUNCHER;
+        } else if (!Q_stricmp(w, "plasma")) {
+            weapon = WP_PLASMAGUN;
+        } else if (!Q_stricmp(w, "rail")) {
+            weapon = WP_RAILGUN;
+        } else if (!Q_stricmp(w, "bfg")) {
+            weapon = WP_BFG;
+        }
+        for (i = 0; i < 3; i++) {
+            trap_Argv(3 + i, arg, sizeof(arg));
+            a[i] = (float)atof(arg);
+            trap_Argv(6 + i, arg, sizeof(arg));
+            b[i] = (float)atof(arg);
+        }
+        trap_Argv(9, arg, sizeof(arg));
+        age = arg[0] ? atoi(arg) : 60;
+        lfx_lastSpawn = NULL;
+        if (CG_LightFxImpact(weapon, a, b, NULL) && lfx_lastSpawn) {
+            lfx_lastSpawn->hold = qtrue;
+            lfx_lastSpawn->still = age > 0 ? age : 60;
+            CG_Printf("lightfxclamp place: light at (%.1f %.1f %.1f), cg_lightFxClamp %i\n", lfx_lastSpawn->origin[0],
+                      lfx_lastSpawn->origin[1], lfx_lastSpawn->origin[2], cg_lightFxClamp.integer);
+        } else {
+            CG_Printf("lightfxclamp place: no light (cg_lightFx %i)\n", cg_lightFx.integer);
+        }
+        return;
+    }
+    if (!Q_stricmp(arg, "missile") && trap_Argc() >= 8) {
+        for (i = 0; i < 3; i++) {
+            trap_Argv(2 + i, arg, sizeof(arg));
+            a[i] = (float)atof(arg);
+            trap_Argv(5 + i, arg, sizeof(arg));
+            b[i] = (float)atof(arg);
+        }
+        memset(&lfx_testMissile, 0, sizeof(lfx_testMissile));
+        lfx_testMissile.on = qtrue;
+        lfx_testMissile.pos.trType = TR_LINEAR;
+        VectorMA(a, -0.1f, b, lfx_testMissile.pos.trBase); // it was 100 ms ago where it is now minus 0.1 s of velocity
+        VectorCopy(b, lfx_testMissile.pos.trDelta);
+        lfx_testMissile.radius = 200.0f;
+        VectorSet(lfx_testMissile.color, 1.0f, 0.75f, 0.0f);
+        CG_Printf("lightfxclamp missile: held at (%.1f %.1f %.1f), cg_lightFxClamp %i\n", a[0], a[1], a[2],
+                  cg_lightFxClamp.integer);
+        return;
+    }
+    CG_Printf("usage: lightfxclamp bench [n] | scan [n] | place <rocket|grenade|plasma|rail|bfg> <x y z> <nx ny nz> [age ms] | "
+              "missile <x y z> <vx vy vz> | clear\n");
 }

@@ -474,6 +474,56 @@ The GPU cost is the dlight passes: the budget caps how many, wide beam lights
 touch more surfaces than the halos they replace. CPU: at most 16 x 8 lights
 and a 16-beam equaliser per light, negligible.
 
+### Lights in open space (`cg_lightFxClamp`, FX-34c)
+
+The light of an impact sits 14 units off the surface it hit, and a missile's
+light sits on the missile. Either can end up inside a brush: the 14-unit push
+along the normal runs into a nearby surface at a corner (a step against a pillar,
+a 45 degree trim), and a missile that hit a wall is still drawn for a frame or
+two, extrapolated into the brush, before the snapshot that removes it arrives
+(a grenade does the same across a bounce). A light in there lights, and with the
+dynamic-light shadow maps shadows from, the wrong side of the surface.
+
+`cg_lightFxClamp` (archived, default `1`; needs `cg_lightFx 1`):
+
+| value | what moves |
+| --- | --- |
+| 0 | nothing |
+| 1 | a light that is **inside a brush** |
+| 2 | also a light in open space but **past a wall** the path to it crossed (a thin wall, a floor) |
+
+Each light is walked with one `CG_Trace` (point, `MASK_SOLID`) from a point known
+to be open to where it wants to be: for an impact, the impact point pushed 1.5
+units along the normal (then 0.5, then the point itself, when that is in solid
+too) to the 14-unit place; for a missile, where its own trajectory had it up to
+100 ms ago (never before the trajectory began) to where it is now. A clear path
+leaves the light exactly as it was (same floats), a blocked one stops it 2 units
+short of what the path hit. Lights that have no open start point are left alone
+and counted.
+
+Measured on four busy bot demos (fixed 8 ms frames, `fixedtime`, so every run is
+the same): 1 of 1106 impact lights and 166 of 9932 frames of missile lights
+(1.7 percent) were inside a brush, and another 1 impact light and 73 missile
+frames (0.7 percent) were past a wall; with clamp 0 and 1 the lights sent to the
+renderer have the same origins and radii in every frame except those lights
+themselves. Cost: 0.16 to 0.3 microseconds a trace, about one trace a frame; far
+below the millisecond clock.
+
+Debug (`cg_lightFxDebug`, not archived): 1 prints a line per frame in which a light
+was inside a brush, behind a wall or had no open start point; 2 a line per light
+(also with `cg_lightFxClamp 0`, where the lights are only counted); 3 lists every
+light sent to the renderer; 4 draws a red dot where a light was and a green one
+where it went (or would go). `lightfxstats` adds the totals since
+`lightfxstats reset` and the most traces of one frame.
+
+`lightfxclamp` (console): `scan [n]` finds the corners of the map the view sees
+(n rays; it lists the pushes that end in a brush or past a wall, with the
+`place` line and a `cg_demoCam` to look at each), `place <weapon> <x y z> <nx ny nz> [age]`
+holds the explosion light of a shot at that point still (through the same
+`CG_LightFxImpact`), `missile <x y z> <vx vy vz>` holds a rocket's light where a
+missile travelling so would be 100 ms into its flight, `bench [n]` times the
+clamp, `clear` removes them.
+
 ## Rail trail styles 3 to 6 (FX-46)
 
 `cg_railStyle` (archived, `1` to `6`, default `1`) now also has four trails
@@ -1333,6 +1383,41 @@ Found in the EV-02 showcase (cine preset v5, 2560x1440). Evidence, stills and pe
   timed from the death animation (stable over seeks); bodies already lying dead and body queue copies stay
   dark. The cine preset should set 1500.
 - **Gauntlet styles on bodies**: see `cg_gauntletWorldScale` above.
+
+## FX-58: edge chips over the sky, and the audit that catches it
+
+Bug (live, CA, `r_edgeChip 1`): large streaked or smeared patches where the sky should be. Cause: the FX-43 inner
+hulls (`r_edgeChipSafety 1`) were built in every solid brush near a chipped stretch, sky brushes included. The sky is
+drawn at infinity, so nothing at a sky side hides what is inside the brush: the hull, 0.25 units in, covered the
+sky, drawn with a neighbouring wall's surface whose texture was projected straight onto hull sides across its
+plane (one texel row smeared along them: the streaks).
+
+Fix (`tr_edgechip.c`, `EC_BrushLook`/`EC_HullOk`): a brush gets a hull only when its sides hide it (no sky side,
+nothing seen through: blended, alpha tested, portal, translucent; a brush of nodraw sides only when none of its
+sides is open to the map). A stretch on a brush that cannot hold a hull, or on one of its planes, stays plain.
+The other safety nets had the same fault (found by the audit below): a V under the edge of a brush thinner than
+the V stood in the open, a sunk face could sit in a brush with a sky side. Every net and hull triangle is now kept
+only when its corners and centre are each inside a brush that can hide it (`EC_NetTriHidden`, 0.1 unit slack).
+Hull sides and Vs are textured after turning them onto their surface's plane, from one triangle of the surface
+(`EC_HullSample`), so their mapping is an undistorted copy of the face's, never degenerate.
+
+**Audit** (`r_edgeChipDebug 16`, latched, load time): every triangle the chips added or rebuilt (cut faces,
+chamfers, sunk faces, Vs, hulls) is checked for
+- `uv` (chamfers, Vs, hulls): texture scale stretched or squeezed more than 3x against its surface's own over
+  more than 16 units (a chamfer's few projected units do not count);
+- `outside` (all but cut faces): its centre in no solid brush (0.1 unit tolerance), i.e. past the brush it came from;
+- `unhidden` (all but cut faces): its centre only in brushes that cannot hide it (sky, see-through, exposed nodraw).
+
+Cut faces are pieces of the map's own faces in place, sunk faces copies of them with their texture: what they
+could flag is the map's own (faces of nonsolid brushes, unevenly mapped surfaces), so they are left out of `uv`,
+and cut faces out of `outside`. It prints `edgechip audit: <map>: N triangles checked; uv U, outside O, unhidden H | ...` (per kind), plus the
+first 24 offenders with their position and shader. `r_edgeChipDebug 48` (16 + 32) builds the hulls and safety
+nets as before FX-58, so the audit can be checked to still find them. Regression run over Quake Live's CA and duel pools:
+
+    python3 /mnt/4TB/ioquakelive-videos/tools/edgechip_audit.py --game <game dir> --home <home> --out <dir>/after.json
+    python3 /mnt/4TB/ioquakelive-videos/tools/edgechip_audit.py ... --debug 48 --out <dir>/before.json
+
+A good build reports 0 on every count, every map. Results and stills: `/mnt/500ssd/ioquakelive/work/FX-58/`.
 
 ## 11. Debugging
 

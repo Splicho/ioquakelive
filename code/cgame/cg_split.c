@@ -59,6 +59,7 @@ static int spNumLights;
 
 static qboolean spRecording;
 static qboolean spFrame;
+static qboolean spBroadcast;
 static int spOwner = -1;
 static qboolean spOn;
 static int spClient = -1;
@@ -78,6 +79,16 @@ static qboolean CG_SplitAllowed(void) {
         return qtrue;
     }
     return cgs.clientinfo[cg.clientNum].team == TEAM_SPECTATOR ? qtrue : qfalse;
+}
+
+// The legacy split owns cg_splitClient. Local composition must never
+// select a client there, including on teardown or when switching modes.
+qboolean CG_SplitLocalAllowed(void) {
+    if (spOn || !CG_SplitAllowed() || cg.snap->ps.pm_type == PM_INTERMISSION) {
+        return qfalse;
+    }
+    return cg.demoPlayback || (cgs.clientinfo[cg.clientNum].infoValid && cg.snap->ps.pm_type == PM_SPECTATOR &&
+                               (cg.snap->ps.persistant[PERS_TEAM] == TEAM_SPECTATOR || (cg.snap->ps.eFlags & EF_SPECTATOR)));
 }
 
 static qboolean CG_SplitCandidate(int i, int left) {
@@ -189,6 +200,11 @@ void CG_SplitBeginFrame(void) {
     spOwner = -1;
     spFrame = qfalse;
     spRecording = qfalse;
+    spBroadcast = CG_BroadcastBeginFrame();
+    if (spBroadcast) {
+        spRecording = qtrue;
+        return;
+    }
     if (!spOn) {
         CG_SplitPublish();
         return;
@@ -261,9 +277,51 @@ void CG_SplitStopRecording(void) {
     spRecording = qfalse;
 }
 
+static int CG_SplitEyeHeight(const entityState_t* state) {
+    int anim = state->legsAnim & ~ANIM_TOGGLEBIT;
+
+    if (state->eFlags & EF_DEAD) {
+        return DEAD_VIEWHEIGHT;
+    }
+    if (anim == LEGS_IDLECR || anim == LEGS_WALKCR || anim == LEGS_BACKCR) {
+        return CROUCH_VIEWHEIGHT;
+    }
+    return DEFAULT_VIEWHEIGHT;
+}
+
+// Only called after CG_AddPacketEntities has evaluated this snapshot.
+// Never use the legacy split's last seen pose in a local broadcast.
+qboolean CG_SplitPlayerView(int client, vec3_t eye, vec3_t angles) {
+    const centity_t* cent;
+    const entityState_t* state;
+
+    if (client < 0 || client >= cgs.maxclients || client >= MAX_CLIENTS ||
+        !CG_SplitCandidate(client, cg.snap->ps.clientNum) || cg.time < cg.snap->serverTime || cg.hyperspace) {
+        return qfalse;
+    }
+    cent = &cg_entities[client];
+    state = &cent->currentState;
+    if (!cent->currentValid || state->number != client || state->clientNum != client ||
+        state->eType != ET_PLAYER || (state->eFlags & (EF_DEAD | EF_NODRAW))) {
+        return qfalse;
+    }
+    // Between snapshots require both samples in the same segment. In
+    // particular, don't extrapolate through a stall, respawn or map restart.
+    if ((cg.time != cg.snap->serverTime || cg.timeFraction > 0) &&
+        (!cg.nextSnap || !cent->interpolate || cent->nextState.eType != ET_PLAYER ||
+         cent->nextState.clientNum != client || cent->nextState.number != client ||
+         ((cg.nextSnap->snapFlags ^ cg.snap->snapFlags) & SNAPFLAG_SERVERCOUNT))) {
+        return qfalse;
+    }
+    VectorCopy(cent->lerpOrigin, eye);
+    eye[2] += CG_SplitEyeHeight(state);
+    VectorCopy(cent->lerpAngles, angles);
+    angles[ROLL] = 0;
+    return !(trap_CM_PointContents(eye, 0) & CONTENTS_SOLID);
+}
+
 static void CG_SplitTrackSecond(void) {
     centity_t* cent = &cg_entities[spClient];
-    int anim;
 
     spSeen = cent->currentValid && cent->currentState.eType == ET_PLAYER && cent->currentState.clientNum == spClient;
     if (!spSeen) {
@@ -271,14 +329,7 @@ static void CG_SplitTrackSecond(void) {
     }
     VectorCopy(cent->lerpOrigin, spOrigin);
     VectorCopy(cent->lerpAngles, spAngles);
-    anim = cent->currentState.legsAnim & ~ANIM_TOGGLEBIT;
-    if (cent->currentState.eFlags & EF_DEAD) {
-        spViewHeight = DEAD_VIEWHEIGHT;
-    } else if (anim == LEGS_IDLECR || anim == LEGS_WALKCR || anim == LEGS_BACKCR) {
-        spViewHeight = CROUCH_VIEWHEIGHT;
-    } else {
-        spViewHeight = DEFAULT_VIEWHEIGHT;
-    }
+    spViewHeight = CG_SplitEyeHeight(&cent->currentState);
     spSeenTime = cg.time;
     spHadView = qtrue;
 }
@@ -287,39 +338,17 @@ static float CG_SplitFovX(float fovY, int width, int height) {
     return atan(tan(DEG2RAD(fovY * 0.5f)) * width / (float)height) * 360.0f / M_PI;
 }
 
-qboolean CG_SplitRender(void) {
-    refdef_t full, left, right;
+void CG_SplitViewport(refdef_t* view, int x, int y, int width, int height) {
+    view->x = x;
+    view->y = y;
+    view->width = width;
+    view->height = height;
+    view->fov_x = CG_SplitFovX(view->fov_y, width, height);
+}
+
+void CG_SplitReplay(int client) {
     refEntity_t ent;
-    vec3_t angles;
-    int i, half;
-
-    spRecording = qfalse;
-    if (!spFrame) {
-        return qfalse;
-    }
-
-    full = cg.refdef;
-    half = full.width / 2;
-
-    left = full;
-    left.width = half;
-    left.fov_x = CG_SplitFovX(full.fov_y, left.width, left.height);
-    trap_R_RenderScene(&left);
-
-    CG_SplitTrackSecond();
-    if (!spHadView) {
-        return qtrue;
-    }
-    right = full;
-    right.x = full.x + half;
-    right.width = full.width - half;
-    right.fov_x = CG_SplitFovX(full.fov_y, right.width, right.height);
-    VectorCopy(spOrigin, right.vieworg);
-    right.vieworg[2] += spViewHeight;
-    VectorCopy(spAngles, angles);
-    angles[ROLL] = 0;
-    AnglesToAxis(angles, right.viewaxis);
-    memset(right.areamask, 0, sizeof(right.areamask));
+    int i;
 
     trap_R_ClearScene();
     for (i = 0; i < spNumEnts; i++) {
@@ -328,7 +357,7 @@ qboolean CG_SplitRender(void) {
         if (s->ent.renderfx & RF_FIRST_PERSON) {
             continue;
         }
-        if (s->owner == spClient && s->ent.reType != RT_LIGHTNING && s->ent.reType != RT_BEAM) {
+        if (s->owner == client && s->ent.reType != RT_LIGHTNING && s->ent.reType != RT_BEAM) {
             continue;
         }
         ent = s->ent;
@@ -353,6 +382,43 @@ qboolean CG_SplitRender(void) {
             trap_R_AddLightToScene(l->org, l->intensity, l->r, l->g, l->b);
         }
     }
+}
+
+qboolean CG_SplitRender(void) {
+    refdef_t full, left, right;
+    vec3_t angles;
+    int half;
+
+    spRecording = qfalse;
+    if (spBroadcast) {
+        spFrame = CG_BroadcastRender();
+        return spFrame;
+    }
+    if (!spFrame) {
+        return qfalse;
+    }
+
+    full = cg.refdef;
+    half = full.width / 2;
+
+    left = full;
+    CG_SplitViewport(&left, full.x, full.y, half, full.height);
+    trap_R_RenderScene(&left);
+
+    CG_SplitTrackSecond();
+    if (!spHadView) {
+        return qtrue;
+    }
+    right = full;
+    CG_SplitViewport(&right, full.x + half, full.y, full.width - half, full.height);
+    VectorCopy(spOrigin, right.vieworg);
+    right.vieworg[2] += spViewHeight;
+    VectorCopy(spAngles, angles);
+    angles[ROLL] = 0;
+    AnglesToAxis(angles, right.viewaxis);
+    memset(right.areamask, 0, sizeof(right.areamask));
+
+    CG_SplitReplay(spClient);
     trap_R_RenderScene(&right);
     return qtrue;
 }
@@ -422,6 +488,9 @@ void CG_SplitDraw2D(void) {
     int left = CG_SplitLeft();
     const centity_t* cent;
 
+    if (spBroadcast) {
+        return;
+    }
     CG_SetWidescreen(WIDESCREEN_STRETCH);
     if (!spHadView) {
         trap_R_SetColor(panel);

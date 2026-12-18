@@ -593,7 +593,7 @@ void R_SetupProjection(viewParms_t* dest, float zProj, float zFar, qboolean comp
 void R_SetupProjectionZ(viewParms_t* dest) {
     float zNear, zFar, depth;
 
-    zNear = r_znear->value;
+    zNear = dest->zNear > 0.0f ? dest->zNear : r_znear->value;
     zFar = dest->zFar;
 
     depth = zFar - zNear;
@@ -1200,6 +1200,11 @@ static void R_AddEntitySurface(int entityNum) {
         return;
     }
 
+    // a dynamic light's shadow: not the model the light sits in, nor one out of its reach
+    if ((tr.viewParms.flags & VPF_DLIGHTSHADOW) && R_DlightShadowSkipEntity(ent)) {
+        return;
+    }
+
     switch (ent->e.reType) {
         case RT_PORTALSURFACE:
             break;
@@ -1270,9 +1275,12 @@ void R_AddEntitySurfaces(void) {
 void R_GenerateDrawSurfs(void) {
     R_AddWorldSurfaces();
 
-    R_AddPolygonSurfaces();
+    // a dynamic light's shadow face: polygons (marks, particles) are all blended
+    if (!(tr.viewParms.flags & VPF_DLIGHTSHADOW)) {
+        R_AddPolygonSurfaces();
+    }
 
-    if (!(tr.viewParms.flags & VPF_SHADOWMAP)) {
+    if (!(tr.viewParms.flags & (VPF_SHADOWMAP | VPF_DLIGHTSHADOW))) {
         R_SetFarClip();
     }
 
