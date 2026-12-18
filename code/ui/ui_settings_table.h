@@ -325,6 +325,7 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_WEAPONS, "Gun Model", "cg_drawgun", ST_SELECT, 0.0f, 3.0f, 0.0f, stOpts_cg_drawgun, 4, "Alter the display of your currently held weapon.", 0},
     {ST_TAB_WEAPONS, "Gun Position", "cg_guny", ST_SELECT, 0.0f, 0.0f, 0.0f, stOpts_cg_guny, 4, "The screen alignment of your held weapon.", 0},
     {ST_TAB_WEAPONS, "Gun Skin", "cg_gunskin", ST_SELECT, 0.0f, 1.0f, 0.0f, stOpts_cg_gunskin, 2, "Use a fullbright weapon skin for your own held weapon.", 0},
+    {ST_TAB_WEAPONS, "Enemy Weapon Brightness", "cg_enemyweaponbrightness", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Dim fullbright skins on enemy guns. Use 1 for full brightness or 0.5 for half. Requires the enemy option in cg_drawBrightWeapons (4).", 0},
     {ST_TAB_WEAPONS, "Muzzle Flash", "cg_muzzleflash", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Toggle the display of your weapons' muzzle flash.", 0},
     {ST_TAB_WEAPONS, "Brass Ejections", "cg_brasstime", ST_SELECT, 0.0f, 0.0f, 0.0f, stOpts_cg_brasstime, 4, "The amount of time brass ejections remain in the worldspace.", 0},
     {ST_TAB_WEAPONS, "Impact Marks", "cg_impactmarktime", ST_SELECT, 0.0f, 10000.0f, 0.0f, stOpts_cg_impactmarktime, 4, NULL, 0},
@@ -555,6 +556,7 @@ static const struct {
     const char* name;
     const char* value;
 } stLateCvars[] = {
+    {"cg_enemyWeaponBrightness", "1"},
     {"ch_chatScale", "1"},
     {"cg_lightFx", "0"},
     {"cg_lavaSmoke", "0"},

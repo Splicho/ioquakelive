@@ -1396,7 +1396,8 @@ static const byte cg_brightWeaponColors[WP_NUM_WEAPONS][3] = {
 };
 
 void CG_BrightWeapon(refEntity_t* ent, int weaponNum, int owner, brightWeapon_t kind) {
-    int bit, viewerTeam, ownerTeam;
+    int bit, viewerTeam, ownerTeam, i;
+    float brightness = 1.0f;
     qboolean ownSkin;
 
     ownSkin = (kind == BRIGHTWEAPON_OWN_VIEW && cg_gunSkin.integer == 1);
@@ -1419,6 +1420,10 @@ void CG_BrightWeapon(refEntity_t* ent, int weaponNum, int owner, brightWeapon_t 
             bit = 2;
         } else {
             bit = 4;
+            // In free-for-all the viewer's third-person gun also uses this bit.
+            if (owner != cg.predictedPlayerState.clientNum) {
+                brightness = cg_enemyWeaponBrightness.value;
+            }
         }
     }
     if (!ownSkin && !(cg_drawBrightWeapons.integer & bit)) {
@@ -1426,9 +1431,9 @@ void CG_BrightWeapon(refEntity_t* ent, int weaponNum, int owner, brightWeapon_t 
     }
 
     ent->customShader = cgs.media.brightWeaponShader;
-    ent->shaderRGBA[0] = cg_brightWeaponColors[weaponNum][0];
-    ent->shaderRGBA[1] = cg_brightWeaponColors[weaponNum][1];
-    ent->shaderRGBA[2] = cg_brightWeaponColors[weaponNum][2];
+    for (i = 0; i < 3; i++) {
+        ent->shaderRGBA[i] = (byte)(cg_brightWeaponColors[weaponNum][i] * brightness + 0.5f);
+    }
     ent->shaderRGBA[3] = 255;
 }
 

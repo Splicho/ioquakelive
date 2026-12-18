@@ -1584,6 +1584,7 @@ static const cvarHelp_t cvarHelp[] = {
                              HV("8") "The ones lying on the map\n"
                              HV("16") "Everyone's while you spectate with the free camera"},
     {"cg_gunSkin", "0 draws your held weapon normally; 1 draws it with the fullbright weapon skin"},
+    {"cg_enemyWeaponBrightness", "brightness of fullbright enemy guns when cg_drawBrightWeapons includes 4, from 0 (black) to 1 (default)"},
     {"cg_filter_angles", "smooths the view by averaging its angles over this many frames, up to 31; 0 for none"},
     {"cg_lightningImpactCap", "closer than this distance the lightning gun's impact gets smaller; 0 keeps it whole"},
     {"cg_skipItems", "hides the items lying on the map; their timers stay"},
