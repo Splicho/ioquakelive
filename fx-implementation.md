@@ -381,6 +381,54 @@ call `RB_TaaMotion` for the view without jittering (`taaJitter` 0).
 * Entities are matched by model and distance: two identical models crossing
   in one frame can swap (one frame of wrong motion, clipped).
 
+## Contact shadows, r_contactShadows (FX-38)
+
+`r_contactShadows 1` (or `2`, demos only; latched) in renderergl2,
+`code/renderergl2/tr_contactshadow.c`, shader `glsl/contactshadow_fp.glsl`
+(vertex shader shared with the AO, `ao_vp.glsl`).
+
+**Where.** Main view only, right after the depth prepass, next to the AO.
+The prepass is drawn in two parts when the pass will run
+(`backEnd.prepassPart`): the world, brush models and the view weapon first,
+then a depth copy (`_csWorldDepth`), then the other models. A pixel is a
+model where the full depth is in front of the world's.
+
+**March** (half resolution by default, one pixel of each 2x2, rotating with
+r_taa): view position and a normal from the depth; faces turned from the light
+get nothing; `r_contactShadowSteps` steps over `r_contactShadowLength` units
+toward the light, jittered with interleaved gradient noise (fixed on screen
+without TAA, golden-ratio shift per frame with it). A step behind the depth
+there by more than a bias and less than `r_contactShadowThickness` is shadow,
+softened toward the end of the ray and toward the thickness. The world only
+casts on models (its shadows on itself are in the lightmap); models cast on
+everything. Then a depth-aware 2x2 bilinear (3x3 at full res) upsample to
+an R8 visibility with the strength in it, read by the main pass on `CS_TMU`
+(11; 13 is the dynamic light shadow atlas).
+
+**Light.** Sun direction when the map has one (`tr.sunLight`) and the light
+grid at the eye points at it (tr_bsp.c's 0.75 test, blended); else the
+grid's dominant direction at the eye. Clamped to at least 0.35 up. Weight =
+how directed the grid light is there (ambient clamped like entity lighting).
+Eased over 0.2 s, reset on cuts. Only the viewer's position is used.
+
+**Combining** (no double darkening): lightall multiplies the directed
+share only (light grid directed light, the 75% directed split of the
+lightmap, the r_sunlightMode sun); with r_sunShadows and contact shadows
+marched toward the sun, the contact shadow is folded into the screen shadow
+mask as `min()` where the mask is lit and stays on the baked direct share
+where it is dark (per pixel: `contact = mix(c, 1, mask)`), marched toward
+the light grid it is never folded in (`u_ContactShadowParams.w`); with r_ao
+the directed share gets `min(ao, contact)`; generic / vertex-lit stages
+(r_vertexLight) get `0.25*ao + 0.75*min(ao, contact)`; r_playerShadows and
+the `markShadow` blob add only the darkness beyond what the contact shadow
+gave: they take back `mix(1, c', 0.75)` with `c' = min(ao, c) / ao` when
+r_ao ran (they read the AO result too), and nothing over lightall receivers
+in a view whose contact shadows went into the sun mask (Titan, FX-38
+integration: taking back the full share there made the floor brighter with
+the effect on). Dynamic lights and the view weapon never get it. Fullbright
+skins (the cine preset's `keel/bright` enemies) take no light, so no
+contact shadow either.
+
 ## Lens flares and lens dirt (FX-40)
 
 `r_lensFlare` 0/1/2 (2 = demos only), `r_lensFlareStrength`, `r_lensDirt` (strength, 0 = off), plus
