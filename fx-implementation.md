@@ -105,7 +105,10 @@ it. Alpha-tested shaders are skipped, because the pass has no alpha test.
   layer gets three taps for a colour fringe, which widens with depth.
 - Under water, the net is projected from the water plane along a refracted
   light that drifts sideways with depth and towards walls, so the net runs
-  down walls stretched rather than in streaks.
+  down walls stretched rather than in streaks. Models (lit by the light
+  grid) keep only the common drift: their normals turn within a few units,
+  and the drift towards the normal squeezed the net into thin stripes
+  across a player's legs and arms.
 - Above water, it becomes softer horizontal bands up to `r_causticsAbove`.
 - **Weights.** Strength falls off as `exp(-depth / r_causticsDepth)`,
   ramps in over the first few units under the surface, and fades out over
