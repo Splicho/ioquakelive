@@ -617,6 +617,14 @@ enum {
     SSRDEF_COUNT
 };
 
+/* the water caustic pass (r_caustics) */
+enum {
+    CAUSTICSDEF_STATIC = 0,
+    CAUSTICSDEF_VERTEX_ANIMATION,
+    CAUSTICSDEF_BONE_ANIMATION,
+    CAUSTICSDEF_COUNT
+};
+
 enum {
     GLSL_INT,
     GLSL_FLOAT,
@@ -1003,6 +1011,7 @@ typedef struct srfEdgeChip_s {
     struct msurface_s** partners;  // surfaces sharing a chipped edge with this one
     int numPartners;
     int drawnView;  // tr.viewCount when drawn chipped
+    vec3_t bounds[2];  // of the surface, with the chips (r_caustics picks surfaces by it)
 } srfEdgeChip_t;
 
 typedef struct {
@@ -1461,6 +1470,7 @@ typedef struct {
     qboolean waterMaskDrawn; /* and it found some */
     qboolean ssrFill;        /* the depth fill in progress is the material pass of the screen space reflections */
     qboolean velocityFill;   /* the depth fill in progress is the entity motion of r_taa */
+    qboolean causticFill;    /* the depth fill in progress is the water caustic pass (r_caustics) */
     qboolean softSprites;    /* tr.softDepthImage holds this view's opaque depth: sprites fade into it */
 
     GLsync frameFences[MAX_FRAME_FENCES];
@@ -1504,6 +1514,7 @@ typedef struct {
     image_t* sunRaysImage;
     image_t* renderDepthImage;
     image_t* waterDepthImage;
+    image_t* causticsImage;  // the tileable caustic net of r_caustics
     image_t* softDepthImage;
     image_t* pshadowMaps[MAX_DRAWN_PSHADOWS];
     image_t* screenScratchImage;
@@ -1578,6 +1589,7 @@ typedef struct {
     shaderProgram_t lightallShader[LIGHTDEF_COUNT];
     shaderProgram_t shadowmapShader[SHADOWMAPDEF_COUNT];
     shaderProgram_t ssrGbufferShader[SSRDEF_COUNT];
+    shaderProgram_t causticsShader[CAUSTICSDEF_COUNT];
     shaderProgram_t pshadowShader;
     shaderProgram_t down4xShader;
     shaderProgram_t bokehShader;
@@ -2458,6 +2470,19 @@ void RB_Dof(FBO_t* fbo, ivec4_t box);
 
 /* water refraction */
 void R_WaterRefractionInit(void);
+
+/* water caustics (tr_caustics.c) */
+extern cvar_t* r_caustics;
+extern cvar_t* r_causticsDebug;
+void R_CausticsInit(void);
+image_t* R_CreateCausticsImage(void);
+void R_CausticsWorld(world_t* w, const byte* fileBase, const dheader_t* header);
+int RB_CausticsSplit(const drawSurf_t* drawSurfs, int numDrawSurfs);
+void RB_CausticsPass(drawSurf_t* drawSurfs, int numOpaque);
+shaderProgram_t* RB_CausticsProgram(void);
+void RB_CausticsBatch(shaderProgram_t* sp, const shaderCommands_t* input, qboolean world);
+const char* R_CausticsStatus(void);
+qboolean R_ImageMeanColor(const image_t* image, vec3_t out);
 void RB_RenderDrawSurfList(drawSurf_t* drawSurfs, int numDrawSurfs);
 void RB_WaterMask(drawSurf_t* drawSurfs, int numDrawSurfs);
 void RB_WaterRefraction(FBO_t* fbo, ivec4_t box);
