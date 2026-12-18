@@ -300,6 +300,100 @@ Prototypes: the grenade, MG / HMG / chaingun, nailgun and prox looks are the
 lighter prototypes the ticket asked for; the gauntlet styles and the BFG are
 the full ones.
 
+## Impact debris (FX-41)
+
+`code/cgame/cg_impactdebris.c`. Rocket, grenade, prox and rail impacts throw
+chips, sparks, embers and a little dust that fly, bounce, slide, settle and
+fade; bullets and shotgun pellets throw a few too. Off by default.
+
+| cvar | default | what |
+|---|---|---|
+| `cg_impactDebris` | 0 | 0 off, 1 on, 2 only during demo playback |
+| `cg_impactDebrisBullets` | 1 | with the above on: machinegun, heavy machinegun, chaingun and shotgun impacts throw debris too (a few chips on stone, sparks on metal) |
+| `cg_impactDebrisScale` | 1 | particle count, 0..2 |
+| `cg_impactDebrisProfile` | 0 | 1: CPU time, counts, traces; `impactDebrisProfile [reset]` prints them and a checksum of the live state. 2: also a line per impact (time, weapon, material, distance) |
+
+`impactDebrisTest <rocket|grenade|rail|bullet|shotgun> [stone|metal|wood|dirt|snow|auto] [count] [seconds]`
+throws debris on what the view looks at, again every 400 ms (demo or
+sv_cheats 1; it ignores `cg_impactDebris` and `cg_occludedFx`) and prints the
+distance, surface and light there.
+
+- **Material** from the surface: a short trace at the impact reads its
+  `surfaceFlags`. `SURF_METALSTEPS` or a metal impact event: metal (mostly
+  sparks, a few dark flakes that glint as they turn); `SURF_WOODSTEPS`: wood
+  (splinters); `SURF_DUST`: dirt (clods that hardly bounce, more dust);
+  `SURF_SNOWSTEPS`: snow; anything else: stone (grey chips, dust, a few
+  sparks from explosions). The material sets albedo, chip size, restitution,
+  grip (tangential speed kept on a bounce) and sliding friction. Chips take
+  the light grid's colour at the impact once (`trap_R_LightForPoint`,
+  capped so a chip is never brighter than the wall it broke from).
+- **Kinds**: chips (four faceted chip shapes and a splinter, new tiles in
+  `gfx/misc/wfx_atlas.png`, drawn blended), sparks (streaks cooling white,
+  yellow, orange, red), embers (fragments that streak while fast and cool
+  from yellow-orange through red to a dark speck), dust (two to four thin
+  puffs rolling out along the surface).
+- **Physics**: closed-form paths (gravity, linear drag) per segment, no
+  per-frame integration. A segment is checked by one trace along the chord of
+  the next 0.22 s (first) or 0.32 s of the path, planned when the particle
+  reaches it; on a hit the moment the curve meets the hit plane is bisected
+  on the curve (no trace), so nothing dips into the floor. A bounce keeps
+  `restitution` of the normal speed and `grip` of the tangential one; on a
+  floor (normal z > 0.7) a weak bounce turns into a slide slowed by `mu * g`
+  (one more trace for the slide, stopping at a wall). Chips rest 0.7..1.6 s
+  and fade over 0.5 s. At most 5 traces per chip, 4 per ember, 3 per spark,
+  48 a frame (a plan over the budget waits a frame; it is never planned
+  differently). A particle out of traces fades out on its free path. Traces
+  hit world brushes only (`trap_CM_BoxTrace`, model 0): never players or
+  movers. 1024 live particles at most (the oldest go first).
+- **Light**: while embers are hot, each impact adds one small warm light at
+  their hot centre through `cg_lightFx` (`CG_LightFxDebris`, ranked below the
+  blasts, culled like the impact light; 64 slots, taken only by impacts
+  that throw embers). Nothing without `cg_lightFx`.
+- **Fairness**: no debris from an impact where `cg_occludedFx` culls the
+  lights of hidden impacts (`CG_LightOccluded` at the impact, the same test
+  as the impact's own light), and in live play nothing farther than 3000
+  units (not in demos: impact events come before the frame's view is set,
+  and a seek's prewarm steps would see them from elsewhere). Traces
+  against the world only, so a chip never stops on an unseen player.
+- **Determinism**: every random choice hashes the impact position, the
+  snapshot's `serverTime` and the weapon; particles are born at the snapshot
+  time in demos (at `cg.time` in live play, where a predicted rail is ahead
+  of the snapshot). Nothing lives longer than 2.9 s, less than the 3 s a demo
+  seek replays before its target (`r_smokePrewarm`, with `cg_smoke` on), so a
+  seek rebuilds what continuous playback shows: the checksum of
+  `impactDebrisProfile` matched over eight seek paths to the same frames of
+  `fx49_16p`, forward steps of 0.5 and 1 s included. Without the prewarm
+  (`cg_smoke 0`) a seek lands with no debris, as with the other effects. A
+  seek back clears everything, noticed before the landing frame's impacts
+  are born.
+- **Drawing**: everything goes into the weapon effects' sprite batch
+  (`CG_ImpactDebrisDraw` from `CG_WeaponFxFrame`, before the batch is sent):
+  one draw call with the other FX-52 sprites. None of the quads faces the
+  camera squarely, so none is a soft sprite: chips are flat fragments turning
+  in 3D and lie flat in the floor plane at rest (seen square on, from right
+  above, they tilt to 18 degrees off the view, lifted to stay out of the
+  floor), streaks turn round their axis to the view direction (the one the
+  renderer tests) and with glows lean 15 degrees off it, dust puffs too (lifted by half their size so the
+  hard cut stays in their thin outer half). A soft quad in the frame costs a
+  copy of the depth buffer, about 0.5 ms at 1600x900 on Apple GPUs; with
+  the renderer change below, polygons that are not drawn soft no longer
+  trigger that copy. Sprites smaller than 0.75 px keep that size with their
+  coverage in the alpha, so far debris fades instead of flickering.
+- **Renderer**: `RB_SoftSpritesAny` (tr_softsprites.c) now asks per surface
+  whether it will be drawn soft (a camera facing polygon or a sprite entity)
+  before copying the depth, instead of copying for any surface of a soft
+  shader. What is drawn soft does not change (`r_softSpritesStats`: 0 hard
+  sprites).
+
+Perf: see the FX-41 `perf.md` (Corvus, fx49_16p, 16 bots on bloodrun).
+On Corvus (M-series, 1280x720, `fx49_16p`, 3 runs of 25 s), live defaults
+plus debris: the in-process A/B puts the drawing at 0.10 ms a frame on
+average (p99 within noise), and the whole frame is 2.81 ms against 2.79 ms
+with debris off; about 90 live particles, 0.006 ms CPU and under one trace a
+frame. Video preset: 0.08 ms. Stress (`impactDebrisTest rocket stone 4`,
+ten rockets a second at one spot, ~680 particles): 0.14 ms live, 0.25 ms
+video, 0.03 ms CPU; there the 48 traces a frame run out and plans wait.
+
 ## Muzzle flash light with cg_lightFx (FX-26)
 
 Stock adds the muzzle flash's dynamic light only while the flash model shows
