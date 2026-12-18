@@ -5086,7 +5086,11 @@ void vk_update_descriptor_set( image_t *image, qboolean mipmap ) {
 
 	sampler_def.address_mode = image->wrapClampMode;
 
-	if ( image->flags & IMGFLAG_UI ) {
+	if ( image->flags & IMGFLAG_NEAREST ) {
+		sampler_def.gl_mag_filter = GL_NEAREST;
+		sampler_def.gl_min_filter = GL_NEAREST;
+		sampler_def.noAnisotropy = qtrue;
+	} else if ( image->flags & IMGFLAG_UI ) {
 		sampler_def.gl_mag_filter = GL_LINEAR;
 		sampler_def.gl_min_filter = GL_LINEAR_MIPMAP_LINEAR;
 		sampler_def.noAnisotropy = qtrue;

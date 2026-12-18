@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 #include "tr_local.h"
 #include "../renderercommon/tr_image_blur.h"
+#include "../renderercommon/tr_image_crosshair.h"
 
 #include "tr_dsa.h"
 
@@ -1895,7 +1896,10 @@ image_t* R_CreateImage2(const char* name, byte* pic, int width, int height, GLen
             qglTextureParameterfEXT(image->texnum, textureTarget, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
             break;
         default:
-            if (flags & IMGFLAG_UI) {
+            if (flags & IMGFLAG_NEAREST) {
+                qglTextureParameterfEXT(image->texnum, textureTarget, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                qglTextureParameterfEXT(image->texnum, textureTarget, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            } else if (flags & IMGFLAG_UI) {
                 qglTextureParameterfEXT(image->texnum, textureTarget, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
                 qglTextureParameterfEXT(image->texnum, textureTarget, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
                 if (!qglesMajorVersion)
@@ -2334,6 +2338,11 @@ image_t* R_FindImageFile(const char* name, imgType_t type, imgFlags_t flags) {
     }
     R_PrefetchRecord();
     r_imageCount++;
+
+    if (picFormat == GL_RGBA8 && type == IMGTYPE_COLORALPHA && !picNumMips &&
+        R_IsStockCrosshair11(name, pic, width, height)) {
+        flags = (flags & ~(IMGFLAG_MIPMAP | IMGFLAG_PICMIP)) | IMGFLAG_NEAREST | IMGFLAG_NO_COMPRESSION;
+    }
 
     checkFlagsTrue = IMGFLAG_PICMIP | IMGFLAG_MIPMAP | IMGFLAG_GENNORMALMAP;
     checkFlagsFalse = IMGFLAG_CUBEMAP;

@@ -195,6 +195,7 @@ typedef enum
 	IMGFLAG_RGB            = 0x0100,
 	IMGFLAG_COLORSHIFT     = 0x0200,
 	IMGFLAG_UI             = 0x0400,
+	IMGFLAG_NEAREST        = 0x0800,
 } imgFlags_t;
 
 typedef enum {

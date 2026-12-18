@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 #include "tr_local.h"
 #include "../renderercommon/tr_image_blur.h"
+#include "../renderercommon/tr_image_crosshair.h"
 
 static byte	s_intensitytable[256];
 qboolean	textureNonPowerOfTwo;
@@ -791,8 +792,8 @@ image_t *R_CreateImage( const char *name, const char *name2, byte *pic, int widt
 		if ( textureFilterAnisotropic )
 			qglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, 1 );
 
-		qglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
-		qglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
+		qglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, ( image->flags & IMGFLAG_NEAREST ) ? GL_NEAREST : GL_LINEAR );
+		qglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, ( image->flags & IMGFLAG_NEAREST ) ? GL_NEAREST : GL_LINEAR );
 	}
 
 	qglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, glWrapClampMode );
@@ -1398,7 +1399,9 @@ image_t	*R_FindImageFile( const char *name, imgFlags_t flags )
 	R_PrefetchRecord();
 	r_imageCount++;
 
-	if ( tr.mapLoading && r_mapGreyScale->value > 0 ) {
+	if ( R_IsStockCrosshair11( name, pic, width, height ) ) {
+		flags = ( flags & ~( IMGFLAG_MIPMAP | IMGFLAG_PICMIP ) ) | IMGFLAG_NEAREST | IMGFLAG_NO_COMPRESSION;
+	} else if ( tr.mapLoading && r_mapGreyScale->value > 0 ) {
 		byte *img;
 		int i;
 		for ( i = 0, img = pic; i < width * height; i++, img += 4 ) {
