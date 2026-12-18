@@ -2554,6 +2554,7 @@ extern cvar_t* r_dlightShadowsSlopeBias;
 extern cvar_t* r_dlightShadowsNormalBias;
 extern cvar_t* r_dlightShadowsCasterGap;
 extern cvar_t* r_dlightShadowsNear;
+extern cvar_t* r_dlightShadowsLift;
 extern cvar_t* r_dlightShadowsProfile;
 void R_DlightShadowsRegister(void);
 qboolean R_DlightShadowsWanted(void);

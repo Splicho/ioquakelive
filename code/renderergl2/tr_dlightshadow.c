@@ -86,6 +86,10 @@ shadows (a player's feet) attached.
 #define DSHADOW_KEEP 1.35f     // weight bonus of a light that had a shadow
 #define DSHADOW_KEEP_DIST 32.0f
 #define DSHADOW_QUERIES 4
+#define DSHADOW_LIFT_ON 2.0f      // a light this close in front of a surface is on it, and lifted
+#define DSHADOW_LIFT_BEHIND 2.0f  // a light this far behind a surface (in it) is lifted too
+#define DSHADOW_LIFT_REACH 4.0f   // the box around a light its surfaces are looked for in
+#define DSHADOW_LIFT_SURFS 96     // faces looked at around one light
 #define DSHADOW_SAMPLES 300
 
 cvar_t* r_dlightShadows;
@@ -97,6 +101,7 @@ cvar_t* r_dlightShadowsSlopeBias;
 cvar_t* r_dlightShadowsNormalBias;
 cvar_t* r_dlightShadowsCasterGap;
 cvar_t* r_dlightShadowsNear;
+cvar_t* r_dlightShadowsLift;
 cvar_t* r_dlightShadowsDebug;
 cvar_t* r_dlightShadowsProfile;
 
@@ -160,13 +165,16 @@ void R_DlightShadowsRegister(void) {
     r_dlightShadowsCasterGap = ri.Cvar_Get("r_dlightShadowsCasterGap", "8", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_dlightShadowsCasterGap,
                            "A model whose box comes this close (world units) to a dynamic light casts no shadow from it: the rocket carrying the light, the gun at its muzzle flash.");
-    r_dlightShadowsNear = ri.Cvar_Get("r_dlightShadowsNear", "12", CVAR_ARCHIVE);
+    r_dlightShadowsNear = ri.Cvar_Get("r_dlightShadowsNear", "4", CVAR_ARCHIVE);
     ri.Cvar_CheckRange(r_dlightShadowsNear, 1, 64, qfalse);
-    ri.Cvar_SetDescription(r_dlightShadowsNear,
-                           "Near plane of the dynamic light shadow faces, world units: nothing this close to a light along an axis casts. An impact's light sits "
-                           "14 units off the wall it hit, which in a corner or on a step can be inside the next brush.");
+    ri.Cvar_SetDescription(r_dlightShadowsNear, "Near plane of the dynamic light shadow faces, world units: nothing this close to a light along an axis casts.");
+    r_dlightShadowsLift = ri.Cvar_Get("r_dlightShadowsLift", "14", CVAR_ARCHIVE);
+    ri.Cvar_CheckRange(r_dlightShadowsLift, 0, 32, qfalse);
+    ri.Cvar_SetDescription(r_dlightShadowsLift,
+                           "A dynamic light with a shadow that sits on a wall, floor or step, or just inside it (an impact in a corner: 14 units off the wall it hit "
+                           "can be on the step below), moves this many world units out of it, so that surface does not hide everything behind its plane. 0: never.");
     r_dlightShadowsDebug = ri.Cvar_Get("r_dlightShadowsDebug", "0", CVAR_TEMP);
-    ri.Cvar_SetDescription(r_dlightShadowsDebug, "1: show the dynamic light shadow atlas (6 faces a row, a light a row) and print the shadowed lights.");
+    ri.Cvar_SetDescription(r_dlightShadowsDebug, "1: show the dynamic light shadow atlas (6 faces a row, a light a row) and print the shadowed lights; 2: also write it once to dlightshadows.pgm.");
     r_dlightShadowsProfile = ri.Cvar_Get("r_dlightShadowsProfile", "0", CVAR_TEMP);
     ri.Cvar_SetDescription(r_dlightShadowsProfile, "Print the GPU time of the dynamic light shadow pass over this many frames that drew one.");
 }
@@ -369,11 +377,196 @@ static qboolean R_DlightFaceInView(const viewParms_t* view, const vec3_t origin,
     return qtrue;
 }
 
+/*
+The surfaces of the world in the leaves a box touches whose bounds reach
+into it, at most max of them.
+*/
+static void R_DlightLiftFaces(mnode_t* node, vec3_t mins, vec3_t maxs, int* faces, int* num, int max) {
+    int i, j;
+
+    while (node->contents == CONTENTS_NODE) {
+        int side = BoxOnPlaneSide(mins, maxs, node->plane);
+
+        if (side == 3) {
+            R_DlightLiftFaces(node->children[0], mins, maxs, faces, num, max);
+            side = 2;
+        }
+        node = node->children[side - 1];
+    }
+    for (i = 0; i < node->nummarksurfaces; i++) {
+        int s = tr.world->marksurfaces[node->firstmarksurface + i];
+        const msurface_t* surf;
+
+        if (s < 0 || s >= tr.world->numWorldSurfaces) {
+            continue;
+        }
+        surf = &tr.world->surfaces[s];
+        if (surf->cullinfo.type & CULLINFO_BOX) {
+            for (j = 0; j < 3; j++) {
+                if (surf->cullinfo.bounds[0][j] > maxs[j] || surf->cullinfo.bounds[1][j] < mins[j]) {
+                    break;
+                }
+            }
+            if (j < 3) {
+                continue;
+            }
+        }
+        for (j = 0; j < *num && faces[j] != s; j++) {
+        }
+        if (j == *num) {
+            if (*num == max) {
+                return;
+            }
+            faces[(*num)++] = s;
+        }
+    }
+}
+
+/*
+A light on a surface lights only the side of its plane it is on.  An
+impact light sits 14 units off the wall it hit, but an impact in a corner
+(a pillar meeting a step) puts it on the step's plane or just inside the
+step, and from there the step hides everything below that plane: the next
+step down and the foot of the facing wall go dark, which no one sees in the
+flash of a real impact (FX-34, moment pg_b; the rocket of rl_d too).  So a
+light that has a shadow and sits on an opaque surface of the world, or
+just in it, moves out of it to r_dlightShadowsLift in front of it.  A
+triangle counts when the light is less than DSHADOW_LIFT_ON in front of
+its plane or DSHADOW_LIFT_BEHIND behind it, and the light's foot on that
+plane is on the triangle: planar faces, patches and the triangle soups of
+map models (the stairs of pg_b are one) alike.  The front of a triangle is
+the side its vertex normal points to.  A light in the open, even close to
+a wall, stays where it is: its shadow is right, and a rocket flying low
+over steps does not jump up and down at their edges.  The light moves for
+its lighting too, so the shadow and the light agree; a light that is not
+shadowed is never moved.  Moving brushes are left out.
+*/
+static qboolean R_DlightLiftTriangle(vec3_t origin, float lift, const srfVert_t* va, const srfVert_t* vb, const srfVert_t* vc, qboolean twoSided) {
+    vec3_t e1, e2, n, w, vn, foot, rel, c;
+    float d, len;
+    const float* p[3];
+    int k;
+
+    p[0] = va->xyz;
+    p[1] = vb->xyz;
+    p[2] = vc->xyz;
+    for (k = 0; k < 3; k++) {
+        float lo = MIN(p[0][k], MIN(p[1][k], p[2][k])), hi = MAX(p[0][k], MAX(p[1][k], p[2][k]));
+
+        if (origin[k] < lo - DSHADOW_LIFT_REACH || origin[k] > hi + DSHADOW_LIFT_REACH) {
+            return qfalse;
+        }
+    }
+    VectorSubtract(p[1], p[0], e1);
+    VectorSubtract(p[2], p[0], e2);
+    CrossProduct(e1, e2, n);
+    len = VectorLength(n);
+    if (len < 0.01f) {
+        return qfalse;
+    }
+    VectorScale(n, 1.0f / len, n);
+    VectorCopy(n, w);  // the winding's normal, for the foot test (Q3 winds the other way round)
+    R_VaoUnpackNormal(vn, (int16_t*)va->normal);
+    if (DotProduct(n, vn) < 0.0f) {
+        VectorNegate(n, n);
+    }
+    VectorSubtract(origin, p[0], rel);
+    d = DotProduct(rel, n);
+    // a two sided surface (a grate) has no inside: out of the side it is on
+    if (d < 0.0f && twoSided) {
+        VectorNegate(n, n);
+        d = -d;
+    }
+    if (d >= MIN(lift, DSHADOW_LIFT_ON) || d <= -DSHADOW_LIFT_BEHIND) {
+        return qfalse;
+    }
+    // the foot in the triangle, a unit of slack: on the inner side of each edge, whichever the winding
+    VectorMA(origin, -d, n, foot);
+    for (k = 0; k < 3; k++) {
+        const float* q0 = p[k];
+        const float* q1 = p[(k + 1) % 3];
+        vec3_t edge, toFoot;
+        float el;
+
+        VectorSubtract(q1, q0, edge);
+        VectorSubtract(foot, q0, toFoot);
+        CrossProduct(edge, toFoot, c);
+        el = VectorLength(edge);
+        if (el > 0.0f && DotProduct(c, w) / el < -1.0f) {
+            return qfalse;
+        }
+    }
+    VectorMA(origin, lift - d, n, origin);
+    return qtrue;
+}
+
+static void R_DlightShadowLift(vec3_t origin) {
+    float lift = r_dlightShadowsLift->value;
+    int faces[DSHADOW_LIFT_SURFS];
+    vec3_t start, mins, maxs, moved;
+    int pass, i, k, num;
+    float len;
+
+    if (lift <= 0.0f || !tr.world || !tr.world->nodes) {
+        return;
+    }
+    VectorCopy(origin, start);
+    // twice: off the floor may bring it near the wall of a corner
+    for (pass = 0; pass < 2; pass++) {
+        qboolean any = qfalse;
+
+        for (i = 0; i < 3; i++) {
+            mins[i] = origin[i] - DSHADOW_LIFT_REACH;
+            maxs[i] = origin[i] + DSHADOW_LIFT_REACH;
+        }
+        num = 0;
+        R_DlightLiftFaces(tr.world->nodes, mins, maxs, faces, &num, DSHADOW_LIFT_SURFS);
+        for (i = 0; i < num; i++) {
+            const msurface_t* s = &tr.world->surfaces[faces[i]];
+            const srfBspSurface_t* bsp;
+            qboolean twoSided;
+
+            if (!s->shader || s->shader->isSky || s->shader->sort > SS_OPAQUE || !s->data) {
+                continue;
+            }
+            if (*s->data != SF_FACE && *s->data != SF_TRIANGLES && *s->data != SF_GRID) {
+                continue;
+            }
+            bsp = (const srfBspSurface_t*)s->data;
+            if (!bsp->verts || !bsp->indexes) {
+                continue;
+            }
+            twoSided = s->shader->cullType == CT_TWO_SIDED;
+            for (k = 0; k + 2 < bsp->numIndexes; k += 3) {
+                int i0 = bsp->indexes[k], i1 = bsp->indexes[k + 1], i2 = bsp->indexes[k + 2];
+
+                if (i0 >= bsp->numVerts || i1 >= bsp->numVerts || i2 >= bsp->numVerts) {
+                    continue;
+                }
+                if (R_DlightLiftTriangle(origin, lift, &bsp->verts[i0], &bsp->verts[i1], &bsp->verts[i2], twoSided)) {
+                    any = qtrue;
+                }
+            }
+        }
+        if (!any) {
+            break;
+        }
+    }
+    // a corner of three faces moves it by lift along each; a tight spot (a
+    // ceiling just above the step) could push it back and forth: no further
+    VectorSubtract(origin, start, moved);
+    len = VectorLength(moved);
+    if (len > 2.0f * lift) {
+        VectorMA(start, 2.0f * lift / len, moved, origin);
+    }
+}
+
 void R_RenderDlightShadowMaps(const refdef_t* fd) {
     int order[MAX_DLIGHTS];
     float weight[MAX_DLIGHTS];
     int i, j, n, max, numSlots, numFaces, lastView;
     vec3_t slotOrigin[DSHADOW_MAX_LIGHTS];
+    vec3_t slotBase[DSHADOW_MAX_LIGHTS];  // where the scene put it, before R_DlightShadowLift
     float slotRadius[DSHADOW_MAX_LIGHTS];
     int slotFaces[DSHADOW_MAX_LIGHTS] = {0};
     float near;
@@ -452,6 +645,11 @@ void R_RenderDlightShadowMaps(const refdef_t* fd) {
             }
         }
     }
+    // off the surfaces they sit on (the lights follow at the end, if shadowed)
+    for (j = 0; j < numSlots; j++) {
+        VectorCopy(slotOrigin[j], slotBase[j]);
+        R_DlightShadowLift(slotOrigin[j]);
+    }
 
     near = r_dlightShadowsNear->value;
     fov = 2.0f * RAD2DEG(atan((float)dsTileSize / (float)(dsTileSize - 2 * DSHADOW_GUARD)));
@@ -485,7 +683,7 @@ void R_RenderDlightShadowMaps(const refdef_t* fd) {
             VectorCopy(dsFaceAxes[face][2], p->or.axis[2]);
             p->dlightShadowMark = face;  // for now: which face it is
         }
-        VectorCopy(slotOrigin[j], dsPrevOrigins[dsNumPrev]);  // a macro: no ++ inside
+        VectorCopy(slotBase[j], dsPrevOrigins[dsNumPrev]);  // a macro: no ++ inside
         dsNumPrev++;
     }
     if (!numFaces) {
@@ -515,8 +713,9 @@ void R_RenderDlightShadowMaps(const refdef_t* fd) {
     dsLastLights = numSlots;
     if (r_dlightShadowsDebug->integer) {
         for (j = 0; j < numSlots; j++) {
-            ri.Printf(PRINT_ALL, "dlight shadow %d: (%.0f %.0f %.0f) radius %.0f faces 0x%02x\n", j, slotOrigin[j][0], slotOrigin[j][1], slotOrigin[j][2],
-                      slotRadius[j], slotFaces[j]);
+            ri.Printf(PRINT_ALL, "dlight shadow %d: (%.2f %.2f %.2f) lifted (%.1f %.1f %.1f) radius %.0f faces 0x%02x\n", j, slotBase[j][0], slotBase[j][1],
+                      slotBase[j][2], slotOrigin[j][0] - slotBase[j][0], slotOrigin[j][1] - slotBase[j][1], slotOrigin[j][2] - slotBase[j][2], slotRadius[j],
+                      slotFaces[j]);
         }
     }
     dsLastFaces = i;
@@ -533,6 +732,11 @@ void R_RenderDlightShadowMaps(const refdef_t* fd) {
         dl->shadowFar = slotRadius[dl->shadowSlot];
         if (!dl->shadowFaces) {
             dl->shadowSlot = -1;
+            continue;
+        }
+        // lifted with its slot: the light and its shadow from one point
+        for (j = 0; j < 3; j++) {
+            dl->origin[j] += slotOrigin[dl->shadowSlot][j] - slotBase[dl->shadowSlot][j];
         }
     }
 }
@@ -641,6 +845,45 @@ void RB_DlightShadowViewEnd(void) {
 }
 
 /*
+r_dlightShadowsDebug 2: the atlas as it is now, raw depth in a 16 bit PGM
+(dlightshadows.pgm in the home path, top row first), once; then the cvar
+goes back to 1.  Depth d of a slot with near n and far f is at distance
+f n / (f - d (f - n)) down its face.
+*/
+static void RB_DlightShadowDump(void) {
+    FBO_t* old = glState.currentFBO;
+    int w = tr.dlightShadowImage->width, h = tr.dlightShadowImage->height;
+    int i, x, y, header;
+    float* depth;
+    byte* out;
+    char head[64];
+
+    depth = ri.Hunk_AllocateTempMemory(w * h * sizeof(float));
+    FBO_Bind(tr.dlightShadowFbo);
+    qglPixelStorei(GL_PACK_ALIGNMENT, 4);
+    qglReadPixels(0, 0, w, h, GL_DEPTH_COMPONENT, GL_FLOAT, depth);
+    FBO_Bind(old);
+    header = Com_sprintf(head, sizeof(head), "P5\n%d %d\n65535\n", w, h);
+    out = ri.Hunk_AllocateTempMemory(header + w * h * 2);
+    Com_Memcpy(out, head, header);
+    for (y = 0; y < h; y++) {
+        for (x = 0; x < w; x++) {
+            int v = (int)(depth[(h - 1 - y) * w + x] * 65535.0f + 0.5f);
+
+            v = MAX(0, MIN(v, 65535));
+            i = header + (y * w + x) * 2;
+            out[i] = (byte)(v >> 8);
+            out[i + 1] = (byte)(v & 255);
+        }
+    }
+    ri.FS_WriteFile("dlightshadows.pgm", out, header + w * h * 2);
+    ri.Hunk_FreeTempMemory(out);
+    ri.Hunk_FreeTempMemory(depth);
+    ri.Printf(PRINT_ALL, "dlight shadows: atlas written to dlightshadows.pgm (%dx%d, %d texel faces)\n", w, h, dsTileSize);
+    ri.Cvar_Set("r_dlightShadowsDebug", "1");
+}
+
+/*
 r_dlightShadowsDebug: the atlas, raw depth (near black, far white), in the
 top left corner of the screen.  The comparison is turned off for the blit.
 */
@@ -650,6 +893,9 @@ void RB_DlightShadowDebug(FBO_t* dstFbo) {
 
     if (!r_dlightShadowsDebug || !r_dlightShadowsDebug->integer || !tr.dlightShadowImage) {
         return;
+    }
+    if (r_dlightShadowsDebug->integer == 2 && tr.dlightShadowFbo) {
+        RB_DlightShadowDump();
     }
     h = glConfig.vidHeight * 3 / 4;
     VectorSet4(box, 0, glConfig.vidHeight - h, h * 6 / 8, h);
