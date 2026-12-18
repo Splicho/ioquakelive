@@ -186,7 +186,10 @@ Cvars for simple rendering features:
                                    glare, 0 to 4. (1)
 *  `r_lensFlareThreshold`           - How bright a pixel must be, after the
                                    exposure, to make flares and light the
-                                   dirt; 1 is white on screen. (0.9)
+                                   dirt; 1 is white on screen.  0 is
+                                   automatic: 0.9 without r_hdr, 1.5 with
+                                   it, so a sky the exposure pushes just
+                                   past white stays out. (0)
 *  `r_lensFlareSun`                 - Brightness of the map's sun as a flare
                                    source, 0 to 4; 0 uses only what is on
                                    screen. (1)

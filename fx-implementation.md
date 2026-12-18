@@ -237,7 +237,8 @@ renderer start (`R_LensFlareWanted` in `R_ScenePassWanted`), so it takes a vid_r
 **Why not QL's bloom.** `RB_Bloom` (tr_qlpost.c) runs after the whole post process (tone map, DOF, film) on the
 graded 8-bit image and is off by default (`r_enableBloom 0`, no scene FBO at all in a clean config). Its
 bright pass cannot feed a pre-tonemap composite, so the lens keeps its own chain, built the same way: bright
-pass at 1/4 (scene x the exposure the tone map is about to apply, soft threshold), halved to 1/64, a 32x18
+pass at 1/4 (scene x the exposure the tone map is about to apply, soft threshold: automatic 0.9 in LDR, 1.5
+with r_hdr so a sky pushed just past white by the exposure stays out), halved to 1/64, a 32x18
 "energy" image (every 1/64 texel under a wide Cauchy kernel; alpha = mean brightness of the screen), the ghosts
 at 1/4 (five ghosts scaled through the centre, coating tints, slight per-channel scale; the two large ones from
 the blurrier 1/16 image; a halo ring from 1/32; a soft glare), then one full-res additive composite into the

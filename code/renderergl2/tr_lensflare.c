@@ -171,6 +171,12 @@ static const int lfDivisors[LFT_COUNT] = {4, 8, 16, 32, 64, 0, 4};
 
 // the bright pass starts to count a pixel this far below the threshold
 #define LF_KNEE 0.15f
+// the automatic threshold (r_lensFlareThreshold 0): an 8 bit scene holds
+// nothing brighter than white; in HDR the exposure pushes bright skies a
+// little past it (cliffside's to about 1.4), while blasts and the sun go
+// far beyond
+#define LF_THRESHOLD_LDR 0.9f
+#define LF_THRESHOLD_HDR 1.5f
 // the map's sun as a flare source: its radius in view heights (a little
 // over a degree) and its brightness, in units of white on screen
 #define LF_SUN_RADIUS 0.02f
@@ -226,10 +232,11 @@ void R_LensFlareInit(void) {
     r_lensFlareStrength = ri.Cvar_Get("r_lensFlareStrength", "1", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_lensFlareStrength, "Brightness of the lens flare ghosts and halo, 0 to 4.");
 
-    r_lensFlareThreshold = ri.Cvar_Get("r_lensFlareThreshold", "0.9", CVAR_ARCHIVE);
+    r_lensFlareThreshold = ri.Cvar_Get("r_lensFlareThreshold", "0", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_lensFlareThreshold,
-                           "How bright a pixel must be, after the exposure, to make flares and light the lens dirt, 0.1 to 8.\n"
-                           "1 is white on screen; with r_hdr 1, values over 1 keep only what is brighter than white.");
+                           "How bright a pixel must be, after the exposure, to make flares and light the lens dirt, 0.1 to 8;\n"
+                           "1 is white on screen.  0: automatic, 0.9 without r_hdr (nothing is brighter than white) and\n"
+                           "1.5 with it (a sky pushed past white by the exposure stays out, blasts and the sun stay in).");
 
     r_lensFlareSun = ri.Cvar_Get("r_lensFlareSun", "1", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_lensFlareSun,
@@ -810,7 +817,7 @@ void RB_LensFlare(FBO_t* fbo, ivec4_t box) {
     ivec4_t small[LFT_COUNT];
     const lfProgram_t* p;
     qboolean flares;
-    float strength, dirt, exposure, aspect, dirtAspect, sun;
+    float strength, dirt, exposure, threshold, aspect, dirtAspect, sun;
     vec2_t sunPos = {0.5f, 0.5f};
     vec3_t sunColor;
     int debug, i, state;
@@ -868,7 +875,9 @@ void RB_LensFlare(FBO_t* fbo, ivec4_t box) {
     GL_UseProgram(p->program);
     LF_SetRect(p, LFU_SOURCERECT, box, tr.renderImage->width, tr.renderImage->height);
     LF_SetVec4(p, LFU_SOURCETEXEL, 1.0f / tr.renderImage->width, 1.0f / tr.renderImage->height, 0.0f, 0.0f);
-    LF_SetVec4(p, LFU_PARAMS, Com_Clamp(0.1f, 8.0f, r_lensFlareThreshold->value), LF_KNEE, exposure, 0.0f);
+    threshold = r_lensFlareThreshold->value > 0.0f ? Com_Clamp(0.1f, 8.0f, r_lensFlareThreshold->value)
+                                                   : (r_hdr->integer ? LF_THRESHOLD_HDR : LF_THRESHOLD_LDR);
+    LF_SetVec4(p, LFU_PARAMS, threshold, LF_KNEE, exposure, 0.0f);
     sun = tr.renderDepthImage ? LF_SunScreen(sunPos) : 0.0f;
     LF_SetVec4(p, LFU_PARAMS2, sunPos[0], sunPos[1], LF_SUN_RADIUS, sun);
     if (sun > 0.0f) {
