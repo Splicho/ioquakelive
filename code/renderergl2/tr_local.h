@@ -2485,6 +2485,16 @@ void R_SunShaftsInit(void);
 void R_SunShaftsShutdown(void);
 void RB_SunShafts(FBO_t* fbo, ivec4_t box);
 
+/* lens flares and lens dirt (tr_lensflare.c) */
+extern cvar_t* r_lensFlare;
+extern cvar_t* r_lensFlareStrength;
+extern cvar_t* r_lensDirt;
+void R_LensFlareInit(void);
+void R_LensFlareShutdown(void);
+qboolean R_LensFlareWanted(void);
+const char* R_LensFlareFailure(void);
+void RB_LensFlare(FBO_t* fbo, ivec4_t box);
+
 /* edge chips: broken convex brush edges made at map load (tr_edgechip.c) */
 extern cvar_t* r_edgeChip;
 extern cvar_t* r_edgeChipDistance;

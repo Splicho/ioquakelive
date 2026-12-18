@@ -370,5 +370,19 @@ void R_EffectsStatus_f(void) {
                 r_filmLutPerMap->integer ? ", per map" : "");
     }
 
+    /* the lens */
+    if (!r_lensFlare->integer && r_lensDirt->value <= 0.0f) {
+        EF_Line("lensflare", EF_OFF, "r_lensFlare", r_lensFlare->string, "off, and r_lensDirt is 0");
+    } else if ((why = R_LensFlareFailure()) != NULL) {
+        EF_Line("lensflare", EF_FAIL, "r_lensFlare", r_lensFlare->string, "%s", why);
+    } else if (!scene) {
+        EF_Line("lensflare", EF_FAIL, "r_lensFlare", r_lensFlare->string, "no scene post process (set it, then vid_restart)");
+    } else if (r_lensFlare->integer && !R_EffectActive(r_lensFlare)) {
+        EF_Line("lensflare", EF_NA, "r_lensFlare", r_lensFlare->string, "demos only (flares and dirt), no demo playing");
+    } else {
+        EF_Line("lensflare", EF_ON, "r_lensFlare", r_lensFlare->string, "%s, dirt %.2f", r_lensFlare->integer ? va("flares, strength %.2f", r_lensFlareStrength->value) : "no flares",
+                r_lensDirt->value);
+    }
+
     ri.Printf(PRINT_ALL, "effects: %d on, %d off, %d FAIL, %d n/a\n", efCounts[EF_ON], efCounts[EF_OFF], efCounts[EF_FAIL], efCounts[EF_NA]);
 }

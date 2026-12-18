@@ -225,6 +225,41 @@ call `RB_TaaMotion` for the view without jittering (`taaJitter` 0).
 * Entities are matched by model and distance: two identical models crossing
   in one frame can swap (one frame of wrong motion, clipped).
 
+## Lens flares and lens dirt (FX-40)
+
+`r_lensFlare` 0/1/2 (2 = demos only), `r_lensFlareStrength`, `r_lensDirt` (strength, 0 = off), plus
+`r_lensFlareThreshold`, `r_lensFlareSun`, `r_lensFlareDebug` (cheat) and `r_lensFlareProfile` (GPU ms).
+`code/renderergl2/tr_lensflare.c`, `glsl/lensflare_{vp,fp}.glsl` (one fragment file, one `PASS_*` define per
+pass), one call in `RB_PostProcess` right after `RB_Taa`. All off by default; off, nothing is allocated and
+`RB_LensFlare` returns on its first line. Setting either cvar makes the scene render target at the next
+renderer start (`R_LensFlareWanted` in `R_ScenePassWanted`), so it takes a vid_restart.
+
+**Why not QL's bloom.** `RB_Bloom` (tr_qlpost.c) runs after the whole post process (tone map, DOF, film) on the
+graded 8-bit image and is off by default (`r_enableBloom 0`, no scene FBO at all in a clean config). Its
+bright pass cannot feed a pre-tonemap composite, so the lens keeps its own chain, built the same way: bright
+pass at 1/4 (scene x the exposure the tone map is about to apply, soft threshold), halved to 1/64, a 32x18
+"energy" image (every 1/64 texel under a wide Cauchy kernel; alpha = mean brightness of the screen), the ghosts
+at 1/4 (five ghosts scaled through the centre, coating tints, slight per-channel scale; the two large ones from
+the blurrier 1/16 image; a halo ring from 1/32; a soft glare), then one full-res additive composite into the
+scene FBO divided by the exposure. A screen bright all over dims ghosts (1/(1+20 mean)) and dirt
+(1/(1+3 mean)) so a blast filling the view does not copy itself in coloured slabs. The lens goes in after TAA
+has stored its history, so it never enters it.
+
+**The sun.** Quake 3 skies do not draw the sun: q3map_sun is a direction (cliffside's sky box peaks at 0.69, its
+`q3adm02_skyflare` sprites at ~0.2). The bright pass adds the map's sun (`tr.sunLight`, `refdef.sunDir`) as a
+disc 6x white where the sky shows (depth 1.0, so walls and players hide it pixel by pixel); the composite draws
+its core and glow and lets it light the dirt around it. Only when a sky was drawn this view
+(`backEnd.skyRenderedThisView`), so nothing with `r_fastsky 1` (the clean config's default).
+
+**The dirt** is generated at first use from a fixed seed (768x432 RGBA8, value-noise film, 14 smudges and wipe
+marks, ~830 dust specks of many sizes, the big ones out of focus with a rim); no image file. It is lit by
+`1 - exp(-gain * energy)` plus the sun term, so it shows only while something bright is in view, in that light's
+colour.
+
+Everything is private (own programs, VAO, RGBA16F targets outside `tr.fbos`, texture units 7-12), like
+tr_sunshafts.c. Needs GL 3.2 and FBOs, no compute. Perf and evidence: FX-40 delivery (perf.md,
+EVIDENCE-HINTS.md).
+
 ## Weapon effects (FX-52)
 
 `code/cgame/cg_weaponfx.c`, shaders in `scripts/ioql_weaponfx.shader`, sprites
