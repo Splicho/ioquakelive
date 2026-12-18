@@ -1023,6 +1023,7 @@ static consoleCommand_t commands[] = {
     {"print", CG_Print_f},
     {"kill", CG_Kill_f},
     {"clientmute", CG_ClientMute_f},
+    {"broadcast", CG_Broadcast_f},
     {"split", CG_Split_f},
     {"splitnext", CG_SplitNext_f},
     {"goretest", CG_GoreTest_f},

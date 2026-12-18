@@ -890,7 +890,7 @@ void S_GetSoundtime(void) {
     static int oldsamplepos;
     static qboolean recorded;
 
-    if (CL_VideoRecording()) {
+    if (CL_VideoCapturing()) {
         float fps = MIN(cl_videoFrameRate->value, 1000.0f);
         float frameDuration = MAX(dma.speed / fps, 1.0f) * CL_VideoStepFraction() + clc.aviSoundFrameRemainder;
 
@@ -900,6 +900,10 @@ void S_GetSoundtime(void) {
         recorded = qtrue;
 
         return;
+    }
+
+    if (CL_VideoRecording()) {
+        return; // Hold the capture audio clock across a paused demo seek.
     }
 
     samplepos = SNDDMA_GetDMAPos();

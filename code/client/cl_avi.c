@@ -740,6 +740,7 @@ static qboolean afdLastOk;
 
 qboolean CL_CloseAVI(void) {
     afdLastOk = CL_CloseAVIFile();
+    Cvar_Set("cl_videoPause", "0");
     return afdLastOk;
 }
 
@@ -847,6 +848,11 @@ static qboolean CL_CloseAVIFile(void) {
 
 qboolean CL_VideoRecording(void) {
     return afd.fileOpen;
+}
+
+/* Keep the encoder open while a director seeks between demo shots. */
+qboolean CL_VideoCapturing(void) {
+    return CL_VideoRecording() && !Cvar_VariableIntegerValue("cl_videoPause");
 }
 
 static void CL_VideoFileName(char* out, int size, const char* arg, const char* ext) {
