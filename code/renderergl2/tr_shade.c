@@ -738,6 +738,8 @@ static void ForwardDlight(void) {
 
         // a dynamic light is direct light: no ambient occlusion
         RB_SetAoParams(sp, qfalse);
+        // and no indirect light either: the base pass added it
+        RB_SsgiSetParams(sp, NULL, NULL);
 
         GLSL_SetUniformMat4(sp, UNIFORM_MODELVIEWPROJECTIONMATRIX, glState.modelviewProjection);
         GLSL_SetUniformVec3(sp, UNIFORM_VIEWORIGIN, backEnd.viewParms.or.origin);
@@ -1148,8 +1150,10 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
 
         GLSL_BindProgram(sp);
 
-        if (!backEnd.depthFill)
+        if (!backEnd.depthFill) {
             RB_SetAoParams(sp, RB_AoStage(input, pStage));
+            RB_SsgiSetParams(sp, input, pStage);
+        }
         RB_SetSoftParams(sp, pStage);
 
         GLSL_SetUniformMat4(sp, UNIFORM_MODELVIEWPROJECTIONMATRIX, glState.modelviewProjection);

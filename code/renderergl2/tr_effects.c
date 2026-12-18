@@ -201,6 +201,19 @@ void R_EffectsStatus_f(void) {
         }
     }
 
+    if (!EF_Latched("ssgi", r_ssgi) && EF_Wanted("ssgi", r_ssgi)) {
+        if ((why = R_SsgiFailure()) != NULL) {
+            EF_Line("ssgi", EF_FAIL, "r_ssgi", r_ssgi->string, "%s", why);
+        } else if (!scene) {
+            EF_Line("ssgi", EF_FAIL, "r_ssgi", r_ssgi->string, "no scene post process (r_postProcess 0 or no framebuffer objects)");
+        } else if (r_ssgiStrength->value <= 0.0f) {
+            EF_Line("ssgi", EF_OFF, "r_ssgi", r_ssgi->string, "r_ssgiStrength is 0: no pass runs");
+        } else {
+            EF_Line("ssgi", EF_ON, "r_ssgi", r_ssgi->string, "quality %d, radius %d, strength %.2f%s", r_ssgiQuality->integer,
+                    r_ssgiRadius->integer, r_ssgiStrength->value, r_ssgi->integer == 2 ? " (demos only)" : "");
+        }
+    }
+
     if (!EF_Latched("ssao", r_ssao)) {
         if (!r_ssao->integer) {
             EF_Line("ssao", EF_OFF, "r_ssao", r_ssao->string, "off");

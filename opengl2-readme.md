@@ -144,6 +144,38 @@ Cvars for simple rendering features:
 *  `r_aoProfile`                    - Print the GPU time of the occlusion
                                    every N frames.
 
+*  `r_ssgi`                         - Screen-space indirect light: one bounce
+                                   of the light on screen onto the surfaces
+                                   near it (lava on the walls beside it, an
+                                   explosion on the wall it hits, a lit
+                                   coloured wall on the floor). Gathered at
+                                   half resolution in the post process from
+                                   the lit frame and its depth, accumulated
+                                   over frames, and added by the next
+                                   frame's main pass to the diffuse light
+                                   only (never specular, sky, sprites or the
+                                   view weapon). What hides behind a nearer
+                                   surface gives nothing, so no light leaks
+                                   through walls; light from near the screen
+                                   edges fades in. Needs the scene
+                                   framebuffer (switched on with it) and a
+                                   restart.
+                                     0 - Off: no pass, no target. (default)
+                                     1 - On.
+                                     2 - Only while a demo plays.
+*  `r_ssgiStrength`                 - Strength of the indirect light, 0 to 4.
+                                   1 is one physical bounce, 2 reads in
+                                   play, 3 to 4 for captures. 0 skips the
+                                   passes. (2)
+*  `r_ssgiRadius`                   - How far the light reaches, in world
+                                   units, 32 to 512. (192)
+*  `r_ssgiQuality`                  - Samples: 0 fast (game), 1 normal,
+                                   2 high (captures). Higher is less noisy,
+                                   not brighter. (1)
+*  `r_ssgiDebug`                    - 1 shows the indirect light alone.
+*  `r_ssgiProfile`                  - Print the GPU time of the indirect light
+                                   every N frames.
+
 *  `r_softSprites`                  - Soft particles: explosions, impact
                                    flashes, particles and other blended
                                    camera facing sprites fade where they
