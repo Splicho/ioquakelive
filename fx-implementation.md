@@ -380,6 +380,56 @@ The GPU cost is the dlight passes: the budget caps how many, wide beam lights
 touch more surfaces than the halos they replace. CPU: at most 16 x 8 lights
 and a 16-beam equaliser per light, negligible.
 
+### Lights in open space (`cg_lightFxClamp`, FX-34c)
+
+The light of an impact sits 14 units off the surface it hit, and a missile's
+light sits on the missile. Either can end up inside a brush: the 14-unit push
+along the normal runs into a nearby surface at a corner (a step against a pillar,
+a 45 degree trim), and a missile that hit a wall is still drawn for a frame or
+two, extrapolated into the brush, before the snapshot that removes it arrives
+(a grenade does the same across a bounce). A light in there lights, and with the
+dynamic-light shadow maps shadows from, the wrong side of the surface.
+
+`cg_lightFxClamp` (archived, default `1`; needs `cg_lightFx 1`):
+
+| value | what moves |
+| --- | --- |
+| 0 | nothing |
+| 1 | a light that is **inside a brush** |
+| 2 | also a light in open space but **past a wall** the path to it crossed (a thin wall, a floor) |
+
+Each light is walked with one `CG_Trace` (point, `MASK_SOLID`) from a point known
+to be open to where it wants to be: for an impact, the impact point pushed 1.5
+units along the normal (then 0.5, then the point itself, when that is in solid
+too) to the 14-unit place; for a missile, where its own trajectory had it up to
+100 ms ago (never before the trajectory began) to where it is now. A clear path
+leaves the light exactly as it was (same floats), a blocked one stops it 2 units
+short of what the path hit. Lights that have no open start point are left alone
+and counted.
+
+Measured on four busy bot demos (fixed 8 ms frames, `fixedtime`, so every run is
+the same): one in 300 impact lights and 1.2 to 2.3 percent of the frames of
+missile lights were inside a brush (another 0.1 to 1.2 percent of the missile
+frames past a wall); with clamp 0 and 1 the lights sent to the renderer have the
+same origins and radii in every frame except those lights themselves. Cost: 0.12
+to 0.3 microseconds a trace, about one trace a frame; far below the millisecond
+clock.
+
+Debug (`cg_lightFxDebug`, not archived): 1 prints a line per frame in which a light
+was inside a brush, behind a wall or had no open start point; 2 a line per light
+(also with `cg_lightFxClamp 0`, where the lights are only counted); 3 lists every
+light sent to the renderer; 4 draws a red dot where a light was and a green one
+where it went (or would go). `lightfxstats` adds the totals since
+`lightfxstats reset` and the most traces of one frame.
+
+`lightfxclamp` (console): `scan [n]` finds the corners of the map the view sees
+(n rays; it lists the pushes that end in a brush or past a wall, with the
+`place` line and a `cg_demoCam` to look at each), `place <weapon> <x y z> <nx ny nz> [age]`
+holds the explosion light of a shot at that point still (through the same
+`CG_LightFxImpact`), `missile <x y z> <vx vy vz>` holds a rocket's light where a
+missile travelling so would be 100 ms into its flight, `bench [n]` times the
+clamp, `clear` removes them.
+
 ## Rail trail styles 3 to 6 (FX-46)
 
 `cg_railStyle` (archived, `1` to `6`, default `1`) now also has four trails
