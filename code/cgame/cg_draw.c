@@ -509,11 +509,11 @@ void CG_DrawFlagModel(float x, float y, float w, float h, int team, qboolean for
 		;
 
 		if (team == TEAM_RED) {
-			handle = cgs.media.redFlagModel;
+			handle = cg_flagStyle.integer == 2 ? cgs.media.raceFlagR : cgs.media.redFlagModel;
 		} else if (team == TEAM_BLUE) {
-			handle = cgs.media.blueFlagModel;
+			handle = cg_flagStyle.integer == 2 ? cgs.media.raceFlagB : cgs.media.blueFlagModel;
 		} else if (team == TEAM_FREE) {
-			handle = cgs.media.neutralFlagModel;
+			handle = cg_flagStyle.integer == 2 ? cgs.media.raceFlagN : cgs.media.neutralFlagModel;
 		} else {
 			return;
 		}

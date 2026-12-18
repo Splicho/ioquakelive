@@ -1065,7 +1065,7 @@ void CG_RegisterItemVisuals(int itemNum) {
     }
 
     if (item->giType == IT_POWERUP || item->giType == IT_HEALTH ||
-        item->giType == IT_ARMOR || item->giType == IT_HOLDABLE) {
+        item->giType == IT_ARMOR || item->giType == IT_HOLDABLE || item->giType == IT_TEAM) {
         if (item->world_model[1]) {
             itemInfo->models[1] = trap_R_RegisterModel(item->world_model[1]);
         }

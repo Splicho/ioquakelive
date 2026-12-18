@@ -718,6 +718,10 @@ static void CG_Item(centity_t* cent) {
     }
 
     ent.hModel = cg_items[es->modelindex].models[0];
+    if (cg_flagStyle.integer == 2 && item->giType == IT_TEAM &&
+        (item->giTag == PW_REDFLAG || item->giTag == PW_BLUEFLAG || item->giTag == PW_NEUTRALFLAG)) {
+        ent.hModel = cg_items[es->modelindex].models[1];
+    }
 
     VectorCopy(cent->lerpOrigin, ent.origin);
     VectorCopy(cent->lerpOrigin, ent.oldorigin);
