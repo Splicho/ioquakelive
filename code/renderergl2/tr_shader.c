@@ -2554,6 +2554,7 @@ static shader_t* FinishShader(void) {
     ComputeVertexAttribs();
 
     shader.spriteMergable = ShaderSpriteMergable();
+    shader.shadowDecal = !Q_stricmp(shader.name, "markShadow");
 
     return GeneratePermanentShader();
 }

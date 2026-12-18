@@ -1413,6 +1413,7 @@ qboolean R_ScenePassWanted(void) {
         return qtrue;
     }
     return r_film->integer || r_dof->integer || r_waterRefraction->integer || r_shockwave->integer || r_heatHaze->integer || r_ao->integer ||
+           (r_contactShadows && r_contactShadows->integer) ||
            (r_taa && r_taa->integer);
 }
 
@@ -1492,6 +1493,7 @@ void R_Register(void) {
     r_depthPrepass = ri.Cvar_Get("r_depthPrepass", "0", CVAR_ARCHIVE);
     r_ssao = ri.Cvar_Get("r_ssao", "0", CVAR_LATCH | CVAR_ARCHIVE);
     R_AoInit();
+    R_ContactShadowInit();
     R_SoftSpritesInit();
     R_EdgeChipInit();
     R_TaaInit();
@@ -1790,6 +1792,7 @@ void R_Init(void) {
     R_PlasmaSetCaps();
 
     R_AoStartup();
+    R_ContactShadowStartup();
 
     R_InitVaos();
 
@@ -1849,6 +1852,7 @@ void RE_Shutdown(qboolean destroyWindow) {
         R_TaaShutdown();
         R_LavaShutdown();
         R_AoShutdown();
+        R_ContactShadowShutdown();
         R_SoftSpritesShutdown();
         if (glRefConfig.framebufferObject)
             FBO_Shutdown();

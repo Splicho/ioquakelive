@@ -52,6 +52,12 @@ uniform sampler2D u_AoMap;
 uniform vec4      u_AoParams;  // x 1 where it applies, y detail from the normal map, z 1 multiple bounces
 #endif
 
+#if defined(USE_CONTACT_SHADOW)
+// contact shadows (tr_contactshadow.c), on the direct light only
+uniform sampler2D u_ContactShadowMap;
+uniform vec4      u_ContactShadowParams;  // x 1 where they apply, y share of an unsplit light taken as direct, w 1 they were marched toward the sun
+#endif
+
 varying vec4      var_TexCoords;
 
 varying vec4      var_Color;
@@ -89,7 +95,18 @@ vec3 AoMultiBounce(float visibility, vec3 albedo)
 	vec3 c =  2.7552 * albedo + 0.6903;
 	return max(vec3(visibility), ((visibility * a + b) * visibility + c) * visibility);
 }
+#endif
 
+#if defined(USE_CONTACT_SHADOW)
+float ContactShadow()
+{
+	if (u_ContactShadowParams.x < 0.5)
+		return 1.0;
+	return texture2D(u_ContactShadowMap, gl_FragCoord.xy * r_FBufScale).r;
+}
+#endif
+
+#if defined(USE_AO) && defined(USE_LIGHT)
 vec3 AmbientOcclusion(vec3 albedo, float detail)
 {
 	if (u_AoParams.x < 0.5)
@@ -372,9 +389,28 @@ void main()
     #endif
   #endif
 
+  #if defined(USE_CONTACT_SHADOW)
+	// the contact shadow toward the main light: direct light only
+	float contact = ContactShadow();
+  #endif
+
   #if defined(USE_SHADOWMAP) 
 	vec2 shadowTex = gl_FragCoord.xy * r_FBufScale;
 	float shadowValue = texture2D(u_ShadowMap, shadowTex).r;
+
+    #if defined(USE_CONTACT_SHADOW)
+	// one shadow toward the sun: where the sun reaches, the darker of the
+	// shadow map and the contact shadow, and nothing more below.  Where the
+	// mask is dark the sun's share is gone and the contact shadow stays for
+	// the direct share of the baked light below; so it does everywhere when
+	// it was marched toward the light grid instead (w 0)
+	if (u_ContactShadowParams.w > 0.5)
+	{
+		float sunlit = shadowValue;
+		shadowValue = min(shadowValue, contact);
+		contact = mix(contact, 1.0, sunlit);
+	}
+    #endif
 
 	shadowValue *= clamp(dot(N, var_PrimaryLightDir.xyz), 0.0, 1.0);
 
@@ -412,8 +448,15 @@ void main()
 	// of the ambient share as much, the sunlit share only by the detail
 	occlusion = mix(occlusion, vec3(aoDetail), shadowValue * (1.0 - u_PrimaryLightAmbient.r));
     #endif
+    #if defined(USE_CONTACT_SHADOW)
+	// the direct share: the darker of occlusion and contact shadow, not both
+	lightColor *= min(occlusion, vec3(contact));
+    #else
 	lightColor *= occlusion;
+    #endif
 	ambientColor *= occlusion;
+  #elif defined(USE_CONTACT_SHADOW)
+	lightColor *= contact;
   #endif
 
 	NL = clamp(dot(N, L), 0.0, 1.0);
@@ -512,6 +555,8 @@ void main()
 
     #if defined(USE_SHADOWMAP)
 	lightColor *= shadowValue;
+    #elif defined(USE_CONTACT_SHADOW)
+	lightColor *= contact;
     #endif
 
   #if defined(USE_PARALLAXMAP) && defined(USE_PARALLAXMAP_SHADOWS)
@@ -533,10 +578,24 @@ void main()
 	vec3 occlusion = AmbientOcclusion(diffuse.rgb, 1.0);
   #endif
 
+  #if defined(USE_CONTACT_SHADOW)
+	// without USE_LIGHT: the light baked into the vertices (r_vertexLight)
+	float contact = ContactShadow();
+  #endif
+
   #if defined(USE_SHADOWMAP) && defined(SHADOWMAP_MODULATE)
 	// The fast path has no normals, so the sun's shadow simply scales the
 	// baked light: full where the sun reaches, the ambient share in shade.
 	float shadowValue = texture2D(u_ShadowMap, gl_FragCoord.xy * r_FBufScale).r;
+
+    #if defined(USE_CONTACT_SHADOW)
+	if (u_ContactShadowParams.w > 0.5)
+	{
+		float sunlit = shadowValue;
+		shadowValue = min(shadowValue, contact);
+		contact = mix(contact, 1.0, sunlit);
+	}
+    #endif
 
     #if defined(USE_AO) && defined(USE_LIGHT)
 	// the occlusion takes only the ambient share, not the sun
@@ -548,7 +607,14 @@ void main()
   #endif
 
   #if defined(USE_AO) && defined(USE_LIGHT)
+    #if defined(USE_CONTACT_SHADOW)
+	// the direct share of the baked light: the darker of the two, not both
+	lightColor *= mix(occlusion, min(occlusion, vec3(contact)), u_ContactShadowParams.y);
+    #else
 	lightColor *= occlusion;
+    #endif
+  #elif defined(USE_CONTACT_SHADOW)
+	lightColor *= mix(1.0, contact, u_ContactShadowParams.y);
   #endif
 
 	gl_FragColor.rgb = diffuse.rgb * lightColor;

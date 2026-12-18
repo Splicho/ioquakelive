@@ -191,6 +191,9 @@ static uniformInfo_t uniformsInfo[] =
         {"u_AoMap", GLSL_INT},
         {"u_AoParams", GLSL_VEC4},
 
+        {"u_ContactShadowMap", GLSL_INT},
+        {"u_ContactShadowParams", GLSL_VEC4},
+
         {"u_SoftDepthMap", GLSL_INT},
         {"u_SoftParams", GLSL_VEC4},
 
@@ -392,6 +395,9 @@ static void GLSL_GetShaderHeader(GLenum shaderType, const GLchar* extra, char* d
 
     if (r_ao->integer)
         Q_strcat(dest, size, "#define USE_AO\n");
+
+    if (r_contactShadows->integer)
+        Q_strcat(dest, size, "#define USE_CONTACT_SHADOW\n");
 
     if (r_cubeMapping->integer) {
         int cubeMipSize = r_cubemapSize->integer;
@@ -1028,6 +1034,7 @@ void GLSL_InitGPUShaders(void) {
         GLSL_SetUniformInt(&tr.genericShader[i], UNIFORM_DIFFUSEMAP, TB_DIFFUSEMAP);
         GLSL_SetUniformInt(&tr.genericShader[i], UNIFORM_LIGHTMAP, TB_LIGHTMAP);
         GLSL_SetUniformInt(&tr.genericShader[i], UNIFORM_AOMAP, AO_TMU);
+        GLSL_SetUniformInt(&tr.genericShader[i], UNIFORM_CONTACTSHADOWMAP, CS_TMU);
         GLSL_SetUniformInt(&tr.genericShader[i], UNIFORM_SOFTDEPTHMAP, SOFT_TMU);
 
         GLSL_FinishGPUShader(&tr.genericShader[i]);
@@ -1247,6 +1254,7 @@ void GLSL_InitGPUShaders(void) {
         GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_DIFFUSEMAP, TB_DIFFUSEMAP);
         GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_LIGHTMAP, TB_LIGHTMAP);
         GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_AOMAP, AO_TMU);
+        GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_CONTACTSHADOWMAP, CS_TMU);
         GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_NORMALMAP, TB_NORMALMAP);
         GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_DELUXEMAP, TB_DELUXEMAP);
         GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_SPECULARMAP, TB_SPECULARMAP);
@@ -1305,6 +1313,8 @@ void GLSL_InitGPUShaders(void) {
     GLSL_InitUniforms(&tr.pshadowShader);
 
     GLSL_SetUniformInt(&tr.pshadowShader, UNIFORM_SHADOWMAP, TB_DIFFUSEMAP);
+    GLSL_SetUniformInt(&tr.pshadowShader, UNIFORM_CONTACTSHADOWMAP, CS_TMU);
+    GLSL_SetUniformInt(&tr.pshadowShader, UNIFORM_AOMAP, AO_TMU);
 
     GLSL_FinishGPUShader(&tr.pshadowShader);
 
