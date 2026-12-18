@@ -1314,6 +1314,7 @@ void CG_DrawActiveFrame(int serverTime, stereoFrame_t stereoView, qboolean demoP
     CG_DemoCursorFrame();
 
     CG_StreamerFrame();
+    CG_BroadcastOverlay();
 
     if (cg_stats.integer) {
         CG_Printf("cg.clientFrame:%i\n", cg.clientFrame);

@@ -2027,6 +2027,7 @@ Q3CGOBJ_ = \
   $(B)/$(BASEGAME)/cgame/cg_servercmds.o \
   $(B)/$(BASEGAME)/cgame/cg_snapshot.o \
   $(B)/$(BASEGAME)/cgame/cg_streamer.o \
+  $(B)/$(BASEGAME)/cgame/cg_broadcast.o \
   $(B)/$(BASEGAME)/cgame/cg_split.o \
   $(B)/$(BASEGAME)/cgame/cg_view.o \
   $(B)/$(BASEGAME)/cgame/cg_weapons.o \

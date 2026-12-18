@@ -135,6 +135,9 @@ The exact commands used by CI, including packaging, are in [`.github/workflows/m
 
 ## Features
 
+- During demo playback or while spectating, run `broadcast status` to see which players are available for a second view. The [local camera guide](tests/broadcast.md) covers split screen, picture-in-picture, transitions and round previews. Both cameras share the original audio listener and the same snapshot data.
+- Run `r_effectsStatus` to check which effects are active on your renderer. For example, on OpenGL 2 you can try `cg_smoke 2` for volumetric smoke.
+- The menu, app icons and broadcast transitions use Overtake artwork. Set `ui_background retail` to use the original menu background.
 - OpenGL, OpenGL 2 and Vulkan renderers, with NVIDIA Reflex and AMD Anti-Lag 2 support in Vulkan.
 - Multi-threaded resource loading and uncapped FPS (Fixed footstep sounds).
 - Improved demo player.
