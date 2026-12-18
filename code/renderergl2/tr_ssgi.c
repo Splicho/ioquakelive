@@ -34,9 +34,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 //
 // In the post process, after the reflections and before smoke, haze and
 // tone mapping (scene referred, the lit surfaces only):
-//   1. the frame at half resolution with a few mips,
-//   2. the depth at half resolution, with a normal rebuilt from it,
-//   3. the gather at half resolution: horizon based, a few slices per pixel
+//   1. the frame at half resolution (a quarter at r_ssgiQuality 0) with a
+//      few mips,
+//   2. the depth at that resolution, with a normal rebuilt from it,
+//   3. the gather at that resolution: horizon based, a few slices per pixel
 //      within r_ssgiRadius world units; each step that raises the horizon
 //      lights the arc it covers with the frame's colour there.  What hides
 //      under the horizon (behind a nearer wall) gives nothing, so no light
@@ -122,7 +123,7 @@ typedef struct {
     FBO_t fbo;
 } ssgiTarget_t;
 
-#define SSGI_LIGHT_MIPS 5 // levels of the half resolution frame, its base included
+#define SSGI_LIGHT_MIPS 5 // levels of the low resolution frame, its base included
 #define SSGI_QUERIES 4
 #define SSGI_SAMPLES 256
 // the weight of the new frame in the temporal accumulation
@@ -135,11 +136,13 @@ static struct {
     ssgiProgram_t programs[SGP_COUNT];
     GLuint vao;
 
-    // half resolution: the frame with mips, the geometry, the trace, the history pair
+    // low resolution (half, or a quarter): the frame with mips, the geometry,
+    // the trace, the history pair
     ssgiTarget_t light, geo, trace, history[2];
     // full resolution: what the main pass of the next frame reads
     ssgiTarget_t result;
-    int width, height, halfWidth, halfHeight;
+    int width, height, lowWidth, lowHeight;
+    int scale;              // full resolution pixels per low resolution pixel: 2 or 4
 
     int current;            // the history written last
     qboolean historyValid;  // history[current] holds a previous frame
@@ -177,8 +180,8 @@ void R_SsgiInit(void) {
     r_ssgiRadius = ri.Cvar_Get("r_ssgiRadius", "192", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_ssgiRadius, "How far the indirect light reaches, in world units (a player is 56 tall), 32 to 512.");
 
-    r_ssgiQuality = ri.Cvar_Get("r_ssgiQuality", "1", CVAR_ARCHIVE);
-    ri.Cvar_SetDescription(r_ssgiQuality, "Samples of the indirect light: 0 fast (game), 1 normal, 2 high (captures). Higher is less noisy, not brighter.");
+    r_ssgiQuality = ri.Cvar_Get("r_ssgiQuality", "0", CVAR_ARCHIVE);
+    ri.Cvar_SetDescription(r_ssgiQuality, "Resolution and samples of the indirect light: 0 game (a quarter of the resolution), 1 normal (half resolution), 2 high (captures, more samples). Higher is sharper and less noisy, not brighter.");
 
     r_ssgiDebug = ri.Cvar_Get("r_ssgiDebug", "0", CVAR_TEMP);
     ri.Cvar_SetDescription(r_ssgiDebug, "1 shows the indirect light alone, as the main pass adds it before the surface's colour.");
@@ -352,7 +355,7 @@ static void SSGI_DeleteTargets(void) {
     SSGI_DeleteTarget(&ssgi.history[0]);
     SSGI_DeleteTarget(&ssgi.history[1]);
     SSGI_DeleteTarget(&ssgi.result);
-    ssgi.width = ssgi.height = 0;
+    ssgi.width = ssgi.height = ssgi.scale = 0;
     ssgi.historyValid = qfalse;
     ssgi.resultValid = qfalse;
 }
@@ -388,7 +391,8 @@ static qboolean SSGI_NewTarget(ssgiTarget_t* t, const char* name, int w, int h, 
     return qtrue;
 }
 
-static qboolean SSGI_EnsureTargets(void) {
+/* the targets for the render size and a gather scale (2: half resolution, 4: a quarter) */
+static qboolean SSGI_EnsureTargets(int scale) {
     int w, h, hw, hh, levels;
 
     if (!tr.renderDepthImage)
@@ -397,15 +401,15 @@ static qboolean SSGI_EnsureTargets(void) {
     w = tr.renderDepthImage->width;
     h = tr.renderDepthImage->height;
 
-    if (ssgi.result.tex && ssgi.width == w && ssgi.height == h)
+    if (ssgi.result.tex && ssgi.width == w && ssgi.height == h && ssgi.scale == scale)
         return qtrue;
     if (ssgi.targetsFailed)
         return qfalse;
 
     SSGI_DeleteTargets();
 
-    hw = MAX(1, (w + 1) / 2);
-    hh = MAX(1, (h + 1) / 2);
+    hw = MAX(1, (w + scale - 1) / scale);
+    hh = MAX(1, (h + scale - 1) / scale);
     levels = 1;
     while (levels < SSGI_LIGHT_MIPS && (hw >> levels) > 0 && (hh >> levels) > 0)
         levels++;
@@ -424,8 +428,9 @@ static qboolean SSGI_EnsureTargets(void) {
 
     ssgi.width = w;
     ssgi.height = h;
-    ssgi.halfWidth = hw;
-    ssgi.halfHeight = hh;
+    ssgi.lowWidth = hw;
+    ssgi.lowHeight = hh;
+    ssgi.scale = scale;
     return qtrue;
 }
 
@@ -486,7 +491,7 @@ static qboolean SSGI_TimerBegin(void) {
         ri.Printf(PRINT_ALL, "ssgi: %.3f ms mean, %.3f ms median, %.3f ms p99, %.3f ms worst over %d frames (quality %d, %dx%d, gather %dx%d)\n",
                   sum / ssgi.numSamples, ssgi.samples[ssgi.numSamples / 2],
                   ssgi.samples[MIN(ssgi.numSamples - 1, (ssgi.numSamples * 99) / 100)], ssgi.samples[ssgi.numSamples - 1],
-                  ssgi.numSamples, r_ssgiQuality->integer, ssgi.width, ssgi.height, ssgi.halfWidth, ssgi.halfHeight);
+                  ssgi.numSamples, r_ssgiQuality->integer, ssgi.width, ssgi.height, ssgi.lowWidth, ssgi.lowHeight);
         ssgi.numSamples = 0;
     }
 
@@ -562,14 +567,15 @@ void RB_SsgiPost(FBO_t* fbo, ivec4_t box) {
     // one main view a frame: a second one has no history of its own
     if (ssgi.lastFrame == tr.frameCount)
         return;
-    if (!SSGI_InitGL() || !SSGI_EnsureTargets())
+    // quality 0 gathers at a quarter of the resolution, the others at half
+    quality = (int)Com_Clamp(0, 2, r_ssgiQuality->integer);
+    if (!SSGI_InitGL() || !SSGI_EnsureTargets(quality == 0 ? 4 : 2))
         return;
     if (box[2] != ssgi.width || box[3] != ssgi.height)
         return;
 
     timing = SSGI_TimerBegin();
 
-    quality = (int)Com_Clamp(0, 2, r_ssgiQuality->integer);
     tanX = tan(DEG2RAD(backEnd.viewParms.fovX) * 0.5f);
     tanY = tan(DEG2RAD(backEnd.viewParms.fovY) * 0.5f);
     zNear = r_znear->value;
@@ -583,7 +589,7 @@ void RB_SsgiPost(FBO_t* fbo, ivec4_t box) {
     ssgi.lastFrame = tr.frameCount;
     ssgi.frame++;
 
-    /* 1: the lit frame at half resolution, and its mips */
+    /* 1: the lit frame at low resolution, and its mips */
     FBO_FastBlit(fbo, box, &ssgi.light.fbo, NULL, GL_COLOR_BUFFER_BIT, GL_LINEAR);
     qglGenerateTextureMipmapEXT(ssgi.light.tex, GL_TEXTURE_2D);
 
@@ -599,19 +605,21 @@ void RB_SsgiPost(FBO_t* fbo, ivec4_t box) {
     do {                                                                                        \
         GL_UseProgram((prog)->program);                                                         \
         SSGI_SetVec4((prog), SGU_PROJ, tanX, tanY, zFar / zNear, zFar);                         \
-        SSGI_SetVec4((prog), SGU_TEXSIZE, ssgi.halfWidth, ssgi.halfHeight, ssgi.width, ssgi.height); \
+        SSGI_SetVec4((prog), SGU_TEXSIZE, ssgi.lowWidth, ssgi.lowHeight, ssgi.width, ssgi.height); \
     } while (0)
 
-    /* 2: distance and normal at half resolution */
+    /* 2: distance and normal at low resolution */
     p = &ssgi.programs[SGP_GEO];
     SSGI_COMMON(p);
+    SSGI_SetVec4(p, SGU_PARAMS, (float)ssgi.scale, 0.0f, 0.0f, 0.0f);
     SSGI_Draw(&ssgi.geo);
 
     /* 3: the gather */
     switch (quality) {
         case 0:
-            slices = 1;
-            steps = 6;
+            // a quarter of the pixels: affords the samples of quality 1
+            slices = 2;
+            steps = 8;
             break;
         case 2:
             slices = 3;
@@ -627,13 +635,13 @@ void RB_SsgiPost(FBO_t* fbo, ivec4_t box) {
     SSGI_Bind(SGTMU_LIGHT, ssgi.light.tex);
     p = &ssgi.programs[SGP_TRACE];
     SSGI_COMMON(p);
-    SSGI_SetVec4(p, SGU_PARAMS, radius, (float)slices, (float)steps, 0.6f * ssgi.halfHeight);
+    SSGI_SetVec4(p, SGU_PARAMS, radius, (float)slices, (float)steps, 0.6f * ssgi.lowHeight);
     // R2 sequence: every frame a new, evenly spread shift of the noise; the
     // exposure the frame gets after this (HDR: r_cameraExposure, the tone
     // mapper's base) so the shader knows what looks bright on screen
     exposure = r_hdr->integer ? powf(2.0f, r_cameraExposure->value) : 1.0f;
-    SSGI_SetVec4(p, SGU_PARAMS2, fmodf(ssgi.frame * 0.7548776662f, 1.0f), fmodf(ssgi.frame * 0.5698402910f, 1.0f),
-                 (float)(SSGI_LIGHT_MIPS - 1), exposure);
+    SSGI_SetVec4(p, SGU_PARAMS2, fmodf(ssgi.frame * 0.7548776662f, 1.0f), fmodf(ssgi.frame * 0.5698402910f, 1.0f), 0.0f,
+                 exposure);
     SSGI_Draw(&ssgi.trace);
 
     /* 4: temporal accumulation */
@@ -655,7 +663,7 @@ void RB_SsgiPost(FBO_t* fbo, ivec4_t box) {
     SSGI_Bind(SGTMU_MOTION, motionTex);
     p = &ssgi.programs[SGP_TEMPORAL];
     SSGI_COMMON(p);
-    SSGI_SetVec4(p, SGU_PARAMS, temporal ? 1.0f : 0.0f, SSGI_TEMPORAL, motion ? 1.0f : 0.0f, 0.0f);
+    SSGI_SetVec4(p, SGU_PARAMS, temporal ? 1.0f : 0.0f, SSGI_TEMPORAL, motion ? 1.0f : 0.0f, (float)ssgi.scale);
     SSGI_SetVec4(p, SGU_PARAMS2, ssgi.prevTanX, ssgi.prevTanY, 0.0f, 0.0f);
     SSGI_SetVec4(p, SGU_PREVX, m[0][0], m[0][1], m[0][2], m[0][3]);
     SSGI_SetVec4(p, SGU_PREVY, m[1][0], m[1][1], m[1][2], m[1][3]);
@@ -668,7 +676,7 @@ void RB_SsgiPost(FBO_t* fbo, ivec4_t box) {
     SSGI_Bind(SGTMU_INPUT, ssgi.history[cur].tex);
     p = &ssgi.programs[SGP_UPSAMPLE];
     SSGI_COMMON(p);
-    SSGI_SetVec4(p, SGU_PARAMS, Com_Clamp(0.0f, 4.0f, r_ssgiStrength->value), 0.0f, 0.0f, 0.0f);
+    SSGI_SetVec4(p, SGU_PARAMS, Com_Clamp(0.0f, 4.0f, r_ssgiStrength->value), (float)ssgi.scale, 0.0f, 0.0f);
     SSGI_Draw(&ssgi.result);
 
     // the camera of this result, for the next frame's reprojection

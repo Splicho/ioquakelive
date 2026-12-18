@@ -169,9 +169,12 @@ Cvars for simple rendering features:
                                    passes. (2)
 *  `r_ssgiRadius`                   - How far the light reaches, in world
                                    units, 32 to 512. (192)
-*  `r_ssgiQuality`                  - Samples: 0 fast (game), 1 normal,
-                                   2 high (captures). Higher is less noisy,
-                                   not brighter. (1)
+*  `r_ssgiQuality`                  - 0 game: gathered at a quarter of the
+                                   resolution (about 0.3 ms at 1440p on an
+                                   Apple M5 Pro). 1 half resolution (about
+                                   1.1 ms). 2 half resolution, more samples,
+                                   for captures (about 1.8 ms). Higher is
+                                   sharper and less noisy, not brighter. (0)
 *  `r_ssgiDebug`                    - 1 shows the indirect light alone.
 *  `r_ssgiProfile`                  - Print the GPU time of the indirect light
                                    every N frames.

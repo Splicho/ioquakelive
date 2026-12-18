@@ -2,10 +2,13 @@
 // gathered in the post process of a frame and added by the main pass of the
 // next one to the diffuse light of the surfaces (tr_ssgi.c).
 //
-// PASS_GEO      half resolution: the view distance (the nearest of each 2x2
-//               of the scene depth) and the view space normal rebuilt from
+// The gather runs at half resolution (a quarter at r_ssgiQuality 0), the
+// low resolution below.
+//
+// PASS_GEO      low resolution: the view distance (the nearest of a 2x2 of
+//               the scene depth) and the view space normal rebuilt from
 //               the depth, on each axis from the neighbour closest in depth.
-// PASS_TRACE    half resolution, horizon based (like GTAO, r_ao): a few
+// PASS_TRACE    low resolution, horizon based (like GTAO, r_ao): a few
 //               slices per pixel; on each side of a slice the steps walk out
 //               to a world space radius, and every step that raises the
 //               horizon lights the arc it newly covers with the colour of
@@ -19,20 +22,20 @@
 //               frame's result reprojected with the camera (or r_taa's
 //               motion buffer), where the distance agrees, clamped to the
 //               neighbourhood.
-// PASS_UPSAMPLE full resolution: each of the 4 nearest half resolution
+// PASS_UPSAMPLE full resolution: each of the 4 nearest low resolution
 //               samples weighted by how well its distance matches the
 //               pixel's; times r_ssgiStrength.  What the main pass reads.
 // PASS_SHOW     r_ssgiDebug 1: the indirect light alone.
 
 uniform sampler2D u_Depth;     // the scene depth, full resolution
-uniform sampler2D u_Geo;       // half resolution: xyz view space normal, w view distance
-uniform sampler2D u_Light;     // half resolution: the lit frame, with mips
+uniform sampler2D u_Geo;       // low resolution: xyz view space normal, w view distance
+uniform sampler2D u_Light;     // low resolution: the lit frame, with mips
 uniform sampler2D u_Input;     // the pass before
 uniform sampler2D u_History;   // PASS_TEMPORAL: last frame's result
 uniform sampler2D u_Motion;    // PASS_TEMPORAL: r_taa's motion buffer, full resolution
 
 uniform vec4 u_Proj;           // x: tan(fovX / 2), y: tan(fovY / 2), z: zFar / zNear, w: zFar
-uniform vec4 u_TexSize;        // xy: size of the half resolution targets, zw: full resolution
+uniform vec4 u_TexSize;        // xy: size of the low resolution targets, zw: full resolution
 uniform vec4 u_Params;         // per pass, below
 uniform vec4 u_Params2;
 uniform vec4 u_PrevX;          // current view to last frame's view: rows, translation in w
@@ -75,6 +78,7 @@ float Dither(vec2 p)
 }
 
 #if defined(PASS_GEO)
+// u_Params: x full resolution pixels per low resolution pixel (2 or 4)
 vec3 FullPosition(ivec2 t)
 {
 	ivec2 c = clamp(t, ivec2(0), ivec2(u_TexSize.zw) - 1);
@@ -84,7 +88,9 @@ vec3 FullPosition(ivec2 t)
 void main()
 {
 	ivec2 last = ivec2(u_TexSize.zw) - 1;
-	ivec2 q = min(ivec2(gl_FragCoord.xy) * 2, last);
+	int scale = int(u_Params.x);
+	// the 2x2 at the middle of the pixel's block
+	ivec2 q = min(ivec2(gl_FragCoord.xy) * scale + (scale - 2) / 2, last);
 	ivec2 best = q;
 	float z = Linear(texelFetch(u_Depth, q, 0).r);
 
@@ -122,7 +128,7 @@ void main()
 
 #if defined(PASS_TRACE)
 // u_Params:  x radius (world units), y slices, z most steps per side, w largest radius in pixels
-// u_Params2: xy noise shift of this frame, z deepest mip of the light, w the exposure the frame
+// u_Params2: xy noise shift of this frame, z unused, w the exposure the frame
 //            is shown with (the frame times this is what the screen shows)
 
 // the brightest the frame is taken to be, against stray HDR values
@@ -253,7 +259,8 @@ void main()
 				float facing = smoothstep(-0.05, 0.25, -dot(sg.xyz, d));
 				vec2 suv = c / u_TexSize.xy;
 				float edge = min(min(suv.x, 1.0 - suv.x), min(suv.y, 1.0 - suv.y));
-				float lod = clamp(log2(max(spacing, 1.0)), 0.0, u_Params2.z);
+				// past the light's last mip the texture clamps the level
+				float lod = log2(max(spacing, 1.0));
 				vec3 L = min(textureLod(u_Light, suv, lod).rgb, vec3(MAX_LIGHT));
 				L *= Emission(dot(L, vec3(0.299, 0.587, 0.114)) * u_Params2.w);
 
@@ -278,7 +285,8 @@ void main()
 
 #if defined(PASS_TEMPORAL)
 // u_Params:  x 1 when the history holds last frame, y weight of this frame,
-//            z 1 to follow r_taa's motion buffer
+//            z 1 to follow r_taa's motion buffer, w full resolution pixels per
+//            low resolution pixel
 // u_Params2: xy tan(fov / 2) of last frame
 void main()
 {
@@ -329,7 +337,7 @@ void main()
 		if (u_Params.z > 0.5)
 		{
 			// r_taa knows how the entities moved; their distance changed too
-			vec4 m = texelFetch(u_Motion, min(p * 2, ivec2(u_TexSize.zw) - 1), 0);
+			vec4 m = texelFetch(u_Motion, min(p * int(u_Params.w), ivec2(u_TexSize.zw) - 1), 0);
 			if (m.b > 0.25)
 			{
 				prevUv = uv - m.rg;
@@ -353,7 +361,7 @@ void main()
 #endif
 
 #if defined(PASS_UPSAMPLE)
-// u_Params: x strength
+// u_Params: x strength, y full resolution pixels per low resolution pixel
 void main()
 {
 	ivec2 p = ivec2(gl_FragCoord.xy);
@@ -365,7 +373,7 @@ void main()
 		return;
 	}
 
-	vec2 hp = (vec2(p) + 0.5) * 0.5 - 0.5;
+	vec2 hp = (vec2(p) + 0.5) / u_Params.y - 0.5;
 	ivec2 base = ivec2(floor(hp));
 	vec2 f = hp - vec2(base);
 	ivec2 last = ivec2(u_TexSize.xy) - 1;
