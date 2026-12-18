@@ -49,7 +49,18 @@ float Height(float t)
 	return 1.1 * (1.0 - exp(-t * 1.4));
 }
 
-#ifdef FLUID_MATTE
+#if defined(WETNESS_DEBUG)
+// FX-42, r_wetnessDebug 1: the wetness mask over the scene, cyan how wet,
+// red where the blood shades its own sheen
+void main()
+{
+	vec4 S = texelFetch(u_Thick, ivec2(gl_FragCoord.xy), 0);
+	float a = max(S.x, S.y) * 0.75;
+	if (a < 0.004)
+		discard;
+	out_Color = vec4(vec3(S.y, S.x, S.x) * a, a);
+}
+#elif defined(FLUID_MATTE)
 // cg_goreQuality 0: the scene times what the blood lets through and what
 // it sends back of the light on it (blended over the scene, dst * src), so
 // it is lit by the surface like the polygon stains were, but one layer

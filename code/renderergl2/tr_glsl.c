@@ -191,6 +191,8 @@ static uniformInfo_t uniformsInfo[] =
         {"u_AoMap", GLSL_INT},
         {"u_AoParams", GLSL_VEC4},
 
+        {"u_WetMap", GLSL_INT},
+        {"u_WetParams", GLSL_VEC4},
         {"u_ContactShadowMap", GLSL_INT},
         {"u_ContactShadowParams", GLSL_VEC4},
 
@@ -396,6 +398,9 @@ static void GLSL_GetShaderHeader(GLenum shaderType, const GLchar* extra, char* d
     if (r_ao->integer)
         Q_strcat(dest, size, "#define USE_AO\n");
 
+    // FX-42: only built in when r_wetness was on at renderer start
+    if (r_wetness->integer)
+        Q_strcat(dest, size, "#define USE_WETNESS\n");
     if (r_contactShadows->integer)
         Q_strcat(dest, size, "#define USE_CONTACT_SHADOW\n");
 
@@ -1254,6 +1259,7 @@ void GLSL_InitGPUShaders(void) {
         GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_DIFFUSEMAP, TB_DIFFUSEMAP);
         GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_LIGHTMAP, TB_LIGHTMAP);
         GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_AOMAP, AO_TMU);
+        GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_WETMAP, WET_TMU);
         GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_CONTACTSHADOWMAP, CS_TMU);
         GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_NORMALMAP, TB_NORMALMAP);
         GLSL_SetUniformInt(&tr.lightallShader[i], UNIFORM_DELUXEMAP, TB_DELUXEMAP);
@@ -1482,6 +1488,7 @@ void GLSL_InitGPUShaders(void) {
             GLSL_SetUniformInt(&tr.ssrGbufferShader[i], UNIFORM_DIFFUSEMAP, TB_DIFFUSEMAP);
             GLSL_SetUniformInt(&tr.ssrGbufferShader[i], UNIFORM_SPECULARMAP, TB_SPECULARMAP);
             GLSL_SetUniformInt(&tr.ssrGbufferShader[i], UNIFORM_CUBEMAP, TB_CUBEMAP);
+            GLSL_SetUniformInt(&tr.ssrGbufferShader[i], UNIFORM_WETMAP, WET_TMU);
 
             GLSL_FinishGPUShader(&tr.ssrGbufferShader[i]);
 

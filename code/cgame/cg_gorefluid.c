@@ -1107,6 +1107,8 @@ uv = offset + scale * (-1..1) over them, its shape `shader`, wetness (gloss)
 0..1, thickness 0..2 and dryness (colour) 0..1; drain: for a run down a
 wall 1 + how far it has drained from the top (0..1), for a wall splat that
 drains into its runs -(1 + the same), else 0. Thickness 0 frees the slot.
+bytes: thickness * 127.5, dryness, wetness, drain (as sent), and FX-42's
+surface wetness (r_wetness).
 */
 void CG_GoreFluidWet(int slot, qhandle_t shader, const vec3_t origin, const vec3_t normal, const vec3_t u, const vec3_t v,
                      const float* uvOffset, const float* uvScale, const byte* bytes, float drain) {
@@ -1130,6 +1132,7 @@ void CG_GoreFluidWet(int slot, qhandle_t shader, const vec3_t origin, const vec3
         re.shaderRGBA[0] = bytes[0];  // thickness * 127.5
         re.shaderRGBA[1] = bytes[1];  // dryness
         re.shaderRGBA[3] = bytes[2];  // wetness
+        re.shaderRGBA[2] = bytes[4];  // FX-42: how wet the surface under it is (r_wetness)
         re.radius = (float)sqrt(VectorLengthSquared(u) + VectorLengthSquared(v));
         re.width = drain;
     }

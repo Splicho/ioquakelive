@@ -2309,6 +2309,7 @@ qboolean CG_GoreForceGibbed(const centity_t* cent);
 void CG_GoreForceGibReset(void);
 void CG_GibBurst(centity_t* cent, const vec3_t dir);
 void CG_GoreTest_f(void);
+void CG_WetSplashTest_f(void);
 void CG_GoreSpray_f(void);
 void CG_GoreDrop(const vec3_t origin, const vec3_t velocity, float radius, float light, int startTime);
 
@@ -2349,6 +2350,12 @@ void CG_GoreFluidMist(const vec3_t origin, float radius, float density, float li
 void CG_GoreFluidWet(int slot, qhandle_t shader, const vec3_t origin, const vec3_t normal, const vec3_t u, const vec3_t v,
                      const float* uvOffset, const float* uvScale, const byte* bytes, float drain);
 void CG_GoreFluidWetScene(qboolean clear);
+
+// cg_wetness.c (FX-42)
+qboolean CG_WetnessOn(void);
+void CG_WetSplash(const vec3_t p, float strength);
+void CG_WetImpact(const vec3_t origin, int weapon);
+void CG_AddWetPatches(void);
 void CG_GoreSoak(const vec3_t origin, const vec3_t normal, float radius, float light, int growTime);
 void CG_GoreTrail(int* slot, int* serial, const vec3_t pos, const vec3_t normal, float radius, float light);
 

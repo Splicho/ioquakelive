@@ -207,6 +207,79 @@ other renderers 0 (the cgame then draws the FX-16/FX-25 polygons and sprites).
   wall). What is left is the layer itself: the pixels of big overlapping
   floor pools.
 
+## Wet surfaces, r_wetness (FX-42)
+
+`r_wetness 1` (or `2`, demos only; default 0, latched: it builds the code
+into lightall at renderer start) in renderergl2. Blood stains and pools and
+the splashes of water make the surfaces under them wet: smoother, a little
+more reflective and a little darker where they are porous, so the cube maps
+(`r_cubeMapping`) and the screen space reflections (`r_ssr`) show a wet
+sheen on them.
+
+- **The mask.** A screen space mask (`_fluidWetness`, RGBA8, full
+  resolution), drawn right after the depth prepass and before the main pass
+  (`RB_WetnessPass`, tr_fluid.c): r how wet, g how much of it is blood that
+  shades its own sheen in the stain composite. Every stain of the kept stain
+  table (FX-25) is projected on the prepass depth as a deferred decal, the
+  same draw as the stain layer (`fluid_wet_vp/fp` with `WETNESS_MASK`), a
+  fifth larger for a damp halo past the blood; the wet patches of water
+  splashes are discs drawn the same way (`WATER_PATCH`). `GL_MAX` keeps the
+  wettest.
+- **Why screen space, not decal space.** Decal space would have every lit
+  fragment walk the stains near it (hundreds, through a grid rebuilt every
+  frame). The mask is one texture read per fragment plus one quad per
+  visible stain, and it follows whatever the blood lies on (floors, walls,
+  curves, brush models). A surface in front of a wet one is not wet by
+  mistake (each decal tests the depth against its plane, 2.5 units); a
+  translucent surface over a wet floor is never wet (only opaque stages
+  read the mask).
+- **lightall** (`USE_WETNESS`, only when r_wetness was on at start): reads
+  r at gl_FragCoord (as the ambient occlusion), flattens the normal map
+  towards the vertex normal (the film fills the relief), darkens the albedo
+  by up to 8% (smooth) to 32% (rough, porous), lowers the roughness to 0.06
+  and raises F0 by 35% (at least 0.04). Following Lagarde's wet surface
+  model. The fast path (no normal or specular mapping) only darkens, by up
+  to 20%: it has no specular to sharpen. Dynamic lights get the wet
+  roughness too.
+- **r_ssr.** The material pass reads the same mask: the cube map term it
+  hands the reflection pass uses the wet roughness and F0, as lightall does,
+  and its own roughness and F0 become a water film's where it is wet and not
+  blood with its own sheen (g). With wet surfaces on screen, every opaque
+  world surface may go into the material pass (`R_SsrMaterialParams`, x -1):
+  it reflects only where it is wet (dry pixels discard).
+- **Drying** (`CG_GoreSurfaceWetness`, cg_gorestain.c). Each stain sends how
+  wet it leaves the surface (a sixth texel of its row, `shaderRGBA[2]`): a
+  pool on a floor 1, a splat on a wall 0.75, a bead 0.8, a run or a trail
+  0.6, times a dry-out over its life: soaked for the first 10%, dry at 70%,
+  then the final fade. So it follows `cg_goreMarkTime` (or
+  `cg_impactMarkTime`). In 64 steps, so a settled stain is sent again only
+  when its byte changes (the refresh sweep). A stain in water leaves nothing
+  (under water all is wet already; the FX-32 dye and underwater look stay as
+  they are).
+- **Water splashes** (cg_wetness.c). A player jumping into or out of the
+  water (EV_WATER_TOUCH, EV_WATER_LEAVE: strength 0.6, 0.45) and a missile
+  or bullet hit in the water or up to 64 units over it (rocket, grenade,
+  BFG 1, prox 0.6, plasma 0.45, the rest 0.2) throw 5 to 16 throws out of
+  the water surface (found by halving along the vertical): a straight line
+  out, then down to where it lands. Where it lands above the water, not on
+  sky or what takes no marks, a wet patch (6 to 22 units across times the
+  strength) stays 1.5 to 7 s and dries from the edge in; on a floor it is
+  wetter than on a wall. At most 6 splashes a frame, 64 patches; they are
+  sent every frame (`RT_FLUID`, `FLUID_WATER_WET`).
+- **Cost.** The mask needs the prepass depth: with nothing else asking for a
+  prepass, it is drawn only in frames with something wet in the scene
+  (`R_WetnessWanted`), so a map without blood or splashes pays nothing. It
+  forces the render FBO (`R_ScenePassWanted`) like the other effects. With
+  r_wetness 0 nothing changes: the shaders are the same and no mask or
+  patch is made. Perf: `.work/FX-42/serve/perf.md`.
+
+| cvar | default | meaning |
+|---|---|---|
+| `r_wetness` | 0 | 0 off, 1 always, 2 demos only (latched) |
+| `r_wetnessStrength` | 1 | scales the mask, 0..2; 0 renders as if dry (A/B in one frame) |
+| `r_wetnessDebug` | 0 (not saved) | 1 the mask over the scene (cyan how wet, red where the blood shades its own sheen), 2 prints what the pass got once a second, 3 both |
+| `wetsplash [strength]` | command | a test splash where the view meets the water (or up to 64 units over it); prints how many patches it left |
+
 ## Temporal anti-aliasing, r_taa (FX-36)
 
 `r_taa 1` (or `2`, demos only) in renderergl2, `code/renderergl2/tr_taa.c`,

@@ -152,7 +152,11 @@ typedef enum {
     // from frame to frame (r_fluidCaps & 2): skinNum is the film's slot
     // (0..2047) and only what changed is sent, thickness 0 frees the slot.
     // FLUID_WET_SCENE (radius 1): draw the kept films in this scene;
-    // oldframe 1: forget them all first.
+    // oldframe 1: forget them all first.  FX-42: a wet film's shaderRGBA[2]
+    // is how wet it leaves the surface under it (r_wetness, 0..1, the gloss
+    // level times how far it has dried).  FLUID_WATER_WET: a short-lived wet
+    // patch left by a water splash, for this scene only: origin, axis[0]
+    // the surface normal, radius, shaderRGBA[3] how wet, skinNum a seed.
     RT_FLUID,
 
     // An energy beam segment for the beam pass of renderergl2 (only sent
@@ -185,6 +189,7 @@ typedef enum {
 #define FLUID_MIST 2
 #define FLUID_WET 3
 #define FLUID_WET_SCENE 4
+#define FLUID_WATER_WET 5  // FX-42
 
 // RT_BEAMFX looks (frame)
 #define BEAMFX_LINE 0    // a soft line, no end caps (arcs, sparks, rings): axis[1] x 1 keeps white out of its middle
