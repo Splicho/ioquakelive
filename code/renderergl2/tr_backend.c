@@ -638,7 +638,9 @@ const void* RB_StretchPic(const void* data) {
     RB_SetGL2D();
 
     shader = cmd->shader;
-    if (shader != tess.shader) {
+    // RB_EndSurface leaves the shader set but disables vertex uploads. A
+    // matching HUD icon must start a new batch after a world or screen pass.
+    if (!tess.numIndexes || shader != tess.shader) {
         if (tess.numIndexes) {
             RB_EndSurface();
         }
