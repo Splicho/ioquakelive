@@ -43,9 +43,10 @@ downsamples), all of it at a quarter of the resolution or less:
   ghosts     1/4    five ghosts, the bright image scaled through the centre
                     of the view (four mirrored to the other side, one between
                     the light and the centre), tinted like lens coatings and
-                    split a little by colour, the large ones from the blurrier
-                    1/16 image; a halo ring from 1/32; a soft glare around
-                    each light.  A screen bright all over dims them, so a
+                    split a little by colour, out of focus (the 1/16 image
+                    through a small four tap kernel, wider for the large
+                    ones); a halo ring from 1/32; a soft glare around each
+                    light from 1/8.  A screen bright all over dims them, so a
                     blast that fills the view does not copy itself in slabs
   composite  full   ghosts * r_lensFlareStrength + dirt * light * r_lensDirt
                     (+ the sun's own glare), added to the scene before the
@@ -111,6 +112,7 @@ enum {
     LFU_DIRT,
     LFU_DEPTH,
     LFU_BLUR,
+    LFU_LEVELS,
     LFU_SOURCERECT,
     LFU_SOURCETEXEL,
     LFU_HALORECT,
@@ -121,12 +123,14 @@ enum {
     LFU_DEPTHRECT,
     LFU_PARAMS,
     LFU_PARAMS2,
+    LFU_TONE,
     LFU_COUNT
 };
 
 static const char* lfUniformNames[LFU_COUNT] = {
-    "u_Source",   "u_Halo",     "u_Energy",      "u_Dirt",      "u_Depth",     "u_Blur",   "u_SourceRect", "u_SourceTexel",
-    "u_HaloRect", "u_BlurRect", "u_DirtScale", "u_SunColor", "u_SunParams", "u_DepthRect", "u_Params", "u_Params2"};
+    "u_Source",   "u_Halo",     "u_Energy",    "u_Dirt",     "u_Depth",     "u_Blur",      "u_Levels", "u_SourceRect",
+    "u_SourceTexel", "u_HaloRect", "u_BlurRect", "u_DirtScale", "u_SunColor", "u_SunParams", "u_DepthRect", "u_Params",
+    "u_Params2",  "u_Tone"};
 
 // texture units: 7 and up are private to the effects that use them
 enum {
@@ -135,7 +139,11 @@ enum {
     LFTMU_ENERGY,
     LFTMU_DIRT,
     LFTMU_DEPTH,
-    LFTMU_BLUR
+    LFTMU_BLUR,
+    // the tone mapping's levels (its exposure), read by the bright pass and
+    // the composite, which do not read the halo image: they share its unit,
+    // so the lens stays on 7 to 12 (13 is the dynamic light shadows')
+    LFTMU_LEVELS = LFTMU_HALO
 };
 
 typedef struct {
@@ -171,12 +179,18 @@ static const int lfDivisors[LFT_COUNT] = {4, 8, 16, 32, 64, 0, 4};
 
 // the bright pass starts to count a pixel this far below the threshold
 #define LF_KNEE 0.15f
-// the automatic threshold (r_lensFlareThreshold 0): an 8 bit scene holds
-// nothing brighter than white; in HDR the exposure pushes bright skies a
-// little past it (cliffside's to about 1.4), while blasts and the sun go
-// far beyond
+// the automatic threshold (r_lensFlareThreshold 0), in units of white on
+// screen after the exposure: an 8 bit scene holds nothing brighter than
+// white.  In HDR without tone mapping the plain exposure (r_cameraExposure
+// 1, a stop over) pushes bright skies past white (cliffside's to about
+// 1.2) and blasts further (1.5 to 2).  With r_toneMap the filmic curve
+// reaches white at 1 and the exposure follows the scene, so the same
+// things sit lower: under the cine preset cliffside's sky about 0.45 (0.6
+// at the darkest auto exposure), the floor lit by a blast 0.5 to 0.6, blast
+// cores 0.6 to 0.8 and more (measured on Titan, FX-40)
 #define LF_THRESHOLD_LDR 0.9f
 #define LF_THRESHOLD_HDR 1.5f
+#define LF_THRESHOLD_TONEMAP 0.7f
 // the map's sun as a flare source: its radius in view heights (a little
 // over a degree) and its brightness, in units of white on screen
 #define LF_SUN_RADIUS 0.02f
@@ -235,8 +249,9 @@ void R_LensFlareInit(void) {
     r_lensFlareThreshold = ri.Cvar_Get("r_lensFlareThreshold", "0", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_lensFlareThreshold,
                            "How bright a pixel must be, after the exposure, to make flares and light the lens dirt, 0.1 to 8;\n"
-                           "1 is white on screen.  0: automatic, 0.9 without r_hdr (nothing is brighter than white) and\n"
-                           "1.5 with it (a sky pushed past white by the exposure stays out, blasts and the sun stay in).");
+                           "1 is white on screen.  0: automatic, 0.9 without r_hdr (nothing is brighter than white), 0.7 with\n"
+                           "r_hdr and r_toneMap (1 is the tone curve's white, which a blast core nears and a bright sky does\n"
+                           "not), 1.5 with r_hdr alone (a sky pushed past white by the exposure stays out, blasts stay in).");
 
     r_lensFlareSun = ri.Cvar_Get("r_lensFlareSun", "1", CVAR_ARCHIVE);
     ri.Cvar_SetDescription(r_lensFlareSun,
@@ -338,6 +353,8 @@ static qboolean LF_Link(lfProgram_t* p, const char* name, const char* defines) {
         qglUniform1i(p->loc[LFU_DEPTH], LFTMU_DEPTH);
     if (p->loc[LFU_BLUR] >= 0)
         qglUniform1i(p->loc[LFU_BLUR], LFTMU_BLUR);
+    if (p->loc[LFU_LEVELS] >= 0)
+        qglUniform1i(p->loc[LFU_LEVELS], LFTMU_LEVELS);
 
     return qtrue;
 }
@@ -747,15 +764,34 @@ static void LF_SetRect(const lfProgram_t* p, int rectUniform, const ivec4_t box,
 
 /*
 The exposure the tone mapping (or the plain exposure scale) applies right
-after this: the bright pass thresholds what will be on screen, and the
-composite divides it back out.  The auto exposure of r_toneMap is left out:
-it is not known here, and nothing uses it by default.
+after this, so that 1 is white on screen: the bright pass thresholds what
+will be on screen, and the composite divides it back out.  The part known
+here is returned; with r_toneMap the shaders multiply in the rest the way
+tonemap_fp.glsl does, from the levels image it reads (r_autoExposure: the
+scene's average, which adapts over time; else a fixed level, which halves
+the exposure).  tone gets u_Tone: x the average level's linear value over
+the white point's, y and z the auto exposure range, w 1 when the levels
+image is read (its texture goes in *levelsTex, to bind on LFTMU_LEVELS
+before each pass that reads it), 0 when the fixed part is all of it.
 */
-static float LF_Exposure(void) {
+static float LF_Exposure(vec4_t tone, GLuint* levelsTex) {
+    VectorSet4(tone, 1.0f, 0.0f, 0.0f, 0.0f);
+    *levelsTex = 0;
     if (!r_hdr->integer)
         return 1.0f;
-    if (r_toneMap->integer || r_forceToneMap->integer)
-        return powf(2.0f, r_cameraExposure->value - ((r_autoExposure->integer || r_forceAutoExposure->integer) ? 1.0f : 0.0f));
+    if (r_toneMap->integer || r_forceToneMap->integer) {
+        qboolean autoExposure = r_autoExposure->integer || r_forceAutoExposure->integer;
+        image_t* levels = autoExposure ? tr.calcLevelsImage : tr.fixedLevelsImage;
+        // white on screen: the exposed scene at the top level (tonemap_vp.glsl)
+        float white = backEnd.refdef.toneMinAvgMaxLinear[2];
+
+        if (levels && white > 0.0f) {
+            VectorSet4(tone, backEnd.refdef.toneMinAvgMaxLinear[1] / white, backEnd.refdef.autoExposureMinMax[0],
+                       backEnd.refdef.autoExposureMinMax[1], 1.0f);
+            *levelsTex = levels->texnum;
+        }
+        return powf(2.0f, r_cameraExposure->value - (autoExposure ? 1.0f : 0.0f));
+    }
     if (r_cameraExposure->value != 0.0f)
         return powf(2.0f, r_cameraExposure->value);
     return 1.0f;
@@ -820,6 +856,8 @@ void RB_LensFlare(FBO_t* fbo, ivec4_t box) {
     float strength, dirt, exposure, threshold, aspect, dirtAspect, sun;
     vec2_t sunPos = {0.5f, 0.5f};
     vec3_t sunColor;
+    vec4_t tone;
+    GLuint levelsTex;
     int debug, i, state;
 
     if (!r_lensFlare->integer && r_lensDirt->value <= 0.0f)
@@ -867,7 +905,7 @@ void RB_LensFlare(FBO_t* fbo, ivec4_t box) {
         small[i][3] = MAX(1, box[3] / d);
     }
 
-    exposure = LF_Exposure();
+    exposure = LF_Exposure(tone, &levelsTex);
     aspect = box[2] / (float)box[3];
 
     /* 1: the bright pass, a quarter of the resolution */
@@ -875,9 +913,18 @@ void RB_LensFlare(FBO_t* fbo, ivec4_t box) {
     GL_UseProgram(p->program);
     LF_SetRect(p, LFU_SOURCERECT, box, tr.renderImage->width, tr.renderImage->height);
     LF_SetVec4(p, LFU_SOURCETEXEL, 1.0f / tr.renderImage->width, 1.0f / tr.renderImage->height, 0.0f, 0.0f);
-    threshold = r_lensFlareThreshold->value > 0.0f ? Com_Clamp(0.1f, 8.0f, r_lensFlareThreshold->value)
-                                                   : (r_hdr->integer ? LF_THRESHOLD_HDR : LF_THRESHOLD_LDR);
+    if (r_lensFlareThreshold->value > 0.0f)
+        threshold = Com_Clamp(0.1f, 8.0f, r_lensFlareThreshold->value);
+    else if (!r_hdr->integer)
+        threshold = LF_THRESHOLD_LDR;
+    else if (r_toneMap->integer || r_forceToneMap->integer)
+        threshold = LF_THRESHOLD_TONEMAP;
+    else
+        threshold = LF_THRESHOLD_HDR;
     LF_SetVec4(p, LFU_PARAMS, threshold, LF_KNEE, exposure, 0.0f);
+    LF_SetVec4(p, LFU_TONE, tone[0], tone[1], tone[2], tone[3]);
+    if (levelsTex)
+        LF_Bind(LFTMU_LEVELS, levelsTex);
     sun = tr.renderDepthImage ? LF_SunScreen(sunPos) : 0.0f;
     LF_SetVec4(p, LFU_PARAMS2, sunPos[0], sunPos[1], LF_SUN_RADIUS, sun);
     if (sun > 0.0f) {
@@ -946,7 +993,10 @@ void RB_LensFlare(FBO_t* fbo, ivec4_t box) {
             LF_SetVec4(p, LFU_DIRTSCALE, 1.0f, dirtAspect / aspect, 0.0f, 0.0f);
         else
             LF_SetVec4(p, LFU_DIRTSCALE, aspect / dirtAspect, 1.0f, 0.0f, 0.0f);
-        LF_SetVec4(p, LFU_PARAMS, debug == 2 ? 1.0f : strength, debug == 2 ? 0.0f : dirt, LF_DIRT_GAIN, 1.0f / exposure);
+        LF_SetVec4(p, LFU_PARAMS, debug == 2 ? 1.0f : strength, debug == 2 ? 0.0f : dirt, LF_DIRT_GAIN, exposure);
+        LF_SetVec4(p, LFU_TONE, tone[0], tone[1], tone[2], tone[3]);
+        if (levelsTex)
+            LF_Bind(LFTMU_LEVELS, levelsTex);  // the ghosts pass had the halo on this unit
         // the sun's glare goes with the flares; it lights the dirt either way
         if (sun > 0.0f && debug != 2) {
             LF_SetVec4(p, LFU_PARAMS2, debug ? 1.0f : 0.0f, LF_DIRT_NORM, sun / LF_SUN_BRIGHTNESS * LF_SUN_DIRT, 0.0f);

@@ -46,10 +46,32 @@ vec3 fetch(vec2 uv)
 	return texture(u_Source, min(max(uv, lo), hi)).rgb;
 }
 
+#if defined(PASS_BRIGHT) || defined(PASS_COMPOSITE)
+
+// u_Levels   the tone mapping's levels (tonemap_fp.glsl): its g holds the
+//            average log luminance it exposes for, 0..1 for -10..10
+// u_Tone     x: its average level's linear value over the white point's,
+//            yz: the auto exposure range, w: 1 when u_Levels is read, 0
+//            when the exposure given is all of it (no tone mapping)
+uniform sampler2D u_Levels;
+uniform vec4 u_Tone;
+
+// the exposure the tone mapping is about to apply, as tonemap_fp.glsl
+// works it out: 1 is then white on screen
+float toneExposure(float fixedPart)
+{
+	if (u_Tone.w <= 0.0)
+		return fixedPart;
+	float logAvg = clamp(texture(u_Levels, vec2(0.5)).g * 20.0 - 10.0, -u_Tone.z, -u_Tone.y);
+	return fixedPart * u_Tone.x * exp2(-logAvg);
+}
+
+#endif
+
 #if defined(PASS_BRIGHT)
 
 // u_Params   x: threshold, y: knee (how far below it a pixel starts to
-//            count), z: exposure
+//            count), z: exposure (the part known on the CPU, see toneExposure)
 // u_Params2  the map's sun, when the sky shows where it is: xy its place
 //            in the view, z its radius in view heights, w its brightness
 // u_SunColor rgb: the sun's colour, w: view aspect (width / height)
@@ -57,9 +79,9 @@ vec3 fetch(vec2 uv)
 uniform sampler2D u_Depth;
 uniform vec4 u_SunColor;
 
-vec3 brightTap(vec2 uv)
+vec3 brightTap(vec2 uv, float exposure)
 {
-	vec3 c = clamp(fetch(uv) * u_Params.z, 0.0, 64.0);
+	vec3 c = clamp(fetch(uv) * exposure, 0.0, 64.0);
 	// between luminance and the brightest channel: white light and the hot
 	// core of a fire pass, a lit wall in a saturated colour mostly does not
 	float b = 0.5 * (dot(c, vec3(0.2126, 0.7152, 0.0722)) + max(c.r, max(c.g, c.b)));
@@ -79,8 +101,9 @@ void main()
 {
 	vec2 uv = u_SourceRect.xy + var_TexCoords * u_SourceRect.zw;
 	vec2 t = u_SourceTexel.xy;
-	vec3 c = brightTap(uv + vec2(-t.x, -t.y)) + brightTap(uv + vec2(t.x, -t.y)) +
-	         brightTap(uv + vec2(-t.x, t.y)) + brightTap(uv + vec2(t.x, t.y));
+	float e = toneExposure(u_Params.z);
+	vec3 c = brightTap(uv + vec2(-t.x, -t.y), e) + brightTap(uv + vec2(t.x, -t.y), e) +
+	         brightTap(uv + vec2(-t.x, t.y), e) + brightTap(uv + vec2(t.x, t.y), e);
 	c *= 0.25;
 
 	// The map's sun (q3map_sun), for skies that do not draw one: a small,
@@ -145,8 +168,13 @@ void main()
 
 #elif defined(PASS_GHOSTS)
 
-// u_Source   the bright image at 1/8, for the small ghosts and the glare
-// u_Blur     the bright image at 1/16, for the large ghosts (more out of focus)
+// u_Source   the bright image at 1/8, for the glare
+// u_Blur     the bright image at 1/16, for the ghosts, each read through a
+//            small defocus kernel (four taps), wider for the large ones.
+//            Ghosts are defocused images of the light: read from 1/8 a wall
+//            lit by a blast came back as a sharp copy of its relief, in
+//            colours (FX-40 on Titan, HD textures); from 1/32 a small light
+//            came back blocky
 // u_Halo     the bright image at 1/32, for the halo
 // u_Energy   its alpha: the mean brightness of the bright image
 // u_Params   x: view aspect, y: halo radius in view heights, z: chromatic
@@ -177,6 +205,19 @@ float window(vec2 q)
 	return w.x * w.y;
 }
 
+// one colour of a ghost at q (view uv): four bilinear taps on a rotated
+// grid r texels of the 1/16 image around it, so the ghost is a soft blob
+float ghostTap(vec2 q, int ch, float r, vec2 texel)
+{
+	vec2 uv = rectUv(u_BlurRect, texel, q);
+	vec2 lo = u_BlurRect.xy + 0.5 * texel;
+	vec2 hi = u_BlurRect.xy + u_BlurRect.zw - 0.5 * texel;
+	vec2 a = vec2(0.92, 0.38) * r * texel;
+	vec2 b = vec2(-0.38, 0.92) * r * texel;
+	return 0.25 * (texture(u_Blur, clamp(uv + a, lo, hi))[ch] + texture(u_Blur, clamp(uv - a, lo, hi))[ch] +
+	               texture(u_Blur, clamp(uv + b, lo, hi))[ch] + texture(u_Blur, clamp(uv - b, lo, hi))[ch]);
+}
+
 void main()
 {
 	vec2 c = var_TexCoords - 0.5;
@@ -190,10 +231,7 @@ void main()
 		for (ch = 0; ch < 3; ch++) {
 			// red a little further out than green, blue a little closer in
 			vec2 q = 0.5 + c / (ghostPos[i] * (1.0 + u_Params.z * float(1 - ch)));
-			if (abs(ghostPos[i]) < 0.9)
-				g[ch] = texture(u_Source, rectUv(u_SourceRect, u_SourceTexel.xy, q))[ch];
-			else
-				g[ch] = texture(u_Blur, rectUv(u_BlurRect, blurTexel, q))[ch];
+			g[ch] = ghostTap(q, ch, abs(ghostPos[i]) < 0.9 ? 0.9 : 1.6, blurTexel);
 			g[ch] *= window(q);
 		}
 		ghosts += g * ghostTint[i] * ghostWeight[i];
@@ -244,7 +282,8 @@ void main()
 // u_Dirt      the dirt texture
 // u_DirtScale xy: the view's uv scaled about the centre into the dirt
 //             texture, so the specks stay round and cover the view
-// u_Params    x: flare strength, y: dirt strength, z: dirt gain, w: 1 / exposure
+// u_Params    x: flare strength, y: dirt strength, z: dirt gain, w: exposure
+//             (the part known on the CPU, see toneExposure)
 // u_Params2   x: alpha to write (1 when the lens replaces the scene, r_lensFlareDebug),
 //             y: how much a screen bright all over dims the dirt,
 //             z: how much the sun lights the dirt (0: no sun, or no dirt)
@@ -307,7 +346,7 @@ void main()
 		lens += u_SunColor.rgb * (u_SunParams.w * (1.5 * core + 0.4 * glow * seen));
 	}
 
-	out_Color = vec4(lens * u_Params.w, u_Params2.x);
+	out_Color = vec4(lens / toneExposure(u_Params.w), u_Params2.x);
 }
 
 #endif

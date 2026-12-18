@@ -235,16 +235,30 @@ pass), one call in `RB_PostProcess` right after `RB_Taa`. All off by default; of
 renderer start (`R_LensFlareWanted` in `R_ScenePassWanted`), so it takes a vid_restart.
 
 **Why not QL's bloom.** `RB_Bloom` (tr_qlpost.c) runs after the whole post process (tone map, DOF, film) on the
-graded 8-bit image and is off by default (`r_enableBloom 0`, no scene FBO at all in a clean config). Its
-bright pass cannot feed a pre-tonemap composite, so the lens keeps its own chain, built the same way: bright
-pass at 1/4 (scene x the exposure the tone map is about to apply, soft threshold: automatic 0.9 in LDR, 1.5
-with r_hdr so a sky pushed just past white by the exposure stays out), halved to 1/64, a 32x18
+graded 8-bit image (`r_enableBloom 1` by default, active under the cine preset; no scene FBO at all in a clean
+config). Its bright pass cannot feed a pre-tonemap composite, so the lens keeps its own chain, built the same
+way: bright pass at 1/4 (scene x the exposure the tone map is about to apply, soft threshold), halved to 1/64, a 32x18
 "energy" image (every 1/64 texel under a wide Cauchy kernel; alpha = mean brightness of the screen), the ghosts
-at 1/4 (five ghosts scaled through the centre, coating tints, slight per-channel scale; the two large ones from
-the blurrier 1/16 image; a halo ring from 1/32; a soft glare), then one full-res additive composite into the
+at 1/4 (five ghosts scaled through the centre, coating tints, slight per-channel scale; all from the 1/16 image
+through a four-tap rotated-grid defocus kernel, 0.9 texel for the small ones and 1.6 for the two large ones, so
+they are soft blobs and not copies of a lit wall's relief, which the small ones were when read from 1/8 on Titan
+with HD textures (1/32 made small lights blocky); a halo ring from 1/32; a soft glare from 1/8), then one full-res additive composite into the
 scene FBO divided by the exposure. A screen bright all over dims ghosts (1/(1+20 mean)) and dirt
 (1/(1+3 mean)) so a blast filling the view does not copy itself in coloured slabs. The lens goes in after TAA
 has stored its history, so it never enters it.
+
+**Exposure and threshold (Titan, FX-40 outcome).** The bright pass thresholds what will be on screen, so it needs
+the exposure the tone map applies; the composite divides it back out. With `r_toneMap` that exposure is not
+known on the CPU: `tonemap_fp.glsl` multiplies `2^(r_cameraExposure - autoExposure)` by the average level it
+reads from `tr.calcLevelsImage` (`r_autoExposure`, adapting over ~1 s) or `tr.fixedLevelsImage` (a fixed -1,
+which halves it). The lens reads the same image (unit 8, shared with the halo, which those passes do not read)
+and works it out the same way (`toneExposure` in lensflare_fp.glsl), divided by the white level, so 1 is white
+in every preset. The delivered code assumed `2^(r_cameraExposure - 1)` = 1 under the cine preset (real: ~0.78
+on cliffside, 0.06 to 1 by the auto exposure range) and 2 with fixed levels (real: 1). Automatic threshold:
+0.9 in LDR; 1.5 with r_hdr alone (r_cameraExposure 1 is a stop over: cliffside's sky ~1.2, blasts 1.5-2); 0.7
+with r_hdr + r_toneMap, where the filmic curve reaches white at 1: under the cine preset cliffside's sky sits
+at ~0.45 (0.6 at the darkest auto exposure), floor lit by a blast 0.5-0.6, blast cores 0.6-0.8+. With the
+delivered 1.5 the cine preset got no flares from rocket blasts at all, only from the map's sun.
 
 **The sun.** Quake 3 skies do not draw the sun: q3map_sun is a direction (cliffside's sky box peaks at 0.69, its
 `q3adm02_skyflare` sprites at ~0.2). The bright pass adds the map's sun (`tr.sunLight`, `refdef.sunDir`) as a
