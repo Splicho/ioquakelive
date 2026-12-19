@@ -110,6 +110,8 @@ with what was there (slow; r_dlightShadowsProfile prints the counts).
 #define DSHADOW_LIFT_BEHIND 2.0f  // a light this far behind a surface (in it) is lifted too
 #define DSHADOW_LIFT_REACH 4.0f   // the box around a light its surfaces are looked for in
 #define DSHADOW_LIFT_SURFS 96     // faces looked at around one light
+#define DSHADOW_LIFT_CLIP_SURFS 256  // faces looked at along a lift's path
+#define DSHADOW_LIFT_CLIP_GAP 2.0f   // a lift stopped by a face ends this far short of it
 #define DSHADOW_SAMPLES 300
 #define DSHADOW_CASTERS 256       // models the cache follows in one frame; more: it keeps nothing that frame
 #define DSHADOW_REFIT 0.5f        // a kept row is drawn again when its light shrank below this share of its far plane
@@ -608,6 +610,117 @@ static qboolean R_DlightLiftTriangle(vec3_t origin, float lift, const srfVert_t*
     return qtrue;
 }
 
+/*
+A lift must not take the light into a brush (FX-34b): in a corner, lifted
+off one face, it could go through the face of the brush across the corner
+(a rocket light cg_lightFxClamp had left 0.5 units off a wall on bloodrun
+went 13.4 units into the next brush, and lit nothing).  The light starts in
+open space (cg_lightFx keeps its lights there), so going into solid means
+crossing an opaque face from its front to its back: the first such face on
+the way stops the lift DSHADOW_LIFT_CLIP_GAP short of it, or the light does
+not move at all.  Lifts that cross nothing are left exactly as they were.
+*/
+static void R_DlightLiftClip(const vec3_t start, vec3_t end) {
+    int faces[DSHADOW_LIFT_CLIP_SURFS];
+    vec3_t mins, maxs, dir;
+    float len, best = 1.0f, keep;
+    int i, k, num = 0;
+
+    VectorSubtract(end, start, dir);
+    len = VectorLength(dir);
+    if (len < 0.001f) {
+        return;
+    }
+    for (i = 0; i < 3; i++) {
+        mins[i] = MIN(start[i], end[i]) - 1.0f;
+        maxs[i] = MAX(start[i], end[i]) + 1.0f;
+    }
+    R_DlightLiftFaces(tr.world->nodes, mins, maxs, faces, &num, DSHADOW_LIFT_CLIP_SURFS);
+    for (i = 0; i < num; i++) {
+        const msurface_t* s = &tr.world->surfaces[faces[i]];
+        const srfBspSurface_t* bsp;
+
+        // a two sided surface (a grate) has no inside to go into
+        if (!s->shader || s->shader->isSky || s->shader->sort > SS_OPAQUE || s->shader->cullType == CT_TWO_SIDED || !s->data) {
+            continue;
+        }
+        if (*s->data != SF_FACE && *s->data != SF_TRIANGLES && *s->data != SF_GRID) {
+            continue;
+        }
+        bsp = (const srfBspSurface_t*)s->data;
+        if (!bsp->verts || !bsp->indexes) {
+            continue;
+        }
+        for (k = 0; k + 2 < bsp->numIndexes; k += 3) {
+            int i0 = bsp->indexes[k], i1 = bsp->indexes[k + 1], i2 = bsp->indexes[k + 2];
+            const float *p0, *p1, *p2;
+            vec3_t e1, e2, n, w, vn, hit;
+            float ds, de, t, nl;
+            int e;
+
+            if (i0 >= bsp->numVerts || i1 >= bsp->numVerts || i2 >= bsp->numVerts) {
+                continue;
+            }
+            p0 = bsp->verts[i0].xyz;
+            p1 = bsp->verts[i1].xyz;
+            p2 = bsp->verts[i2].xyz;
+            VectorSubtract(p1, p0, e1);
+            VectorSubtract(p2, p0, e2);
+            CrossProduct(e1, e2, n);
+            nl = VectorLength(n);
+            if (nl < 0.01f) {
+                continue;
+            }
+            VectorScale(n, 1.0f / nl, n);
+            VectorCopy(n, w);  // the winding's normal, for the inside test
+            // its front: the side its vertex normal points to, as in R_DlightLiftTriangle
+            R_VaoUnpackNormal(vn, (int16_t*)bsp->verts[i0].normal);
+            if (DotProduct(n, vn) < 0.0f) {
+                VectorNegate(n, n);
+            }
+            VectorSubtract(start, p0, e1);
+            ds = DotProduct(e1, n);
+            VectorSubtract(end, p0, e2);
+            de = DotProduct(e2, n);
+            if (ds <= 0.0f || de >= 0.0f) {
+                continue;  // not from its front to its back
+            }
+            t = ds / (ds - de);
+            if (t >= best) {
+                continue;
+            }
+            VectorMA(start, t, dir, hit);
+            // the crossing on the triangle, a twentieth of a unit of slack so no crack between two lets it through
+            for (e = 0; e < 3; e++) {
+                const float* q0 = e == 0 ? p0 : e == 1 ? p1 : p2;
+                const float* q1 = e == 0 ? p1 : e == 1 ? p2 : p0;
+                vec3_t edge, toHit, c;
+                float el;
+
+                VectorSubtract(q1, q0, edge);
+                VectorSubtract(hit, q0, toHit);
+                CrossProduct(edge, toHit, c);
+                el = VectorLength(edge);
+                if (el > 0.0f && DotProduct(c, w) / el < -0.05f) {
+                    break;
+                }
+            }
+            if (e == 3) {
+                best = t;
+            }
+        }
+    }
+    if (best >= 1.0f) {
+        return;
+    }
+    keep = best * len - DSHADOW_LIFT_CLIP_GAP;
+    if (keep <= 0.0f) {
+        VectorCopy(start, end);
+    } else {
+        VectorMA(start, keep / len, dir, end);
+    }
+}
+
 static void R_DlightShadowLift(vec3_t origin) {
     float lift = r_dlightShadowsLift->value;
     int faces[DSHADOW_LIFT_SURFS];
@@ -666,6 +779,10 @@ static void R_DlightShadowLift(vec3_t origin) {
     len = VectorLength(moved);
     if (len > 2.0f * lift) {
         VectorMA(start, 2.0f * lift / len, moved, origin);
+    }
+    // and never into a brush
+    if (len > 0.0f) {
+        R_DlightLiftClip(start, origin);
     }
 }
 
