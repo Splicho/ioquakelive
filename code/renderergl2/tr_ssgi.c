@@ -83,22 +83,30 @@ enum {
     SGU_PREVX,
     SGU_PREVY,
     SGU_PREVZ,
+    SGU_LEVELS,
+    SGU_TONE,
     SGU_COUNT
 };
 
 static const char* ssgiUniformNames[SGU_COUNT] = {
     "u_Depth", "u_Geo", "u_Light", "u_Input", "u_History", "u_Motion",
-    "u_Proj", "u_TexSize", "u_Params", "u_Params2", "u_PrevX", "u_PrevY", "u_PrevZ"};
+    "u_Proj", "u_TexSize", "u_Params", "u_Params2", "u_PrevX", "u_PrevY", "u_PrevZ",
+    "u_Levels", "u_Tone"};
 
-// texture units: 7 and up are private to the effects that use them; the
-// result is read by the main pass on SSGI_TMU, bound again before each draw
+// texture units: 7 and up are private to the effects that use them, in the
+// post process; the result is read by the main pass on SSGI_TMU (15), bound
+// again before each draw, clear of the main pass's AO 7, WET 10, CS 11,
+// SOFT 12 and DSHADOW 13 (a sampler2DShadow)
 enum {
     SGTMU_DEPTH = 7,
     SGTMU_GEO,
     SGTMU_LIGHT,
     SGTMU_INPUT,
     SGTMU_HISTORY,
-    SGTMU_MOTION
+    SGTMU_MOTION,
+    // the tone mapping's levels, read by the gather only, which reads no
+    // history: it shares that unit
+    SGTMU_LEVELS = SGTMU_HISTORY
 };
 
 enum {
@@ -291,6 +299,8 @@ static qboolean SSGI_Link(ssgiProgram_t* p, int pass) {
         qglUniform1i(p->loc[SGU_HISTORY], SGTMU_HISTORY);
     if (p->loc[SGU_MOTION] >= 0)
         qglUniform1i(p->loc[SGU_MOTION], SGTMU_MOTION);
+    if (p->loc[SGU_LEVELS] >= 0)
+        qglUniform1i(p->loc[SGU_LEVELS], SGTMU_LEVELS);
 
     return qtrue;
 }
@@ -541,6 +551,44 @@ static qboolean SSGI_MainView(void) {
 }
 
 /*
+The exposure the frame is about to be shown with, so the gather knows what
+looks bright on screen: the frame times it is 1 where the screen is white.
+The same as tonemap_fp.glsl applies (and FX-40's LF_Exposure in
+tr_lensflare.c), split in two: the part known here is returned; with
+r_toneMap the rest is the average level the tone mapper reads from its
+levels image (the scene's, last frame's, with r_autoExposure; fixed without
+it), which only the GPU has.  tone gets x the average level's linear value
+over the white point's, yz the auto exposure range, w 1 when the levels
+image is to be read (its texture in *levelsTex).
+
+Under the canonical cine preset (r_hdr, r_toneMap, r_autoExposure,
+r_cameraExposure 1) the whole exposure is 0.06 to 1 depending on the scene;
+taking 2^r_cameraExposure alone (2) called mid tones near white there.
+*/
+static float SSGI_Exposure(vec4_t tone, GLuint* levelsTex) {
+    VectorSet4(tone, 1.0f, 0.0f, 0.0f, 0.0f);
+    *levelsTex = 0;
+    if (!r_hdr->integer)
+        return 1.0f;
+    if (r_toneMap->integer || r_forceToneMap->integer) {
+        qboolean autoExposure = r_autoExposure->integer || r_forceAutoExposure->integer;
+        image_t* levels = autoExposure ? tr.calcLevelsImage : tr.fixedLevelsImage;
+        // white on screen: the exposed scene at the top level (tonemap_vp.glsl)
+        float white = backEnd.refdef.toneMinAvgMaxLinear[2];
+
+        if (levels && white > 0.0f) {
+            VectorSet4(tone, backEnd.refdef.toneMinAvgMaxLinear[1] / white, backEnd.refdef.autoExposureMinMax[0],
+                       backEnd.refdef.autoExposureMinMax[1], 1.0f);
+            *levelsTex = levels->texnum;
+        }
+        return powf(2.0f, r_cameraExposure->value - (autoExposure ? 1.0f : 0.0f));
+    }
+    if (r_cameraExposure->value != 0.0f)
+        return powf(2.0f, r_cameraExposure->value);
+    return 1.0f;
+}
+
+/*
 In the post process of the main view, after the reflections, before smoke,
 haze and tone mapping: the scene is lit, its depth is resolved into
 tr.renderDepthImage.  Gathers this frame's indirect light into ssgi.result
@@ -548,10 +596,11 @@ for the main pass of the next frame.
 */
 void RB_SsgiPost(FBO_t* fbo, ivec4_t box) {
     vec3_t right, up, forward, delta;
+    vec4_t tone;
     float tanX, tanY, zNear, zFar, radius, exposure, m[3][4];
     int quality, slices, steps, cur, prev, i;
     qboolean timing, temporal, motion;
-    GLuint motionTex;
+    GLuint motionTex, levelsTex;
     ssgiProgram_t* p;
 
     if (!r_ssgi->integer)
@@ -637,11 +686,14 @@ void RB_SsgiPost(FBO_t* fbo, ivec4_t box) {
     SSGI_COMMON(p);
     SSGI_SetVec4(p, SGU_PARAMS, radius, (float)slices, (float)steps, 0.6f * ssgi.lowHeight);
     // R2 sequence: every frame a new, evenly spread shift of the noise; the
-    // exposure the frame gets after this (HDR: r_cameraExposure, the tone
-    // mapper's base) so the shader knows what looks bright on screen
-    exposure = r_hdr->integer ? powf(2.0f, r_cameraExposure->value) : 1.0f;
+    // exposure the frame gets after this (SSGI_Exposure, with the tone
+    // mapper's auto exposure) so the shader knows what looks bright on screen
+    exposure = SSGI_Exposure(tone, &levelsTex);
     SSGI_SetVec4(p, SGU_PARAMS2, fmodf(ssgi.frame * 0.7548776662f, 1.0f), fmodf(ssgi.frame * 0.5698402910f, 1.0f), 0.0f,
                  exposure);
+    SSGI_SetVec4(p, SGU_TONE, tone[0], tone[1], tone[2], tone[3]);
+    if (levelsTex)
+        SSGI_Bind(SGTMU_LEVELS, levelsTex);
     SSGI_Draw(&ssgi.trace);
 
     /* 4: temporal accumulation */

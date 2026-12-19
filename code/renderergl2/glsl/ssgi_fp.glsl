@@ -129,9 +129,28 @@ void main()
 #if defined(PASS_TRACE)
 // u_Params:  x radius (world units), y slices, z most steps per side, w largest radius in pixels
 // u_Params2: xy noise shift of this frame, z unused, w the exposure the frame
-//            is shown with (the frame times this is what the screen shows)
+//            is shown with, the part known on the CPU (see ScreenExposure)
+// u_Levels   the tone mapping's levels (tonemap_fp.glsl): g holds the
+//            average level the tone mapper exposes the frame by
+// u_Tone     x: that average level's linear value over the white point's,
+//            yz: the auto exposure range, w: 1 when u_Levels is read, 0
+//            when u_Params2.w is all of the exposure (no tone mapping)
+uniform sampler2D u_Levels;
+uniform vec4 u_Tone;
 
-// the brightest the frame is taken to be, against stray HDR values
+// The frame times this is what the screen shows, 1 white: the exposure
+// tonemap_fp.glsl applies (with r_autoExposure it follows the scene, from
+// 0.06 to 1 under the cine preset), over its white point.
+float ScreenExposure()
+{
+	if (u_Tone.w <= 0.0)
+		return u_Params2.w;
+	float logAvg = clamp(texelFetch(u_Levels, ivec2(0), 0).g * 20.0 - 10.0, -u_Tone.z, -u_Tone.y);
+	return u_Params2.w * u_Tone.x * exp2(-logAvg);
+}
+
+// the brightest the frame is taken to be on screen (times white), against
+// stray HDR values
 #define MAX_LIGHT 32.0
 // how much more than its colour a pixel near white on screen sends
 #define EMISSIVE 3.0
@@ -200,6 +219,8 @@ void main()
 	int steps = int(clamp(radiusPixels / 4.0, 2.0, u_Params.z));
 	float minStep = 1.0 / radiusPixels;
 	vec3 light = vec3(0.0);
+	float exposure = max(ScreenExposure(), 1e-4);
+	float maxLight = MAX_LIGHT / exposure;
 
 	for (int s = 0; s < slices; s++)
 	{
@@ -261,8 +282,8 @@ void main()
 				float edge = min(min(suv.x, 1.0 - suv.x), min(suv.y, 1.0 - suv.y));
 				// past the light's last mip the texture clamps the level
 				float lod = log2(max(spacing, 1.0));
-				vec3 L = min(textureLod(u_Light, suv, lod).rgb, vec3(MAX_LIGHT));
-				L *= Emission(dot(L, vec3(0.299, 0.587, 0.114)) * u_Params2.w);
+				vec3 L = min(textureLod(u_Light, suv, lod).rgb, vec3(maxLight));
+				L *= Emission(dot(L, vec3(0.299, 0.587, 0.114)) * exposure);
 
 				sliceLight += L * (max(arcH - arcNew, 0.0) * facing * smoothstep(0.0, 0.06, edge));
 				h = hNew;
