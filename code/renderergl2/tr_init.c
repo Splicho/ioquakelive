@@ -1413,7 +1413,9 @@ qboolean R_ScenePassWanted(void) {
         return qtrue;
     }
     return r_film->integer || r_dof->integer || r_waterRefraction->integer || r_shockwave->integer || r_heatHaze->integer || r_ao->integer ||
-           (r_taa && r_taa->integer) || (r_ssgi && r_ssgi->integer);
+           (r_contactShadows && r_contactShadows->integer) ||
+           (r_taa && r_taa->integer) || (r_wetness && r_wetness->integer) ||
+           (r_ssgi && r_ssgi->integer);
 }
 
 void R_Register(void) {
@@ -1490,8 +1492,17 @@ void R_Register(void) {
     r_cameraExposure = ri.Cvar_Get("r_cameraExposure", "1", CVAR_CHEAT);
 
     r_depthPrepass = ri.Cvar_Get("r_depthPrepass", "0", CVAR_ARCHIVE);
+    // FX-42: wet blood and water splashes lower the roughness (0 off, 1 always,
+    // 2 demos only); its shader code is built in at renderer start
+    r_wetness = ri.Cvar_Get("r_wetness", "0", CVAR_ARCHIVE | CVAR_LATCH);
+    ri.Cvar_SetDescription(r_wetness, "Wet surfaces: blood stains and water splashes lower the roughness so cube maps and r_ssr show a wet sheen. 0 off, 1 always, 2 demos only (needs vid_restart)");
+    r_wetnessStrength = ri.Cvar_Get("r_wetnessStrength", "1", CVAR_ARCHIVE);
+    r_wetnessDebug = ri.Cvar_Get("r_wetnessDebug", "0", CVAR_TEMP);
+    ri.Cvar_SetDescription(r_wetnessDebug, "Wet surfaces debug: 1 shows the wetness mask over the scene (cyan how wet, red where the blood shades its own sheen), 2 prints what the pass gets once a second, 3 both.");
+    ri.Cvar_SetDescription(r_wetnessStrength, "Wet surfaces: scales the wetness of the mask (0..2, 1 default; 0 shows the scene as if dry).");
     r_ssao = ri.Cvar_Get("r_ssao", "0", CVAR_LATCH | CVAR_ARCHIVE);
     R_AoInit();
+    R_ContactShadowInit();
     R_SsgiInit();
     R_SoftSpritesInit();
     R_EdgeChipInit();
@@ -1791,6 +1802,7 @@ void R_Init(void) {
     R_PlasmaSetCaps();
 
     R_AoStartup();
+    R_ContactShadowStartup();
     R_SsgiStartup();
 
     R_InitVaos();
@@ -1851,6 +1863,7 @@ void RE_Shutdown(qboolean destroyWindow) {
         R_TaaShutdown();
         R_LavaShutdown();
         R_AoShutdown();
+        R_ContactShadowShutdown();
         R_SsgiShutdown();
         R_SoftSpritesShutdown();
         if (glRefConfig.framebufferObject)

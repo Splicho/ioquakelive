@@ -25,6 +25,14 @@ uniform vec4      u_SpecularScale;
 uniform vec4      u_EffectParams;    // z 0: x F0 and y roughness from the shader name; z 1: from the _s map, its roughness remapped as (r - x) * y; w: F0 scale
 uniform int       u_AlphaTest;
 
+#if defined(USE_WETNESS)
+// FX-42: the wetness mask (tr_fluid.c), r how wet, g how much of it is blood
+// that shades its own sheen (fluid_stain_fp): there the screen reflection
+// is left to the blood.  x of the params 1 when the mask is valid.
+uniform sampler2D u_WetMap;
+uniform vec4      u_WetParams;
+#endif
+
 varying vec2      var_DiffuseTex;
 varying float     var_Alpha;
 varying vec3      var_Normal;
@@ -107,7 +115,13 @@ void main()
 	specular *= u_SpecularScale;
 
 	float f0, roughness;
-	if (u_EffectParams.z > 0.5)
+	if (u_EffectParams.x < 0.0)
+	{
+		// FX-42: a surface that reflects only where it is wet
+		f0 = 0.0;
+		roughness = 1.0;
+	}
+	else if (u_EffectParams.z > 0.5)
 	{
 		f0 = max(specular.r, max(specular.g, specular.b));
 		roughness = clamp((GlossToRoughness(specular.a) - u_EffectParams.x) * u_EffectParams.y, 0.0, 1.0);
@@ -118,13 +132,35 @@ void main()
 		roughness = u_EffectParams.y;
 	}
 
+	// the cube map term below is lightall's: the same wet roughness and F0
+	float cubeGlossRoughness = GlossToRoughness(specular.a);
+#if defined(USE_WETNESS)
+	if (u_WetParams.x > 0.5)
+	{
+		vec4 wetMask = texture2D(u_WetMap, gl_FragCoord.xy * r_FBufScale);
+		float wet = clamp(wetMask.r * u_WetParams.y, 0.0, 1.0);
+		if (wet > 0.0)
+		{
+			// as lightall: smoother, a little more reflective
+			cubeGlossRoughness = mix(cubeGlossRoughness, 0.06, wet);
+			specular.rgb = mix(specular.rgb, max(specular.rgb * 1.35, vec3(0.04)), wet);
+			// the reflection pass: a water film, not over blood that has its own
+			float film = wet * (1.0 - wetMask.g);
+			roughness = mix(roughness, 0.06, film);
+			f0 = mix(f0, max(f0 * 1.35, 0.04), film);
+		}
+	}
+#endif
+	if (u_EffectParams.x < 0.0 && f0 <= 0.0)
+		discard;
+
 	vec3 cubeTerm = vec3(0.0);
 #if defined(USE_CUBEMAP)
 	if (u_EnableTextures.w > 0.5)
 	{
 		vec3 E = normalize(var_ViewDir);
 		float NE = clamp(dot(N, E), 0.0, 1.0);
-		float cubeRoughness = GlossToRoughness(specular.a);
+		float cubeRoughness = cubeGlossRoughness;
 		vec3 R = reflect(E, N);
 		vec3 parallax = u_CubeMapInfo.xyz + u_CubeMapInfo.w * var_ViewDir;
 

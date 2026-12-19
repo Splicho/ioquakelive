@@ -1479,6 +1479,7 @@ Q3R2OBJ = \
   $(B)/renderergl2/tr_ssgi.o \
   $(B)/renderergl2/tr_taa.o \
   $(B)/renderergl2/tr_ao.o \
+  $(B)/renderergl2/tr_contactshadow.o \
   $(B)/renderergl2/tr_edgechip.o \
   $(B)/renderergl2/tr_sunshafts.o \
   $(B)/renderergl2/tr_lensflare.o \
@@ -1542,6 +1543,7 @@ Q3R2STRINGOBJ = \
   $(B)/renderergl2/glsl/ssr_fp.o \
   $(B)/renderergl2/glsl/ao_fp.o \
   $(B)/renderergl2/glsl/ao_vp.o \
+  $(B)/renderergl2/glsl/contactshadow_fp.o \
   $(B)/renderergl2/glsl/ssr_vp.o \
   $(B)/renderergl2/glsl/ssgi_fp.o \
   $(B)/renderergl2/glsl/ssgi_vp.o \
@@ -2012,6 +2014,7 @@ Q3CGOBJ_ = \
   $(B)/$(BASEGAME)/cgame/cg_effects.o \
   $(B)/$(BASEGAME)/cgame/cg_gorestain.o \
   $(B)/$(BASEGAME)/cgame/cg_gorefluid.o \
+  $(B)/$(BASEGAME)/cgame/cg_wetness.o \
   $(B)/$(BASEGAME)/cgame/cg_shockwave.o \
   $(B)/$(BASEGAME)/cgame/cg_lightningfx.o \
   $(B)/$(BASEGAME)/cgame/cg_railstyles.o \

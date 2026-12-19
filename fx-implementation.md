@@ -207,6 +207,79 @@ other renderers 0 (the cgame then draws the FX-16/FX-25 polygons and sprites).
   wall). What is left is the layer itself: the pixels of big overlapping
   floor pools.
 
+## Wet surfaces, r_wetness (FX-42)
+
+`r_wetness 1` (or `2`, demos only; default 0, latched: it builds the code
+into lightall at renderer start) in renderergl2. Blood stains and pools and
+the splashes of water make the surfaces under them wet: smoother, a little
+more reflective and a little darker where they are porous, so the cube maps
+(`r_cubeMapping`) and the screen space reflections (`r_ssr`) show a wet
+sheen on them.
+
+- **The mask.** A screen space mask (`_fluidWetness`, RGBA8, full
+  resolution), drawn right after the depth prepass and before the main pass
+  (`RB_WetnessPass`, tr_fluid.c): r how wet, g how much of it is blood that
+  shades its own sheen in the stain composite. Every stain of the kept stain
+  table (FX-25) is projected on the prepass depth as a deferred decal, the
+  same draw as the stain layer (`fluid_wet_vp/fp` with `WETNESS_MASK`), a
+  fifth larger for a damp halo past the blood; the wet patches of water
+  splashes are discs drawn the same way (`WATER_PATCH`). `GL_MAX` keeps the
+  wettest.
+- **Why screen space, not decal space.** Decal space would have every lit
+  fragment walk the stains near it (hundreds, through a grid rebuilt every
+  frame). The mask is one texture read per fragment plus one quad per
+  visible stain, and it follows whatever the blood lies on (floors, walls,
+  curves, brush models). A surface in front of a wet one is not wet by
+  mistake (each decal tests the depth against its plane, 2.5 units); a
+  translucent surface over a wet floor is never wet (only opaque stages
+  read the mask).
+- **lightall** (`USE_WETNESS`, only when r_wetness was on at start): reads
+  r at gl_FragCoord (as the ambient occlusion), flattens the normal map
+  towards the vertex normal (the film fills the relief), darkens the albedo
+  by up to 8% (smooth) to 32% (rough, porous), lowers the roughness to 0.06
+  and raises F0 by 35% (at least 0.04). Following Lagarde's wet surface
+  model. The fast path (no normal or specular mapping) only darkens, by up
+  to 20%: it has no specular to sharpen. Dynamic lights get the wet
+  roughness too.
+- **r_ssr.** The material pass reads the same mask: the cube map term it
+  hands the reflection pass uses the wet roughness and F0, as lightall does,
+  and its own roughness and F0 become a water film's where it is wet and not
+  blood with its own sheen (g). With wet surfaces on screen, every opaque
+  world surface may go into the material pass (`R_SsrMaterialParams`, x -1):
+  it reflects only where it is wet (dry pixels discard).
+- **Drying** (`CG_GoreSurfaceWetness`, cg_gorestain.c). Each stain sends how
+  wet it leaves the surface (a sixth texel of its row, `shaderRGBA[2]`): a
+  pool on a floor 1, a splat on a wall 0.75, a bead 0.8, a run or a trail
+  0.6, times a dry-out over its life: soaked for the first 10%, dry at 70%,
+  then the final fade. So it follows `cg_goreMarkTime` (or
+  `cg_impactMarkTime`). In 64 steps, so a settled stain is sent again only
+  when its byte changes (the refresh sweep). A stain in water leaves nothing
+  (under water all is wet already; the FX-32 dye and underwater look stay as
+  they are).
+- **Water splashes** (cg_wetness.c). A player jumping into or out of the
+  water (EV_WATER_TOUCH, EV_WATER_LEAVE: strength 0.6, 0.45) and a missile
+  or bullet hit in the water or up to 64 units over it (rocket, grenade,
+  BFG 1, prox 0.6, plasma 0.45, the rest 0.2) throw 5 to 16 throws out of
+  the water surface (found by halving along the vertical): a straight line
+  out, then down to where it lands. Where it lands above the water, not on
+  sky or what takes no marks, a wet patch (6 to 22 units across times the
+  strength) stays 1.5 to 7 s and dries from the edge in; on a floor it is
+  wetter than on a wall. At most 6 splashes a frame, 64 patches; they are
+  sent every frame (`RT_FLUID`, `FLUID_WATER_WET`).
+- **Cost.** The mask needs the prepass depth: with nothing else asking for a
+  prepass, it is drawn only in frames with something wet in the scene
+  (`R_WetnessWanted`), so a map without blood or splashes pays nothing. It
+  forces the render FBO (`R_ScenePassWanted`) like the other effects. With
+  r_wetness 0 nothing changes: the shaders are the same and no mask or
+  patch is made. Perf: `.work/FX-42/serve/perf.md`.
+
+| cvar | default | meaning |
+|---|---|---|
+| `r_wetness` | 0 | 0 off, 1 always, 2 demos only (latched) |
+| `r_wetnessStrength` | 1 | scales the mask, 0..2; 0 renders as if dry (A/B in one frame) |
+| `r_wetnessDebug` | 0 (not saved) | 1 the mask over the scene (cyan how wet, red where the blood shades its own sheen), 2 prints what the pass got once a second, 3 both |
+| `wetsplash [strength]` | command | a test splash where the view meets the water (or up to 64 units over it); prints how many patches it left |
+
 ## Temporal anti-aliasing, r_taa (FX-36)
 
 `r_taa 1` (or `2`, demos only) in renderergl2, `code/renderergl2/tr_taa.c`,
@@ -307,6 +380,54 @@ call `RB_TaaMotion` for the view without jittering (`taaJitter` 0).
   camera: their content is clipped hard, not anti-aliased.
 * Entities are matched by model and distance: two identical models crossing
   in one frame can swap (one frame of wrong motion, clipped).
+
+## Contact shadows, r_contactShadows (FX-38)
+
+`r_contactShadows 1` (or `2`, demos only; latched) in renderergl2,
+`code/renderergl2/tr_contactshadow.c`, shader `glsl/contactshadow_fp.glsl`
+(vertex shader shared with the AO, `ao_vp.glsl`).
+
+**Where.** Main view only, right after the depth prepass, next to the AO.
+The prepass is drawn in two parts when the pass will run
+(`backEnd.prepassPart`): the world, brush models and the view weapon first,
+then a depth copy (`_csWorldDepth`), then the other models. A pixel is a
+model where the full depth is in front of the world's.
+
+**March** (half resolution by default, one pixel of each 2x2, rotating with
+r_taa): view position and a normal from the depth; faces turned from the light
+get nothing; `r_contactShadowSteps` steps over `r_contactShadowLength` units
+toward the light, jittered with interleaved gradient noise (fixed on screen
+without TAA, golden-ratio shift per frame with it). A step behind the depth
+there by more than a bias and less than `r_contactShadowThickness` is shadow,
+softened toward the end of the ray and toward the thickness. The world only
+casts on models (its shadows on itself are in the lightmap); models cast on
+everything. Then a depth-aware 2x2 bilinear (3x3 at full res) upsample to
+an R8 visibility with the strength in it, read by the main pass on `CS_TMU`
+(11; 13 is the dynamic light shadow atlas).
+
+**Light.** Sun direction when the map has one (`tr.sunLight`) and the light
+grid at the eye points at it (tr_bsp.c's 0.75 test, blended); else the
+grid's dominant direction at the eye. Clamped to at least 0.35 up. Weight =
+how directed the grid light is there (ambient clamped like entity lighting).
+Eased over 0.2 s, reset on cuts. Only the viewer's position is used.
+
+**Combining** (no double darkening): lightall multiplies the directed
+share only (light grid directed light, the 75% directed split of the
+lightmap, the r_sunlightMode sun); with r_sunShadows and contact shadows
+marched toward the sun, the contact shadow is folded into the screen shadow
+mask as `min()` where the mask is lit and stays on the baked direct share
+where it is dark (per pixel: `contact = mix(c, 1, mask)`), marched toward
+the light grid it is never folded in (`u_ContactShadowParams.w`); with r_ao
+the directed share gets `min(ao, contact)`; generic / vertex-lit stages
+(r_vertexLight) get `0.25*ao + 0.75*min(ao, contact)`; r_playerShadows and
+the `markShadow` blob add only the darkness beyond what the contact shadow
+gave: they take back `mix(1, c', 0.75)` with `c' = min(ao, c) / ao` when
+r_ao ran (they read the AO result too), and nothing over lightall receivers
+in a view whose contact shadows went into the sun mask (Titan, FX-38
+integration: taking back the full share there made the floor brighter with
+the effect on). Dynamic lights and the view weapon never get it. Fullbright
+skins (the cine preset's `keel/bright` enemies) take no light, so no
+contact shadow either.
 
 ## Lens flares and lens dirt (FX-40)
 

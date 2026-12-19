@@ -144,6 +144,36 @@ Cvars for simple rendering features:
 *  `r_aoProfile`                    - Print the GPU time of the occlusion
                                    every N frames.
 
+*  `r_contactShadows`               - Screen-space contact shadows toward the
+                                   sun (when the map has one and the viewer
+                                   stands in it) or the light grid's main
+                                   direction at the viewer: players look
+                                   grounded on floors and stairs. Only the
+                                   direct share of the light is darkened;
+                                   with r_ao, r_sunShadows, r_playerShadows
+                                   and the blob shadow the darker one wins
+                                   (with the sun's shadow mask a player
+                                   shadow may add to it, never lighten).
+                                   Fullbright skins get none. Only what the
+                                   viewer sees can cast. Needs a restart.
+                                     0 - Off. (default)
+                                     1 - Always.
+                                     2 - Only while a demo plays.
+
+*  `r_contactShadowStrength`        - Direct light a contact shadow takes
+                                   away, 0 to 1; 0 skips the pass. (0.7)
+*  `r_contactShadowLength`          - March length in world units. (28)
+*  `r_contactShadowSteps`           - March steps, 4 to 32. (12)
+*  `r_contactShadowThickness`       - Assumed thickness of what is on
+                                   screen; larger haloes. (14)
+*  `r_contactShadowDistance`        - Fade-out distance. (1800)
+*  `r_contactShadowResolution`      - 1 full-resolution march (capture),
+                                   2 half resolution filtered up (game). (2)
+*  `r_contactShadowDebug`           - 1 shows the visibility alone, 2 also
+                                   prints the light used.
+*  `r_contactShadowProfile`         - Print the GPU time of the pass every
+                                   N frames.
+
 *  `r_ssgi`                         - Screen-space indirect light: one bounce
                                    of the light on screen onto the surfaces
                                    near it (lava on the walls beside it, an

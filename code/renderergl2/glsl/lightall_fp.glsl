@@ -52,6 +52,27 @@ uniform sampler2D u_AoMap;
 uniform vec4      u_AoParams;  // x 1 where it applies, y detail from the normal map, z 1 multiple bounces
 #endif
 
+#if defined(USE_WETNESS)
+// FX-42: wet surfaces (r_wetness).  The wetness of each pixel, made from the
+// blood stains and the water splashes over the prepass depth (tr_fluid.c):
+// r how wet (the gloss level times how far it has dried).
+uniform sampler2D u_WetMap;
+uniform vec4      u_WetParams;  // x 1 where it applies, y strength (r_wetnessStrength)
+
+float Wetness()
+{
+	if (u_WetParams.x < 0.5)
+		return 0.0;
+	return clamp(texture2D(u_WetMap, gl_FragCoord.xy * r_FBufScale).r * u_WetParams.y, 0.0, 1.0);
+}
+#endif
+
+#if defined(USE_CONTACT_SHADOW)
+// contact shadows (tr_contactshadow.c), on the direct light only
+uniform sampler2D u_ContactShadowMap;
+uniform vec4      u_ContactShadowParams;  // x 1 where they apply, y share of an unsplit light taken as direct, w 1 they were marched toward the sun
+#endif
+
 #if defined(USE_SSGI) && defined(USE_LIGHT)
 // screen space indirect light (tr_ssgi.c), last frame's, on the diffuse light only
 uniform sampler2D u_SsgiMap;
@@ -96,7 +117,18 @@ vec3 AoMultiBounce(float visibility, vec3 albedo)
 	vec3 c =  2.7552 * albedo + 0.6903;
 	return max(vec3(visibility), ((visibility * a + b) * visibility + c) * visibility);
 }
+#endif
 
+#if defined(USE_CONTACT_SHADOW)
+float ContactShadow()
+{
+	if (u_ContactShadowParams.x < 0.5)
+		return 1.0;
+	return texture2D(u_ContactShadowMap, gl_FragCoord.xy * r_FBufScale).r;
+}
+#endif
+
+#if defined(USE_AO) && defined(USE_LIGHT)
 vec3 AmbientOcclusion(vec3 albedo, float detail)
 {
 	if (u_AoParams.x < 0.5)
@@ -373,6 +405,13 @@ void main()
 
 	N = normalize(N);
 
+  #if defined(USE_WETNESS)
+	// a film of water fills the fine relief: the normal map flattens
+	// (Lagarde, Water drop 2b - Dynamic rain and its effects, 2013)
+	float wet = Wetness();
+	N = normalize(mix(N, surfNormal, wet * 0.8));
+  #endif
+
   #if defined(USE_AO)
 	// the fine occlusion the normal map knows of: the bottom of a joint
 	// (height map) or a face turned away from the surface (normal map)
@@ -393,9 +432,28 @@ void main()
     #endif
   #endif
 
+  #if defined(USE_CONTACT_SHADOW)
+	// the contact shadow toward the main light: direct light only
+	float contact = ContactShadow();
+  #endif
+
   #if defined(USE_SHADOWMAP) 
 	vec2 shadowTex = gl_FragCoord.xy * r_FBufScale;
 	float shadowValue = texture2D(u_ShadowMap, shadowTex).r;
+
+    #if defined(USE_CONTACT_SHADOW)
+	// one shadow toward the sun: where the sun reaches, the darker of the
+	// shadow map and the contact shadow, and nothing more below.  Where the
+	// mask is dark the sun's share is gone and the contact shadow stays for
+	// the direct share of the baked light below; so it does everywhere when
+	// it was marched toward the light grid instead (w 0)
+	if (u_ContactShadowParams.w > 0.5)
+	{
+		float sunlit = shadowValue;
+		shadowValue = min(shadowValue, contact);
+		contact = mix(contact, 1.0, sunlit);
+	}
+    #endif
 
 	shadowValue *= clamp(dot(N, var_PrimaryLightDir.xyz), 0.0, 1.0);
 
@@ -433,8 +491,15 @@ void main()
 	// of the ambient share as much, the sunlit share only by the detail
 	occlusion = mix(occlusion, vec3(aoDetail), shadowValue * (1.0 - u_PrimaryLightAmbient.r));
     #endif
+    #if defined(USE_CONTACT_SHADOW)
+	// the direct share: the darker of occlusion and contact shadow, not both
+	lightColor *= min(occlusion, vec3(contact));
+    #else
 	lightColor *= occlusion;
+    #endif
 	ambientColor *= occlusion;
+  #elif defined(USE_CONTACT_SHADOW)
+	lightColor *= contact;
   #endif
 
 	NL = clamp(dot(N, L), 0.0, 1.0);
@@ -473,6 +538,18 @@ void main()
 	float roughness = gloss;
   #elif defined(GLOSS_IS_SHININESS)
 	float roughness = pow(2.0 / (8190.0 * gloss + 2.0), 0.25);
+  #endif
+
+  #if defined(USE_WETNESS)
+	if (wet > 0.0)
+	{
+		// a wet surface: darker where it is porous (rough) and soaks the
+		// liquid up, much smoother, and it reflects a little more
+		float porosity = smoothstep(0.3, 0.9, roughness);
+		diffuse.rgb *= mix(1.0, mix(0.92, 0.68, porosity), wet);
+		roughness = mix(roughness, 0.06, wet);
+		specular.rgb = mix(specular.rgb, max(specular.rgb * 1.35, vec3(0.04)), wet);
+	}
   #endif
 
 	reflectance  = CalcDiffuse(diffuse.rgb, NH, EH, roughness);
@@ -542,6 +619,8 @@ void main()
 
     #if defined(USE_SHADOWMAP)
 	lightColor *= shadowValue;
+    #elif defined(USE_CONTACT_SHADOW)
+	lightColor *= contact;
     #endif
 
   #if defined(USE_PARALLAXMAP) && defined(USE_PARALLAXMAP_SHADOWS)
@@ -563,10 +642,24 @@ void main()
 	vec3 occlusion = AmbientOcclusion(diffuse.rgb, 1.0);
   #endif
 
+  #if defined(USE_CONTACT_SHADOW)
+	// without USE_LIGHT: the light baked into the vertices (r_vertexLight)
+	float contact = ContactShadow();
+  #endif
+
   #if defined(USE_SHADOWMAP) && defined(SHADOWMAP_MODULATE)
 	// The fast path has no normals, so the sun's shadow simply scales the
 	// baked light: full where the sun reaches, the ambient share in shade.
 	float shadowValue = texture2D(u_ShadowMap, gl_FragCoord.xy * r_FBufScale).r;
+
+    #if defined(USE_CONTACT_SHADOW)
+	if (u_ContactShadowParams.w > 0.5)
+	{
+		float sunlit = shadowValue;
+		shadowValue = min(shadowValue, contact);
+		contact = mix(contact, 1.0, sunlit);
+	}
+    #endif
 
     #if defined(USE_AO) && defined(USE_LIGHT)
 	// the occlusion takes only the ambient share, not the sun
@@ -578,7 +671,19 @@ void main()
   #endif
 
   #if defined(USE_AO) && defined(USE_LIGHT)
+    #if defined(USE_CONTACT_SHADOW)
+	// the direct share of the baked light: the darker of the two, not both
+	lightColor *= mix(occlusion, min(occlusion, vec3(contact)), u_ContactShadowParams.y);
+    #else
 	lightColor *= occlusion;
+    #endif
+  #elif defined(USE_CONTACT_SHADOW)
+	lightColor *= mix(1.0, contact, u_ContactShadowParams.y);
+  #endif
+
+  #if defined(USE_WETNESS) && defined(USE_LIGHT)
+	// no normals and no specular here: a wet surface only darkens
+	diffuse.rgb *= mix(1.0, 0.8, Wetness());
   #endif
 
   #if defined(USE_SSGI) && defined(USE_LIGHT)

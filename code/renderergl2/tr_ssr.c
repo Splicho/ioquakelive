@@ -403,16 +403,25 @@ qboolean R_SsrMaterialParams(const shader_t* shader, const shaderStage_t* stage,
     if (lit && stage->bundle[TB_SPECULARMAP].image[0]) {
         VectorSet4(out, bias, scale, 1.0f, f0Scale);
         // its texels spread around the mean: keep a margin
-        return (ssr.specRoughness[index] - bias) * scale < maxRoughness + 0.1f;
+        if ((ssr.specRoughness[index] - bias) * scale < maxRoughness + 0.1f)
+            return qtrue;
+    } else if (r_ssrHeuristic->integer && ssr.guessF0[index] > 0.0f) {
+        out[0] = ssr.guessF0[index];
+        out[1] = ssr.guessRoughness[index];
+        out[3] = f0Scale;
+        if (ssr.guessRoughness[index] < maxRoughness)
+            return qtrue;
     }
 
-    if (!r_ssrHeuristic->integer || ssr.guessF0[index] <= 0.0f)
-        return qfalse;
-
-    out[0] = ssr.guessF0[index];
-    out[1] = ssr.guessRoughness[index];
-    out[3] = f0Scale;
-    return ssr.guessRoughness[index] < maxRoughness;
+    // FX-42: with wet surfaces on screen (r_wetness) any opaque surface of
+    // the world may reflect where it is wet.  x -1 marks it: no reflection
+    // of its own, only where the wetness mask says (ssrgbuffer_fp discards
+    // the rest); its _s map still gives the cube map term lightall adds.
+    if (R_WetnessActive() && shader->sort == SS_OPAQUE) {
+        VectorSet4(out, -1.0f, 1.0f, (lit && stage->bundle[TB_SPECULARMAP].image[0]) ? 1.0f : 0.0f, f0Scale);
+        return qtrue;
+    }
+    return qfalse;
 }
 
 shaderProgram_t* RB_SsrMaterialProgram(void) {

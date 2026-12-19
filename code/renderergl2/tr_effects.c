@@ -201,6 +201,24 @@ void R_EffectsStatus_f(void) {
         }
     }
 
+    if (!EF_Latched("contactshadows", r_contactShadows) && EF_Wanted("contactshadows", r_contactShadows)) {
+        vec3_t dir;
+        float weight;
+        qboolean sunLit;
+
+        R_ContactShadowLight(dir, &weight, &sunLit);
+        if ((why = R_ContactShadowFailure()) != NULL) {
+            EF_Line("contactshadows", EF_FAIL, "r_contactShadows", r_contactShadows->string, "%s", why);
+        } else if (!tr.renderFbo) {
+            EF_Line("contactshadows", EF_FAIL, "r_contactShadows", r_contactShadows->string, "no render target (needs framebuffer objects)");
+        } else if (r_contactShadowStrength->value <= 0.0f) {
+            EF_Line("contactshadows", EF_OFF, "r_contactShadows", r_contactShadows->string, "r_contactShadowStrength is 0");
+        } else {
+            EF_Line("contactshadows", EF_ON, "r_contactShadows", r_contactShadows->string, "toward the %s (%.2f %.2f %.2f), weight %.2f",
+                    sunLit ? "sun" : "light grid", dir[0], dir[1], dir[2], weight);
+        }
+    }
+
     if (!EF_Latched("ssgi", r_ssgi) && EF_Wanted("ssgi", r_ssgi)) {
         if ((why = R_SsgiFailure()) != NULL) {
             EF_Line("ssgi", EF_FAIL, "r_ssgi", r_ssgi->string, "%s", why);
