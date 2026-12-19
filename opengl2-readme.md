@@ -187,9 +187,12 @@ Cvars for simple rendering features:
                                    view weapon). What hides behind a nearer
                                    surface gives nothing, so no light leaks
                                    through walls; light from near the screen
-                                   edges fades in. Needs the scene
-                                   framebuffer (switched on with it) and a
-                                   restart.
+                                   edges fades in. What counts as a bright
+                                   emitter (fire, explosions, lava) is
+                                   judged on screen, with the tone mapper's
+                                   exposure (r_autoExposure included).
+                                   Needs the scene framebuffer (switched on
+                                   with it) and a restart.
                                      0 - Off: no pass, no target. (default)
                                      1 - On.
                                      2 - Only while a demo plays.
@@ -200,10 +203,11 @@ Cvars for simple rendering features:
 *  `r_ssgiRadius`                   - How far the light reaches, in world
                                    units, 32 to 512. (192)
 *  `r_ssgiQuality`                  - 0 game: gathered at a quarter of the
-                                   resolution (about 0.3 ms at 1440p on an
-                                   Apple M5 Pro). 1 half resolution (about
+                                   resolution (GPU time at 1440p: about
+                                   0.22 ms on an RTX 4070, 0.3 ms on an
+                                   Apple M5 Pro). 1 half resolution (0.7 /
                                    1.1 ms). 2 half resolution, more samples,
-                                   for captures (about 1.8 ms). Higher is
+                                   for captures (1.1 / 1.8 ms). Higher is
                                    sharper and less noisy, not brighter. (0)
 *  `r_ssgiDebug`                    - 1 shows the indirect light alone.
 *  `r_ssgiProfile`                  - Print the GPU time of the indirect light
