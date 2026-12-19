@@ -2609,6 +2609,7 @@ extern cvar_t* r_dlightShadowsCasterGap;
 extern cvar_t* r_dlightShadowsNear;
 extern cvar_t* r_dlightShadowsLift;
 extern cvar_t* r_dlightShadowsProfile;
+extern cvar_t* r_dlightShadowsCache;
 void R_DlightShadowsRegister(void);
 qboolean R_DlightShadowsWanted(void);
 void R_DlightShadowsCreateImages(void);
