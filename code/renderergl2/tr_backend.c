@@ -331,6 +331,28 @@ static qboolean RB_SkipInDepthFill(const shader_t* shader) {
 }
 
 /*
+The depth prepass in two parts, for the contact shadows (tr_contactshadow.c):
+first what the light map already knows (the world, brush models, and the view
+weapon, which casts nothing), then the other models.  The depth in between is
+the world's alone.
+*/
+static qboolean RB_SkipInPrepassPart(int entityNum) {
+    qboolean world;
+
+    if (!backEnd.prepassPart || !backEnd.depthFill)
+        return qfalse;
+    if (entityNum == REFENTITYNUM_WORLD) {
+        world = qtrue;
+    } else {
+        const trRefEntity_t* ent = &backEnd.refdef.entities[entityNum];
+        const model_t* model = ent->e.reType == RT_MODEL ? R_GetModelByHandle(ent->e.hModel) : NULL;
+
+        world = (ent->e.renderfx & RF_DEPTHHACK) || (model && model->type == MOD_BRUSH);
+    }
+    return backEnd.prepassPart == 1 ? !world : world;
+}
+
+/*
 RB_SameSpriteState
 
 Two sprite entities that set up the same backend state: RT_SPRITE is built in
@@ -416,7 +438,7 @@ void RB_RenderDrawSurfList(drawSurf_t* drawSurfs, int numDrawSurfs) {
         float softSize;
 
         if (drawSurf->sort == oldSort && drawSurf->cubemapIndex == oldCubemapIndex) {
-            if (RB_SkipInDepthFill(shader))
+            if (RB_SkipInDepthFill(shader) || RB_SkipInPrepassPart(entityNum))
                 continue;
 
             // a soft and a hard polygon of one shader do not share a batch
@@ -444,7 +466,7 @@ void RB_RenderDrawSurfList(drawSurf_t* drawSurfs, int numDrawSurfs) {
             oldCubemapIndex = cubemapIndex;
         }
 
-        if (RB_SkipInDepthFill(shader))
+        if (RB_SkipInDepthFill(shader) || RB_SkipInPrepassPart(entityNum))
             continue;
 
         if (entityNum != oldEntityNum && RB_SameSpriteState(oldEntityNum, entityNum)) {
@@ -793,7 +815,9 @@ const void* RB_DrawSurfs(const void* data) {
         qglEnable(GL_DEPTH_CLAMP);
     }
 
-    if (glRefConfig.framebufferObject && !(backEnd.refdef.rdflags & RDF_NOWORLDMODEL) && (R_DEPTH_PREPASS() || isShadowView)) {
+    // FX-42: wet surfaces on screen need the prepass depth too (only then)
+    if (glRefConfig.framebufferObject && !(backEnd.refdef.rdflags & RDF_NOWORLDMODEL) &&
+        (R_DEPTH_PREPASS() || isShadowView || R_WetnessWanted())) {
         FBO_t* oldFbo = glState.currentFBO;
         vec4_t viewInfo;
 
@@ -801,7 +825,20 @@ const void* RB_DrawSurfs(const void* data) {
 
         backEnd.depthFill = qtrue;
         qglColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-        RB_RenderDrawSurfList(cmd->drawSurfs, cmd->numDrawSurfs);
+        if (!isShadowView && RB_ContactShadowSplitPrepass(oldFbo)) {
+            // the contact shadows need the world's depth alone: models cast
+            // on the world, the world only on models (its shadows on itself
+            // are in the light map already)
+            backEnd.prepassPart = 1;
+            RB_RenderDrawSurfList(cmd->drawSurfs, cmd->numDrawSurfs);
+            RB_ContactShadowCaptureWorldDepth(oldFbo);
+            SetViewportAndScissor();
+            backEnd.prepassPart = 2;
+            RB_RenderDrawSurfList(cmd->drawSurfs, cmd->numDrawSurfs);
+            backEnd.prepassPart = 0;
+        } else {
+            RB_RenderDrawSurfList(cmd->drawSurfs, cmd->numDrawSurfs);
+        }
         qglColorMask(!backEnd.colorMask[0], !backEnd.colorMask[1], !backEnd.colorMask[2], !backEnd.colorMask[3]);
         backEnd.depthFill = qfalse;
 
@@ -998,8 +1035,15 @@ const void* RB_DrawSurfs(const void* data) {
                 RB_InstantQuad2(quadVerts, texCoords);
             }
 
+            // FX-42: the wetness mask, which the main pass and the material
+            // pass of the screen space reflections read, main view only
+            RB_WetnessPass(oldFbo);
+
             // ambient occlusion for the main pass, main view only
             RB_AoPass(oldFbo);
+
+            // contact shadows for the main pass, main view only
+            RB_ContactShadowPass(oldFbo);
 
             // the material pass of the screen space reflections, main view only
             RB_SsrMaterialPass(cmd->drawSurfs, cmd->numDrawSurfs, oldFbo);
@@ -1090,6 +1134,8 @@ const void* RB_DrawSurfs(const void* data) {
     }
 
     RB_AoEndView();
+    RB_WetnessEndView();
+    RB_ContactShadowEndView();
 
     if (backEnd.viewParms.flags & VPF_DLIGHTSHADOW)
         RB_DlightShadowViewEnd();
@@ -1396,6 +1442,8 @@ const void* RB_PostProcess(const void* data) {
     // under the smoke, the haze last so it covers the others.
     if (cmd) {
         RB_Ssr(srcFbo, srcBox);
+        // the indirect light of the next frame, from the lit surfaces alone
+        RB_SsgiPost(srcFbo, srcBox);
         RB_Smoke(srcFbo, srcBox);
     }
     RB_SunShafts(srcFbo, srcBox);
@@ -1410,6 +1458,11 @@ const void* RB_PostProcess(const void* data) {
     // the resolved image and the grain never gets into its history.
     if (cmd)
         RB_Taa(srcFbo, srcBox);
+
+    // Lens flares and lens dirt: light scattered inside the camera, added to
+    // the resolved scene (after the TAA history is kept) before the exposure
+    // and tone mapping.
+    RB_LensFlare(srcFbo, srcBox);
 
     if (srcFbo) {
         if (r_hdr->integer && (r_toneMap->integer || r_forceToneMap->integer)) {
@@ -1431,6 +1484,7 @@ const void* RB_PostProcess(const void* data) {
 
     // r_aoDebug: the occlusion as it is, past the exposure and tone mapping
     RB_AoDebug(srcFbo);
+    RB_ContactShadowDebug(srcFbo);
 
     // From here on the image is display-referred, which is what the passes
     // below expect: they go through an 8 bit scratch target.

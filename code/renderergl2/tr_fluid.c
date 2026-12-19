@@ -134,6 +134,9 @@ static fluidTexImage3D_t fTexImage3D;
 
 cvar_t* r_fluidCaps;
 cvar_t* r_fluidStats;
+cvar_t* r_wetness;
+cvar_t* r_wetnessStrength;
+cvar_t* r_wetnessDebug;
 cvar_t* r_fluidSkip;
 static cvar_t* cg_goreQuality;
 
@@ -143,7 +146,8 @@ static cvar_t* cg_goreQuality;
 #define FLUID_WET_GROUPS 32     // stain shapes (mask textures) at once
 #define FLUID_DROP_TEXELS 4
 #define FLUID_MIST_TEXELS 3
-#define FLUID_WET_TEXELS 5
+#define FLUID_WET_TEXELS 6       // FX-42: the sixth is how wet it leaves the surface (r_wetness)
+#define FLUID_MAX_WATER 64       // FX-42: wet patches of water splashes a scene
 #define FLUID_MAX_DLIGHTS 16
 #define FLUID_TIMERS 4
 #define FLUID_PASSES 5  // copy, stain layer, stain shading, drops, mist
@@ -201,6 +205,7 @@ enum {
     FU_CUBEPARAMS,
     FU_PARAMS,
     FU_CLAMP,
+    FU_PATCHES,
     FU_COUNT
 };
 
@@ -208,7 +213,7 @@ static const char* fluidUniformNames[FU_COUNT] = {
     "u_Data", "u_SceneDepth", "u_SceneColor", "u_Fluid", "u_Thick", "u_GridAmbient", "u_GridDirected", "u_GridDir",
     "u_Cube", "u_Mask", "u_Mist", "u_Noise", "u_Order", "u_MVP", "u_ViewOrigin", "u_ViewForward", "u_ViewRight", "u_ViewUp", "u_ViewInfo",
     "u_Tan", "u_Rect", "u_SmallRect", "u_TexSize", "u_Dir", "u_First", "u_LightParams", "u_GridScale", "u_GridOffset",
-    "u_NumDlights", "u_Dlights", "u_DlightColors", "u_CubeParams", "u_Params", "u_Clamp"};
+    "u_NumDlights", "u_Dlights", "u_DlightColors", "u_CubeParams", "u_Params", "u_Clamp", "u_Patches"};
 
 typedef struct {
     GLuint program;
@@ -239,6 +244,9 @@ enum {
     FP_WET,
     FP_STAIN,
     FP_STAIN_MATTE,
+    FP_WETNESS,
+    FP_WATER_WET,
+    FP_WETNESS_DEBUG,
     FP_COUNT
 };
 
@@ -248,12 +256,19 @@ static struct {
     float drops[FLUID_MAX_DROPS * FLUID_DROP_TEXELS * 4];
     float mist[FLUID_MAX_MIST * FLUID_MIST_TEXELS * 4];
     qboolean wetScene;  // the cgame asked for the wet films in this scene
+    // FX-42: this scene's wet patches of water splashes: origin + radius,
+    // normal + wetness
+    int numWater;
+    float water[FLUID_MAX_WATER * 2 * 4];
 
     // the wet films, kept from frame to frame in the cgame's slots: a row
     // of FLUID_WET_TEXELS texels each, its shape (NULL: free) and how far
     // its quad reaches from its centre
     float wetRows[FLUID_MAX_WET * FLUID_WET_TEXELS * 4];
     image_t* wetMask[FLUID_MAX_WET];
+    // FX-42: the films that leave the surface under them wet, and how many
+    byte wetSurf[FLUID_MAX_WET];
+    int numWetSurf;
     float wetReach[FLUID_MAX_WET], wetBox[FLUID_MAX_WET];
     int numWetLive;
     // rows changed since the last upload (wetDirtyMax < wetDirtyMin: none),
@@ -273,6 +288,12 @@ static struct {
     float frameDropData[FLUID_MAX_DROPS * FLUID_DROP_TEXELS * 4];
     float frameMistData[FLUID_MAX_MIST * FLUID_MIST_TEXELS * 4];
     vec3_t frameCenter;   // where the blood is, for the cube map
+    // FX-42: the wetness mask of the main view (r_wetness)
+    int frameWetSurf, frameWater;
+    float frameWaterData[FLUID_MAX_WATER * 2 * 4];
+    fluidTarget_t wetness;
+    int wetnessWidth, wetnessHeight;
+    qboolean wetnessActive;
     qboolean frameCenterWet;  // stains only: theirs, those in view
 
     qboolean glTried, glFailed;
@@ -405,6 +426,7 @@ void R_FluidShutdown(void) {
         if (fluid.noiseTex)
             qglDeleteTextures(1, &fluid.noiseTex);
         Fluid_DeleteTargets();
+        Fluid_DeleteTarget(&fluid.wetness);
         if (fluid.timer[0][0])
             qglDeleteQueries(FLUID_TIMERS * FLUID_PASSES, &fluid.timer[0][0]);
     }
@@ -615,6 +637,9 @@ static qboolean Fluid_InitGL(void) {
         {FP_WET, "fluid_wet", "", &fallbackShader_fluid_wet_vp, &fallbackShader_fluid_wet_fp},
         {FP_STAIN, "fluid_stain", "", &fallbackShader_smoke_fullscreen_vp, &fallbackShader_fluid_stain_fp},
         {FP_STAIN_MATTE, "fluid_stain_matte", "#define FLUID_MATTE", &fallbackShader_smoke_fullscreen_vp, &fallbackShader_fluid_stain_fp},
+        {FP_WETNESS, "fluid_wetness", "#define WETNESS_MASK", &fallbackShader_fluid_wet_vp, &fallbackShader_fluid_wet_fp},
+        {FP_WATER_WET, "fluid_water_wet", "#define WATER_PATCH", &fallbackShader_fluid_wet_vp, &fallbackShader_fluid_wet_fp},
+        {FP_WETNESS_DEBUG, "fluid_wetness_debug", "#define WETNESS_DEBUG", &fallbackShader_smoke_fullscreen_vp, &fallbackShader_fluid_stain_fp},
     };
     int i;
 
@@ -830,6 +855,10 @@ void R_FluidAddEntity(const refEntity_t* ent) {
                 fluid.numWetLive--;
                 fluid.wetOrderDirty = qtrue;
             }
+            if (fluid.wetSurf[slot]) {
+                fluid.wetSurf[slot] = 0;
+                fluid.numWetSurf--;
+            }
             return;
         }
         if (!fluid.wetMask[slot])
@@ -853,6 +882,13 @@ void R_FluidAddEntity(const refEntity_t* ent) {
         d[18] = Fluid_Byte(ent->shaderRGBA[0]) * 2.0f;
         // runs: 1 + how far they have drained (0..1), wall splats -(1 + it), else 0
         d[19] = ent->width;
+        // FX-42: how wet it leaves the surface under it (r_wetness)
+        d[20] = Fluid_Byte(ent->shaderRGBA[2]);
+        d[21] = d[22] = d[23] = 0.0f;
+        if (!fluid.wetSurf[slot] != !ent->shaderRGBA[2]) {
+            fluid.wetSurf[slot] = ent->shaderRGBA[2] ? 1 : 0;
+            fluid.numWetSurf += ent->shaderRGBA[2] ? 1 : -1;
+        }
         // the quad on screen, and the box its shading points lie in (along
         // the projection axis too)
         fluid.wetReach[slot] = sqrtf(DotProduct(d + 4, d + 4) + DotProduct(d + 8, d + 8)) + 3.0f;
@@ -873,12 +909,26 @@ void R_FluidAddEntity(const refEntity_t* ent) {
             // the cgame starts over (a seek, a new map, gore turned back on)
             Com_Memset(fluid.wetMask, 0, sizeof(fluid.wetMask));
             Com_Memset(fluid.wetDirty, 0, sizeof(fluid.wetDirty));
+            Com_Memset(fluid.wetSurf, 0, sizeof(fluid.wetSurf));
+            fluid.numWetSurf = 0;
             fluid.numWetLive = 0;
             fluid.wetDirtyMin = 1;
             fluid.wetDirtyMax = 0;
             fluid.wetOrderDirty = qtrue;
         }
         fluid.wetScene = qtrue;
+    } else if (ent->frame == FLUID_WATER_WET) {
+        float* d;
+
+        // FX-42: a wet patch of a water splash, this scene only
+        if (fluid.numWater >= FLUID_MAX_WATER || !ent->shaderRGBA[3])
+            return;
+        d = fluid.water + fluid.numWater * 8;
+        fluid.numWater++;
+        VectorCopy(ent->origin, d);
+        d[3] = r;
+        VectorCopy(ent->axis[0], d + 4);
+        d[7] = Fluid_Byte(ent->shaderRGBA[3]) * 0.998f + (float)(ent->skinNum & 1023);  // the seed in the integer part (fract < 1)
     }
 }
 
@@ -900,7 +950,14 @@ void R_FluidBeginScene(const trRefdef_t* refdef) {
     // the kept wet films, when the cgame asked for them in this scene
     numWet = fluid.wetScene ? fluid.numWetLive : 0;
     fluid.wetScene = qfalse;
-    if (!r_fluidCaps || !r_fluidCaps->integer || (!fluid.numDrops && !fluid.numMist && !numWet)) {
+    // FX-42: the wet patches of water splashes and the films that leave the
+    // surface wet, for the wetness mask (r_wetness)
+    fluid.frameWater = r_wetness && R_EffectActive(r_wetness) ? fluid.numWater : 0;
+    fluid.frameWetSurf = numWet && r_wetness && R_EffectActive(r_wetness) ? fluid.numWetSurf : 0;
+    if (fluid.frameWater)
+        Com_Memcpy(fluid.frameWaterData, fluid.water, sizeof(float) * 8 * fluid.frameWater);
+    fluid.numWater = 0;
+    if (!r_fluidCaps || !r_fluidCaps->integer || (!fluid.numDrops && !fluid.numMist && !numWet && !fluid.frameWater)) {
         fluid.numDrops = fluid.numMist = 0;
         return;
     }
@@ -1202,7 +1259,7 @@ static void Fluid_Scissor(const ivec4_t r, int divisor) {
 // what every program needs to know about the view
 static void Fluid_View(const fluidProgram_t* p, const ivec4_t box, const mat4_t mvp) {
     vec3_t right;
-    int d = fluid.divisor;
+    int d = fluid.divisor > 0 ? fluid.divisor : 1;  // FX-42: the wetness pass may come before any blood
 
     if (p->loc[FU_MVP] >= 0)
         qglUniformMatrix4fv(p->loc[FU_MVP], 1, GL_FALSE, mvp);
@@ -1217,7 +1274,8 @@ static void Fluid_View(const fluidProgram_t* p, const ivec4_t box, const mat4_t 
                backEnd.viewParms.projectionMatrix[8], backEnd.viewParms.projectionMatrix[9]);
     Fluid_Vec4(p, FU_RECT, box[0], box[1], box[2], box[3]);
     Fluid_Vec4(p, FU_SMALLRECT, box[0] / d, box[1] / d, MAX(1, box[2] / d), MAX(1, box[3] / d));
-    Fluid_Vec4(p, FU_TEXSIZE, 1.0f / fluid.copyWidth, 1.0f / fluid.copyHeight, 1.0f / fluid.smallWidth, 1.0f / fluid.smallHeight);
+    Fluid_Vec4(p, FU_TEXSIZE, 1.0f / MAX(1, fluid.copyWidth), 1.0f / MAX(1, fluid.copyHeight), 1.0f / MAX(1, fluid.smallWidth),
+               1.0f / MAX(1, fluid.smallHeight));
 }
 
 static void Fluid_Light(const fluidProgram_t* p, const fluidPass_t* pass) {
@@ -1620,6 +1678,21 @@ void RB_FluidMidScene(void) {
     Fluid_DrawMist(fbo, box, mvp, &mist);
     Fluid_Timer(FLUID_PASSES);
 
+    // FX-42: r_wetnessDebug 1 (or 3) shows the wetness mask over the scene
+    if ((r_wetnessDebug->integer & 1) && fluid.wetnessActive) {
+        const fluidProgram_t* p = &fluid.programs[FP_WETNESS_DEBUG];
+
+        GL_UseProgram(p->program);
+        Fluid_View(p, box, mvp);
+        Fluid_Bind(FTMU_THICK, GL_TEXTURE_2D, fluid.wetness.tex);
+        FBO_Bind(fbo);
+        qglViewport(box[0], box[1], box[2], box[3]);
+        qglScissor(box[0], box[1], box[2], box[3]);
+        GL_State(GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA);
+        GL_Cull(CT_TWO_SIDED);
+        Fluid_Draw(3);
+    }
+
     FBO_Bind(fbo);
     GL_UseProgram(0);
     GL_State(GLS_DEFAULT);
@@ -1629,4 +1702,234 @@ void RB_FluidMidScene(void) {
     qglScissor(backEnd.viewParms.viewportX, backEnd.viewParms.viewportY, backEnd.viewParms.viewportWidth,
                backEnd.viewParms.viewportHeight);
     qglClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+}
+
+/*
+=============================================================================
+
+FX-42: wet surfaces (r_wetness)
+
+=============================================================================
+
+Blood and water make the surfaces under them wet: smoother, a little more
+reflective and darker where they are porous, so the cube maps and the
+screen space reflections show a wet sheen.  The renderer is forward, so the
+wetness has to be known before the surfaces are shaded.  It is a screen
+space mask, worked out right after the depth prepass, before the main pass:
+
+  - the kept stain table already holds every blood stain as a deferred
+    decal (centre, extents, shape, how wet it leaves the surface: the sixth
+    texel, sent by the cgame and drying with cg_goreMarkTime); the same
+    draw as the stain layer projects them on the prepass depth, a halo a
+    little past the blood's own edge;
+  - the wet patches of water splashes (cg_wetness.c, at most 64, this scene
+    only) are drawn as discs on their surface the same way.
+
+Both keep the largest wetness (GL_MAX) in a full resolution RGBA8 target:
+r how wet, g how much of it is blood that shades its own sheen in the stain
+composite (fluid_stain_fp; the screen space reflection is left to it there).
+lightall reads r at its pixel (gl_FragCoord, as the ambient occlusion), the
+material pass of r_ssr reads both.
+
+Why screen space and not per decal in lightall: a decal space lookup would
+have every lit fragment walk the stains near it (hundreds of them, through
+a grid or a cluster list built each frame), while the mask costs one
+texture read per fragment and one projected quad per visible stain, the
+same draw the stain layer already makes, and it follows every surface the
+blood lies on (floors, walls, curves, brush models) for free.  What it
+cannot do, being one layer: a surface in front of a wet one is never wet
+by mistake (each decal tests the depth against its plane, 2.5 units), but
+a translucent surface over a wet floor does not get wet either (only
+opaque stages read the mask).
+
+The mask needs the prepass depth: with r_wetness on and nothing else asking
+for a prepass, it is drawn only in frames that have something wet in view
+(R_WetnessWanted), so a map with no blood and no splashes costs nothing.
+*/
+
+/* r_wetness wants a mask in this view: on (1, or 2 in a demo), the main
+   view, and something wet sent for this scene. */
+static qboolean Wetness_Wanted(void) {
+    if (!r_wetness || !R_EffectActive(r_wetness))
+        return qfalse;
+    if (!fluid.frameWetSurf && !fluid.frameWater)
+        return qfalse;
+    // Fluid_MainView, but the current target is not asked (the prepass's depth
+    // copies leave none bound)
+    return fluid.framePending && tr.world && tr.renderFbo && tr.renderDepthImage && !(backEnd.refdef.rdflags & RDF_NOWORLDMODEL) &&
+           !(backEnd.viewParms.flags & VPF_DEPTHSHADOW) && !backEnd.viewParms.isPortal && !backEnd.viewParms.targetFbo;
+}
+
+/* before the prepass: also drawn into the render target (inside the prepass
+   the depth blits bind other targets, RB_WetnessPass is told the view's) */
+qboolean R_WetnessWanted(void) {
+    return Wetness_Wanted() && glState.currentFBO == tr.renderFbo;
+}
+
+qboolean R_WetnessActive(void) {
+    return fluid.wetnessActive;
+}
+
+void RB_WetnessBind(int unit) {
+    Fluid_Bind(unit, GL_TEXTURE_2D, fluid.wetness.tex);
+}
+
+void RB_WetnessEndView(void) {
+    fluid.wetnessActive = qfalse;
+}
+
+static qboolean Fluid_EnsureWetness(void) {
+    int w = glConfig.vidWidth, h = glConfig.vidHeight;
+
+    if (fluid.wetness.fbo.frameBuffer && fluid.wetnessWidth == w && fluid.wetnessHeight == h)
+        return qtrue;
+    Fluid_DeleteTarget(&fluid.wetness);
+    fluid.wetnessWidth = fluid.wetnessHeight = 0;
+    if (!Fluid_InitTarget(&fluid.wetness, "_fluidWetness", w, h, GL_RGBA8, GL_UNSIGNED_BYTE, GL_NEAREST, 0)) {
+        Fluid_DeleteTarget(&fluid.wetness);
+        return qfalse;
+    }
+    fluid.wetnessWidth = w;
+    fluid.wetnessHeight = h;
+    return qtrue;
+}
+
+/*
+Called inside the depth prepass of a view, with the prepass depth resolved
+into tr.renderDepthImage (as RB_AoPass).  Leaves fluid.wetnessActive set
+when the main pass should read the mask.
+*/
+void RB_WetnessPass(FBO_t* viewFbo) {
+    fluidRect_t rect;
+    ivec4_t box, r;
+    mat4_t mvp;
+    const fluidProgram_t* p;
+    float texW, texH;
+    int i, j, k, numStains = 0, numWater;
+
+    fluid.wetnessActive = qfalse;
+    if ((r_wetnessDebug->integer & 2) && viewFbo == tr.renderFbo) {
+        static int lastPrint;
+
+        // once a second: what the pass got
+        if (backEnd.refdef.time - lastPrint >= 1000 || backEnd.refdef.time < lastPrint) {
+            lastPrint = backEnd.refdef.time;
+            ri.Printf(PRINT_ALL, "wetness: wanted %d, %d wet films of %d live (%d this scene), %d splash patches, pending %d\n",
+                      Wetness_Wanted(), fluid.numWetSurf, fluid.numWetLive, fluid.frameWetSurf, fluid.frameWater, fluid.framePending);
+            ri.Printf(PRINT_ALL, "wetness: active %d (r_wetness %d) main %d world %d noworld %d shadow %d portal %d target %d fbo %d depth %d renderFbo %d\n",
+                      R_EffectActive(r_wetness), r_wetness->integer, Fluid_MainView(), tr.world != NULL, !!(backEnd.refdef.rdflags & RDF_NOWORLDMODEL),
+                      !!(backEnd.viewParms.flags & VPF_DEPTHSHADOW), backEnd.viewParms.isPortal, backEnd.viewParms.targetFbo != NULL,
+                      glState.currentFBO != NULL, tr.renderDepthImage != NULL, tr.renderFbo != NULL);
+        }
+    }
+    if (!Wetness_Wanted() || viewFbo != tr.renderFbo || !tr.renderDepthImage)
+        return;
+    // the main pass finds its pixel in the mask by gl_FragCoord
+    if (backEnd.viewParms.viewportX != 0 || backEnd.viewParms.viewportY != 0 ||
+        backEnd.viewParms.viewportWidth != glConfig.vidWidth || backEnd.viewParms.viewportHeight != glConfig.vidHeight)
+        return;
+    if (!Fluid_InitGL() || !Fluid_EnsureWetness())
+        return;
+
+    box[0] = 0;
+    box[1] = 0;
+    box[2] = glConfig.vidWidth;
+    box[3] = glConfig.vidHeight;
+    Mat4Multiply(backEnd.viewParms.projectionMatrix, backEnd.viewParms.world.modelMatrix, mvp);
+
+    // what is wet and in view
+    Fluid_RectClear(&rect);
+    if (fluid.frameWet && fluid.frameWetSurf && !(r_fluidSkip->integer & 1)) {
+        Fluid_WetSync();
+        for (k = 0; k < fluid.wetOrderCount; k++) {
+            const float* d;
+
+            i = (int)fluid.wetOrder[k];
+            d = fluid.wetRows + i * FLUID_WET_TEXELS * 4;
+            if (d[20] <= 0.0f)
+                continue;
+            for (j = 0; j < 4; j++) {
+                const cplane_t* f = &backEnd.viewParms.frustum[j];
+
+                if (DotProduct(d, f->normal) - f->dist < -fluid.wetReach[i] * 1.2f)
+                    break;
+            }
+            if (j < 4)
+                continue;
+            Fluid_RectAdd(&rect, mvp, d, fluid.wetReach[i] * 1.2f);
+            numStains++;
+        }
+    }
+    numWater = 0;
+    for (i = 0; i < fluid.frameWater; i++) {
+        const float* d = fluid.frameWaterData + i * 8;
+
+        for (j = 0; j < 4; j++) {
+            const cplane_t* f = &backEnd.viewParms.frustum[j];
+
+            if (DotProduct(d, f->normal) - f->dist < -(d[3] + 4.0f))
+                break;
+        }
+        if (j < 4)
+            continue;
+        Fluid_RectAdd(&rect, mvp, d, d[3] + 4.0f);
+        numWater++;
+    }
+    if ((!numStains && !numWater) || !Fluid_RectBox(&rect, box, 4, r))
+        return;
+
+    texW = 1.0f / tr.renderDepthImage->width;
+    texH = 1.0f / tr.renderDepthImage->height;
+
+    FBO_Bind(&fluid.wetness.fbo);
+    qglViewport(box[0], box[1], box[2], box[3]);
+    qglScissor(box[0], box[1], box[2], box[3]);
+    qglColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    qglClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    qglClear(GL_COLOR_BUFFER_BIT);
+    qglScissor(r[0], r[1], r[2], r[3]);
+    GL_State(GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE);
+    GL_Cull(CT_TWO_SIDED);
+    fBlendEquation(GL_MAX);
+    Fluid_Bind(FTMU_DEPTH, GL_TEXTURE_2D, tr.renderDepthImage->texnum);
+
+    R_BindNullVao();
+    qglBindVertexArray(fluid.vao);
+    if (numStains) {
+        p = &fluid.programs[FP_WETNESS];
+        GL_UseProgram(p->program);
+        Fluid_View(p, box, mvp);
+        Fluid_Vec4(p, FU_TEXSIZE, texW, texH, texW, texH);
+        Fluid_Bind(FTMU_DATA, GL_TEXTURE_2D, fluid.wetTex);
+        Fluid_Bind(FTMU_ORDER, GL_TEXTURE_2D, fluid.wetOrderTex);
+        // one draw a shape, as the stain layer; the dry ones go off screen
+        for (i = 0; i < fluid.numWetGroups; i++) {
+            Fluid_Bind(FTMU_MASK, GL_TEXTURE_2D, fluid.wetGroups[i].mask->texnum);
+            Fluid_Int(p, FU_FIRST, fluid.wetGroups[i].first);
+            qglDrawArrays(GL_TRIANGLES, 0, fluid.wetGroups[i].count * 6);
+        }
+    }
+    if (numWater) {
+        p = &fluid.programs[FP_WATER_WET];
+        GL_UseProgram(p->program);
+        Fluid_View(p, box, mvp);
+        Fluid_Vec4(p, FU_TEXSIZE, texW, texH, texW, texH);
+        if (p->loc[FU_PATCHES] >= 0)
+            fUniform4fv(p->loc[FU_PATCHES], fluid.frameWater * 2, fluid.frameWaterData);
+        qglDrawArrays(GL_TRIANGLES, 0, fluid.frameWater * 6);
+    }
+    qglBindVertexArray(0);
+    fBlendEquation(GL_FUNC_ADD);
+
+    GL_UseProgram(0);
+    GL_State(GLS_DEFAULT);
+    GL_Cull(CT_FRONT_SIDED);
+    qglColorMask(!backEnd.colorMask[0], !backEnd.colorMask[1], !backEnd.colorMask[2], !backEnd.colorMask[3]);
+    qglClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    FBO_Bind(viewFbo);
+    qglViewport(backEnd.viewParms.viewportX, backEnd.viewParms.viewportY, backEnd.viewParms.viewportWidth,
+                backEnd.viewParms.viewportHeight);
+    qglScissor(backEnd.viewParms.viewportX, backEnd.viewParms.viewportY, backEnd.viewParms.viewportWidth,
+               backEnd.viewParms.viewportHeight);
+    fluid.wetnessActive = qtrue;
 }

@@ -11,6 +11,13 @@
 // The last texel of the data: thickness and a code, 0 for a stain, 1 + how
 // far a run has drained, -(1 + it) for a wall splat draining into its runs,
 // 0.5 for a stretch of a blob's trail.
+//
+// FX-42 (r_wetness), the same projection into the wetness mask instead:
+// WETNESS_MASK, a stain: x how wet it leaves the surface (its shape, and a
+// damp halo a little past it, times the sixth texel of its row), y how much
+// of that is blood thick and wet enough to shade its own sheen
+// (fluid_stain_fp).  WATER_PATCH, a wet patch of a water splash: a disc with
+// a ragged edge, x its wetness.
 
 uniform sampler2D u_Mask;
 
@@ -20,9 +27,33 @@ flat in vec4 var_V;        // v half extent, uv offset v
 flat in vec4 var_Normal;   // normal, wetness
 flat in vec4 var_Tex;      // uv scale, thickness, run drain
 flat in vec2 var_Len2;     // squared lengths of u and v
+#if defined(WETNESS_MASK)
+flat in float var_Surf;    // how wet it leaves the surface
+#endif
 
 out vec4 out_Color;
 
+#if defined(WATER_PATCH)
+void main()
+{
+	vec2 uv = (gl_FragCoord.xy - u_Rect.xy) / u_Rect.zw;
+	vec3 P = u_ViewOrigin + ViewRay(uv) * SceneZ(uv);
+	vec3 dp = P - var_Center.xyz;
+	float h = dot(dp, var_Normal.xyz);
+	if (abs(h) > 3.0)
+		discard;
+	// a ragged splash: the edge wobbles, a few drops thrown past it
+	float r = length(dp - var_Normal.xyz * h) / var_Center.w;
+	vec3 q = P * 0.11 + var_Tex.x * 0.37;
+	r *= 0.85 + 0.22 * Noise3(q) + 0.08 * Noise3(q * 3.1);
+	float m = 1.0 - smoothstep(0.55, 1.0, r);
+	float drops = smoothstep(0.55, 0.8, Noise3(P * 0.45 + var_Tex.x)) * (1.0 - smoothstep(1.0, 1.35, r));
+	m = max(m, drops * 0.8);
+	if (m < 0.004)
+		discard;
+	out_Color = vec4(m * var_Normal.w, 0.0, 0.0, 0.0);
+}
+#else
 void main()
 {
 	vec2 uv = (gl_FragCoord.xy - u_Rect.xy) / u_Rect.zw;
@@ -40,8 +71,14 @@ void main()
 		discard;
 	float s = dot(dp, d1.xyz) / var_Len2.x;
 	float t = dot(dp, d2.xyz) / var_Len2.y;
+#if defined(WETNESS_MASK)
+	// the damp halo: out to the grown quad
+	if (abs(s) > 1.2 || abs(t) > 1.2)
+		discard;
+#else
 	if (abs(s) > 1.0 || abs(t) > 1.0)
 		discard;
+#endif
 	// FX-27: a stretch of a trail (code 0.5) is a band round at both ends:
 	// the shape's ends at the band's, its middle row stretched between them,
 	// swelling and narrowing along it like the drops it is made of (by the
@@ -58,6 +95,22 @@ void main()
 		t = sign(y) * max(abs(y) - h, 0.0) / hu;
 	}
 	vec2 st = vec2(d1.w, d2.w) + vec2(s, t) * d4.xy;
+#if defined(WETNESS_MASK)
+	// the shape, and around it the same shape blurred and a fifth larger
+	vec2 sth = vec2(d1.w, d2.w) + vec2(s, t) / 1.2 * d4.xy;
+	vec2 bh = min(sth, 1.0 - sth);
+	float halo = min(bh.x, bh.y) > 0.0 ? textureLod(u_Mask, sth, 3.0).a * smoothstep(0.0, 0.08, min(bh.x, bh.y)) : 0.0;
+	float m = 0.0;
+	if (st.x >= 0.0 && st.y >= 0.0 && st.x <= 1.0 && st.y <= 1.0 && abs(s) <= 1.0 && abs(t) <= 1.0)
+	{
+		vec2 border = min(st, 1.0 - st);
+		m = texture(u_Mask, st).a * smoothstep(0.0, 0.04, min(border.x, border.y));
+	}
+	float cover = max(smoothstep(0.0, 0.25, m), 0.6 * smoothstep(0.04, 0.45, halo));
+	if (cover < 0.004)
+		discard;
+	float dome = m > 0.0 ? texture(u_Mask, st, 3.0).a : 0.0;
+#else
 	if (st.x < 0.0 || st.y < 0.0 || st.x > 1.0 || st.y > 1.0)
 		discard;
 
@@ -69,6 +122,7 @@ void main()
 	if (m < 0.01)
 		discard;
 	float dome = texture(u_Mask, st, 3.0).a;
+#endif
 	float thick = m * (0.4 + 0.6 * dome * dome) * d4.z;
 	// a run drains from the top down: the film left above the front thins
 	// to a residue that stays a stain (and dries dark), the lower part (and
@@ -87,5 +141,12 @@ void main()
 		float y = clamp(0.5 + 0.5 * dot(dp, down) * inversesqrt(max(var_Len2.x, 1e-4)), 0.0, 1.0);
 		thick *= mix(0.45, 1.0, smoothstep(front - 0.3, front + 0.05, y)) * (0.85 + 0.25 * y);
 	}
+#if defined(WETNESS_MASK)
+	// what drained off the top of a run is left damp, not soaked
+	float left = m > 0.0 ? clamp(thick / max(m * (0.4 + 0.6 * dome * dome) * d4.z, 1e-4), 0.0, 1.0) : 1.0;
+	out_Color = vec4(cover * mix(0.6, 1.0, left) * var_Surf, d3.w * smoothstep(0.12, 0.5, thick), 0.0, 0.0);
+#else
 	out_Color = vec4(thick, thick * d3.w, thick * d0.w, 0.0);
+#endif
 }
+#endif

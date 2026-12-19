@@ -478,6 +478,7 @@ typedef struct shader_s {
 
     qboolean entityMergable;
     qboolean spriteMergable;  // sprites of different entities may share a draw (no per-entity stage input)
+    qboolean shadowDecal;     // the blob shadow under players (markShadow): the contact shadows keep it from darkening twice
 
     qboolean isSky;
     skyParms_t sky;
@@ -750,6 +751,11 @@ typedef enum {
     UNIFORM_AOMAP,
     UNIFORM_AOPARAMS,
 
+    UNIFORM_WETMAP,
+    UNIFORM_WETPARAMS,
+    UNIFORM_CONTACTSHADOWMAP,
+    UNIFORM_CONTACTSHADOWPARAMS,
+
     UNIFORM_SOFTDEPTHMAP,
     UNIFORM_SOFTPARAMS,
 
@@ -757,6 +763,10 @@ typedef enum {
     UNIFORM_DSHADOWINFO0,
     UNIFORM_DSHADOWINFO1,
     UNIFORM_DSHADOWINFO2,
+
+    UNIFORM_SSGIMAP,
+    UNIFORM_SSGIPARAMS,
+    UNIFORM_SSGIREPROJECT,
 
     UNIFORM_COUNT
 } uniform_t;
@@ -1466,6 +1476,7 @@ typedef struct {
     FBO_t* last2DFBO;
     qboolean colorMask[4];
     qboolean depthFill;
+    int prepassPart; /* depth prepass split for the contact shadows: 1 the world, 2 the models, 0 all */
     qboolean waterMask;      /* the depth fill in progress draws water surfaces only */
     qboolean waterMaskDrawn; /* and it found some */
     qboolean ssrFill;        /* the depth fill in progress is the material pass of the screen space reflections */
@@ -1864,7 +1875,7 @@ occlusion read the depth prepass.  Asking for either implies what it needs, so
 each works from a single switch and switching it off leaves nothing behind.
 */
 #define R_SUNLIGHT_MODE() (r_sunlightMode->integer ? r_sunlightMode->integer : (r_sunShadows->integer ? 1 : 0))
-#define R_DEPTH_PREPASS() (r_depthPrepass->integer || r_ssao->integer || r_sunShadows->integer || r_ssr->integer || r_ao->integer)
+#define R_DEPTH_PREPASS() (r_depthPrepass->integer || r_ssao->integer || r_sunShadows->integer || r_ssr->integer || r_ao->integer || r_contactShadows->integer)
 extern cvar_t* r_shadowFilter;
 extern cvar_t* r_shadowBlur;
 extern cvar_t* r_shadowMapSize;
@@ -2539,6 +2550,16 @@ void R_DlightVolumetricShutdown(void);
 void RB_DlightVolumetric(FBO_t* fbo, ivec4_t box);
 const char* R_DlightVolumetricFailure(void);
 
+/* lens flares and lens dirt (tr_lensflare.c) */
+extern cvar_t* r_lensFlare;
+extern cvar_t* r_lensFlareStrength;
+extern cvar_t* r_lensDirt;
+void R_LensFlareInit(void);
+void R_LensFlareShutdown(void);
+qboolean R_LensFlareWanted(void);
+const char* R_LensFlareFailure(void);
+void RB_LensFlare(FBO_t* fbo, ivec4_t box);
+
 /* edge chips: broken convex brush edges made at map load (tr_edgechip.c) */
 extern cvar_t* r_edgeChip;
 extern cvar_t* r_edgeChipDistance;
@@ -2575,6 +2596,17 @@ void RB_SoftSpritesMidScene(const drawSurf_t* blended, int numBlended);
 void RB_SoftSpritesEndView(void);
 float RB_SoftSpriteSize(const drawSurf_t* drawSurf, int entityNum, const shader_t* shader);
 void RB_SetSoftParams(shaderProgram_t* sp, const shaderStage_t* pStage);
+
+/* wet surfaces, FX-42 (tr_fluid.c) */
+#define WET_TMU 10 /* the main pass and the ssr material pass read the wetness mask here (13 is the dlight shadow atlas, a sampler2DShadow in lightall) */
+extern cvar_t* r_wetness;
+extern cvar_t* r_wetnessStrength;
+extern cvar_t* r_wetnessDebug;
+qboolean R_WetnessWanted(void);
+qboolean R_WetnessActive(void);
+void RB_WetnessBind(int unit);
+void RB_WetnessPass(FBO_t* viewFbo);
+void RB_WetnessEndView(void);
 
 /* shadows of the dynamic lights (tr_dlightshadow.c) */
 #define DSHADOW_TMU 13 /* the light pass reads the shadow atlas here */
@@ -2614,6 +2646,38 @@ void RB_AoBindResult(void);
 void RB_AoEndView(void);
 void RB_AoPass(FBO_t* viewFbo);
 void RB_AoDebug(FBO_t* fbo);
+
+/* screen space contact shadows (tr_contactshadow.c) */
+#define CS_TMU 11 /* the main pass reads the visibility here; bound again before each draw (13 is DSHADOW_TMU, a sampler2DShadow in lightall; 10 is FX-42's WET_TMU) */
+extern cvar_t* r_contactShadows;
+extern cvar_t* r_contactShadowStrength;
+void R_ContactShadowInit(void);
+void R_ContactShadowShutdown(void);
+void R_ContactShadowStartup(void);
+qboolean R_ContactShadowActive(void);
+qboolean R_ContactShadowSunLit(void);
+const char* R_ContactShadowFailure(void);
+void R_ContactShadowLight(vec3_t dir, float* weight, qboolean* sun);
+void RB_ContactShadowBindResult(void);
+void RB_ContactShadowEndView(void);
+void RB_ContactShadowPass(FBO_t* viewFbo);
+qboolean RB_ContactShadowSplitPrepass(FBO_t* viewFbo);
+void RB_ContactShadowCaptureWorldDepth(FBO_t* viewFbo);
+void RB_ContactShadowDebug(FBO_t* fbo);
+
+/* screen space indirect light (tr_ssgi.c) */
+#define SSGI_TMU 15 /* the main pass reads the indirect light here; bound again before each draw */
+extern cvar_t* r_ssgi;
+extern cvar_t* r_ssgiStrength;
+extern cvar_t* r_ssgiRadius;
+extern cvar_t* r_ssgiQuality;
+void R_SsgiInit(void);
+void R_SsgiShutdown(void);
+void R_SsgiStartup(void);
+qboolean R_SsgiSupported(void);
+const char* R_SsgiFailure(void);
+void RB_SsgiPost(FBO_t* fbo, ivec4_t box);
+void RB_SsgiSetParams(shaderProgram_t* sp, const shaderCommands_t* input, const shaderStage_t* pStage);
 
 /* temporal anti-aliasing (tr_taa.c) */
 extern cvar_t* r_taa;

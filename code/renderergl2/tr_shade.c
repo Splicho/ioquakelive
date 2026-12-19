@@ -677,6 +677,11 @@ static void ComputeFogColorMask(shaderStage_t* pStage, vec4_t fogColorMask) {
 }
 
 static void RB_SetAoParams(shaderProgram_t* sp, qboolean on);
+static void RB_SetWetParams(shaderProgram_t* sp, qboolean on);
+static void RB_SetContactShadowParams(shaderProgram_t* sp, qboolean on);
+static void RB_SetContactShadowParamsMode(shaderProgram_t* sp, qboolean on, qboolean decal);
+static qboolean RB_ContactShadowDecalReceiver(const shaderCommands_t* input);
+static qboolean RB_SunMaskView(void);
 
 static void ForwardDlight(void) {
     int l;
@@ -739,8 +744,15 @@ static void ForwardDlight(void) {
 
         GLSL_BindProgram(sp);
 
-        // a dynamic light is direct light: no ambient occlusion
+        // a dynamic light is direct light: no ambient occlusion, and its own
+        // direction, not the one the contact shadows were marched along
         RB_SetAoParams(sp, qfalse);
+        RB_SetContactShadowParams(sp, qfalse);
+        // FX-42: but its highlight is as sharp as the wet surface it lights
+        RB_SetWetParams(sp, R_WetnessActive() && tess.shader->sort <= SS_OPAQUE &&
+                                !(backEnd.currentEntity && (backEnd.currentEntity->e.renderfx & RF_DEPTHHACK)));
+        // and no indirect light either: the base pass added it
+        RB_SsgiSetParams(sp, NULL, NULL);
 
         // r_dlightShadows: its shadow, if it has one
         RB_DlightShadowUniforms(sp, dl);
@@ -910,6 +922,11 @@ static void ProjectPshadowVBOGLSL(void) {
                    Com_Clamp(0.0f, 1.0f, r_playerShadowStrength->value), 0.0f, 0.0f);
         GLSL_SetUniformVec4(sp, UNIFORM_EFFECTPARAMS, vector);
 
+        // where the contact shadows already darkened the surface, add only
+        // the darkness that is missing (r_contactShadows)
+        RB_SetContactShadowParamsMode(sp, R_ContactShadowActive() && !(backEnd.currentEntity && (backEnd.currentEntity->e.renderfx & RF_DEPTHHACK)) &&
+                                              RB_ContactShadowDecalReceiver(input), qtrue);
+
         GL_State(GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA | GLS_DEPTHFUNC_EQUAL);
         GLSL_SetUniformInt(sp, UNIFORM_ALPHATEST, 0);
 
@@ -1012,13 +1029,13 @@ static unsigned int RB_CalcShaderVertexAttribs(shaderCommands_t* input) {
 }
 
 /*
-Whether the ambient occlusion (tr_ao.c) darkens this stage: only light that
-is ambient, the lightmap and the light grid, on opaque surfaces of the main
-view.  Dynamic lights, the sun of r_sunlightMode 2 and anything added on top
+Whether the ambient occlusion (tr_ao.c) and the contact shadows
+(tr_contactshadow.c) darken this stage: only baked light, the lightmap and
+the light grid, on opaque surfaces of the main view.  Dynamic lights, the sun of r_sunlightMode 2 and anything added on top
 (glows, additive passes) keep their full strength.
 */
-static qboolean RB_AoStage(const shaderCommands_t* input, const shaderStage_t* pStage) {
-    if (!R_AoActive() || backEnd.depthFill || input->shader->sort > SS_OPAQUE || r_lightmap->integer)
+static qboolean RB_BakedLightStage(const shaderCommands_t* input, const shaderStage_t* pStage) {
+    if (backEnd.depthFill || input->shader->sort > SS_OPAQUE || r_lightmap->integer)
         return qfalse;
     // the view weapon is drawn squashed into the near depth range
     if (backEnd.currentEntity && (backEnd.currentEntity->e.renderfx & RF_DEPTHHACK))
@@ -1041,6 +1058,106 @@ static qboolean RB_AoStage(const shaderCommands_t* input, const shaderStage_t* p
     }
 }
 
+/*
+A lightall stage without light of its own whose colour is the light baked
+into the vertices (r_vertexLight collapses the lightmap into them): the
+contact shadows take their share of it.  The ambient occlusion keeps to
+RB_BakedLightStage, as it always has.
+*/
+static qboolean RB_VertexLitStage(const shaderCommands_t* input, const shaderStage_t* pStage) {
+    if (backEnd.depthFill || input->shader->sort > SS_OPAQUE || r_lightmap->integer)
+        return qfalse;
+    if (backEnd.currentEntity && (backEnd.currentEntity->e.renderfx & RF_DEPTHHACK))
+        return qfalse;
+    if (pStage->glslShaderGroup != tr.lightallShader || (pStage->glslShaderIndex & LIGHTDEF_LIGHTTYPE_MASK))
+        return qfalse;
+    if ((pStage->stateBits & GLS_DSTBLEND_BITS) == GLS_DSTBLEND_ONE)
+        return qfalse;
+    switch (pStage->rgbGen) {
+        case CGEN_LIGHTING_DIFFUSE:
+        case CGEN_EXACT_VERTEX:
+        case CGEN_VERTEX:
+        case CGEN_EXACT_VERTEX_LIT:
+        case CGEN_VERTEX_LIT:
+            return qtrue;
+        default:
+            return qfalse;
+    }
+}
+
+/*
+The contact shadows: the visibility the main pass multiplies the direct share
+of the light by.  y is the share of a light that is not split (generic, the
+fast path of lightall) taken as direct, as lightall splits a lightmap.
+*/
+static void RB_SetContactShadowParams(shaderProgram_t* sp, qboolean on) {
+    RB_SetContactShadowParamsMode(sp, on, qfalse);
+}
+
+/*
+decal: the stage is a shadow multiplied over what is already drawn (the
+blob shadow, r_playerShadows): it adds only the darkness the contact shadow
+has not already given, the darker of the two, not both.  What the main pass
+gave is mix(1, c, y) of the light; with r_ao the main pass took min(occlusion,
+c), so beyond the occlusion only min(ao, c) / ao: w 1 has the decal read the
+occlusion (2 with its multiple bounce), as the main pass did.
+*/
+static void RB_SetContactShadowParamsMode(shaderProgram_t* sp, qboolean on, qboolean decal) {
+    vec4_t params;
+
+    if (!r_contactShadows->integer)
+        return;
+    VectorSet4(params, 0.0f, 0.0f, 0.0f, 0.0f);
+    if (on) {
+        RB_ContactShadowBindResult();
+        params[0] = 1.0f;
+        params[1] = 0.75f;
+        params[2] = decal ? 1.0f : 0.0f;
+        if (decal && R_AoActive()) {
+            RB_AoBindResult();
+            params[3] = r_aoMultiBounce->integer ? 2.0f : 1.0f;
+        } else if (!decal) {
+            // lightall: marched toward the sun, they join its screen shadow mask
+            params[3] = R_ContactShadowSunLit() ? 1.0f : 0.0f;
+        }
+    }
+    GLSL_SetUniformVec4(sp, UNIFORM_CONTACTSHADOWPARAMS, params);
+}
+
+/*
+Whether lightall stages take the contact shadow into the sun's screen shadow
+mask in this view (r_sunShadows, r_sunlightMode 1, contact shadows marched
+toward the sun): min(mask, c) on the sun's share where the sun reaches, the
+direct share of the baked light where it does not; a shadow decal cannot tell
+the two apart (it does not read the mask), so it does not take anything back.
+*/
+static qboolean RB_SunMaskView(void) {
+    return R_SUNLIGHT_MODE() && (backEnd.viewParms.flags & VPF_USESUNLIGHT) && R_ContactShadowSunLit();
+}
+
+/*
+A shadow decal over this receiver (r_playerShadows: the receiver is the
+batch being drawn) may take back what the contact shadow gave: not over a
+lightall stage that took it through the sun mask, where taking back
+mix(1, c, y) would brighten the surface.  There the decal darkens as without
+contact shadows: never lighter than with them off, at worst both shadows.
+*/
+static qboolean RB_ContactShadowDecalReceiver(const shaderCommands_t* input) {
+    int stage;
+
+    if (!RB_SunMaskView())
+        return qtrue;
+    for (stage = 0; stage < MAX_SHADER_STAGES; stage++) {
+        const shaderStage_t* pStage = input->xstages[stage];
+
+        if (!pStage)
+            break;
+        if (pStage->glslShaderGroup == tr.lightallShader && (pStage->glslShaderIndex & LIGHTDEF_LIGHTTYPE_MASK))
+            return qfalse;
+    }
+    return qtrue;
+}
+
 static void RB_SetAoParams(shaderProgram_t* sp, qboolean on) {
     vec4_t params;
 
@@ -1054,6 +1171,34 @@ static void RB_SetAoParams(shaderProgram_t* sp, qboolean on) {
         params[2] = r_aoMultiBounce->integer ? 1.0f : 0.0f;
     }
     GLSL_SetUniformVec4(sp, UNIFORM_AOPARAMS, params);
+}
+
+/*
+FX-42: whether the wetness mask (r_wetness, tr_fluid.c) applies to this
+stage: lightall's lit stages of opaque surfaces in the main view, the mask
+being made from the prepass depth of what is opaque.  The view weapon is
+never wet.
+*/
+static qboolean RB_WetStage(const shaderCommands_t* input, const shaderStage_t* pStage) {
+    if (!R_WetnessActive() || backEnd.depthFill || input->shader->sort > SS_OPAQUE)
+        return qfalse;
+    if (backEnd.currentEntity && (backEnd.currentEntity->e.renderfx & RF_DEPTHHACK))
+        return qfalse;
+    return pStage->glslShaderGroup == tr.lightallShader && (pStage->glslShaderIndex & LIGHTDEF_LIGHTTYPE_MASK) != 0;
+}
+
+static void RB_SetWetParams(shaderProgram_t* sp, qboolean on) {
+    vec4_t params;
+
+    if (!r_wetness->integer)
+        return;
+    VectorSet4(params, 0.0f, 0.0f, 0.0f, 0.0f);
+    if (on) {
+        RB_WetnessBind(WET_TMU);
+        params[0] = 1.0f;
+        params[1] = Com_Clamp(0.0f, 2.0f, r_wetnessStrength->value);
+    }
+    GLSL_SetUniformVec4(sp, UNIFORM_WETPARAMS, params);
 }
 
 static void RB_IterateStagesGeneric(shaderCommands_t* input) {
@@ -1166,8 +1311,25 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
 
         GLSL_BindProgram(sp);
 
-        if (!backEnd.depthFill)
-            RB_SetAoParams(sp, RB_AoStage(input, pStage));
+        if (!backEnd.depthFill) {
+            qboolean baked = RB_BakedLightStage(input, pStage);
+
+            RB_SetAoParams(sp, baked && R_AoActive());
+            if (input->shader->shadowDecal)
+                // the blob does not know what it lies on: with the sun mask
+                // running, the floor is most likely a lightall stage that took
+                // the contact shadow into it (RB_ContactShadowDecalReceiver)
+                RB_SetContactShadowParamsMode(sp, R_ContactShadowActive() && !RB_SunMaskView(), qtrue);
+            else
+                RB_SetContactShadowParams(sp, (baked || RB_VertexLitStage(input, pStage)) && R_ContactShadowActive());
+            if (pStage->glslShaderGroup == tr.lightallShader)
+                RB_SetWetParams(sp, RB_WetStage(input, pStage));
+            RB_SsgiSetParams(sp, input, pStage);
+        } else if (backEnd.ssrFill) {
+            // the material pass reads the same mask: the reflection is as sharp
+            // as lightall makes the surface
+            RB_SetWetParams(sp, R_WetnessActive());
+        }
         RB_SetSoftParams(sp, pStage);
 
         GLSL_SetUniformMat4(sp, UNIFORM_MODELVIEWPROJECTIONMATRIX, glState.modelviewProjection);

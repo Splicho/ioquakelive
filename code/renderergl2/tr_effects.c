@@ -201,6 +201,37 @@ void R_EffectsStatus_f(void) {
         }
     }
 
+    if (!EF_Latched("contactshadows", r_contactShadows) && EF_Wanted("contactshadows", r_contactShadows)) {
+        vec3_t dir;
+        float weight;
+        qboolean sunLit;
+
+        R_ContactShadowLight(dir, &weight, &sunLit);
+        if ((why = R_ContactShadowFailure()) != NULL) {
+            EF_Line("contactshadows", EF_FAIL, "r_contactShadows", r_contactShadows->string, "%s", why);
+        } else if (!tr.renderFbo) {
+            EF_Line("contactshadows", EF_FAIL, "r_contactShadows", r_contactShadows->string, "no render target (needs framebuffer objects)");
+        } else if (r_contactShadowStrength->value <= 0.0f) {
+            EF_Line("contactshadows", EF_OFF, "r_contactShadows", r_contactShadows->string, "r_contactShadowStrength is 0");
+        } else {
+            EF_Line("contactshadows", EF_ON, "r_contactShadows", r_contactShadows->string, "toward the %s (%.2f %.2f %.2f), weight %.2f",
+                    sunLit ? "sun" : "light grid", dir[0], dir[1], dir[2], weight);
+        }
+    }
+
+    if (!EF_Latched("ssgi", r_ssgi) && EF_Wanted("ssgi", r_ssgi)) {
+        if ((why = R_SsgiFailure()) != NULL) {
+            EF_Line("ssgi", EF_FAIL, "r_ssgi", r_ssgi->string, "%s", why);
+        } else if (!scene) {
+            EF_Line("ssgi", EF_FAIL, "r_ssgi", r_ssgi->string, "no scene post process (r_postProcess 0 or no framebuffer objects)");
+        } else if (r_ssgiStrength->value <= 0.0f) {
+            EF_Line("ssgi", EF_OFF, "r_ssgi", r_ssgi->string, "r_ssgiStrength is 0: no pass runs");
+        } else {
+            EF_Line("ssgi", EF_ON, "r_ssgi", r_ssgi->string, "quality %d, radius %d, strength %.2f%s", r_ssgiQuality->integer,
+                    r_ssgiRadius->integer, r_ssgiStrength->value, r_ssgi->integer == 2 ? " (demos only)" : "");
+        }
+    }
+
     if (!EF_Latched("ssao", r_ssao)) {
         if (!r_ssao->integer) {
             EF_Line("ssao", EF_OFF, "r_ssao", r_ssao->string, "off");
@@ -388,6 +419,20 @@ void R_EffectsStatus_f(void) {
     } else {
         EF_Line("lut", EF_ON, "r_filmLut", r_filmLut->string, "%s, strength %.2f%s", lutFile, r_filmLutStrength->value,
                 r_filmLutPerMap->integer ? ", per map" : "");
+    }
+
+    /* the lens */
+    if (!r_lensFlare->integer && r_lensDirt->value <= 0.0f) {
+        EF_Line("lensflare", EF_OFF, "r_lensFlare", r_lensFlare->string, "off, and r_lensDirt is 0");
+    } else if ((why = R_LensFlareFailure()) != NULL) {
+        EF_Line("lensflare", EF_FAIL, "r_lensFlare", r_lensFlare->string, "%s", why);
+    } else if (!scene) {
+        EF_Line("lensflare", EF_FAIL, "r_lensFlare", r_lensFlare->string, "no scene post process (set it, then vid_restart)");
+    } else if (r_lensFlare->integer && !R_EffectActive(r_lensFlare)) {
+        EF_Line("lensflare", EF_NA, "r_lensFlare", r_lensFlare->string, "demos only (flares and dirt), no demo playing");
+    } else {
+        EF_Line("lensflare", EF_ON, "r_lensFlare", r_lensFlare->string, "%s, dirt %.2f", r_lensFlare->integer ? va("flares, strength %.2f", r_lensFlareStrength->value) : "no flares",
+                r_lensDirt->value);
     }
 
     ri.Printf(PRINT_ALL, "effects: %d on, %d off, %d FAIL, %d n/a\n", efCounts[EF_ON], efCounts[EF_OFF], efCounts[EF_FAIL], efCounts[EF_NA]);

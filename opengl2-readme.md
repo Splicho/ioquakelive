@@ -144,6 +144,75 @@ Cvars for simple rendering features:
 *  `r_aoProfile`                    - Print the GPU time of the occlusion
                                    every N frames.
 
+*  `r_contactShadows`               - Screen-space contact shadows toward the
+                                   sun (when the map has one and the viewer
+                                   stands in it) or the light grid's main
+                                   direction at the viewer: players look
+                                   grounded on floors and stairs. Only the
+                                   direct share of the light is darkened;
+                                   with r_ao, r_sunShadows, r_playerShadows
+                                   and the blob shadow the darker one wins
+                                   (with the sun's shadow mask a player
+                                   shadow may add to it, never lighten).
+                                   Fullbright skins get none. Only what the
+                                   viewer sees can cast. Needs a restart.
+                                     0 - Off. (default)
+                                     1 - Always.
+                                     2 - Only while a demo plays.
+
+*  `r_contactShadowStrength`        - Direct light a contact shadow takes
+                                   away, 0 to 1; 0 skips the pass. (0.7)
+*  `r_contactShadowLength`          - March length in world units. (28)
+*  `r_contactShadowSteps`           - March steps, 4 to 32. (12)
+*  `r_contactShadowThickness`       - Assumed thickness of what is on
+                                   screen; larger haloes. (14)
+*  `r_contactShadowDistance`        - Fade-out distance. (1800)
+*  `r_contactShadowResolution`      - 1 full-resolution march (capture),
+                                   2 half resolution filtered up (game). (2)
+*  `r_contactShadowDebug`           - 1 shows the visibility alone, 2 also
+                                   prints the light used.
+*  `r_contactShadowProfile`         - Print the GPU time of the pass every
+                                   N frames.
+
+*  `r_ssgi`                         - Screen-space indirect light: one bounce
+                                   of the light on screen onto the surfaces
+                                   near it (lava on the walls beside it, an
+                                   explosion on the wall it hits, a lit
+                                   coloured wall on the floor). Gathered at
+                                   half resolution in the post process from
+                                   the lit frame and its depth, accumulated
+                                   over frames, and added by the next
+                                   frame's main pass to the diffuse light
+                                   only (never specular, sky, sprites or the
+                                   view weapon). What hides behind a nearer
+                                   surface gives nothing, so no light leaks
+                                   through walls; light from near the screen
+                                   edges fades in. What counts as a bright
+                                   emitter (fire, explosions, lava) is
+                                   judged on screen, with the tone mapper's
+                                   exposure (r_autoExposure included).
+                                   Needs the scene framebuffer (switched on
+                                   with it) and a restart.
+                                     0 - Off: no pass, no target. (default)
+                                     1 - On.
+                                     2 - Only while a demo plays.
+*  `r_ssgiStrength`                 - Strength of the indirect light, 0 to 4.
+                                   1 is one physical bounce, 2 reads in
+                                   play, 3 to 4 for captures. 0 skips the
+                                   passes. (2)
+*  `r_ssgiRadius`                   - How far the light reaches, in world
+                                   units, 32 to 512. (192)
+*  `r_ssgiQuality`                  - 0 game: gathered at a quarter of the
+                                   resolution (GPU time at 1440p: about
+                                   0.22 ms on an RTX 4070, 0.3 ms on an
+                                   Apple M5 Pro). 1 half resolution (0.7 /
+                                   1.1 ms). 2 half resolution, more samples,
+                                   for captures (1.1 / 1.8 ms). Higher is
+                                   sharper and less noisy, not brighter. (0)
+*  `r_ssgiDebug`                    - 1 shows the indirect light alone.
+*  `r_ssgiProfile`                  - Print the GPU time of the indirect light
+                                   every N frames.
+
 *  `r_softSprites`                  - Soft particles: explosions, impact
                                    flashes, particles and other blended
                                    camera facing sprites fade where they
@@ -175,7 +244,12 @@ Cvars for simple rendering features:
                                    map, at half resolution.  A light
                                    whose centre is hidden from the view
                                    fades out instead of glowing through
-                                   the wall.  The air is thicker with
+                                   the wall.  With r_dlightShadows, a
+                                   light that has a shadow cube glows
+                                   with real shafts instead: the air its
+                                   cube sees as shadowed stays dark (a
+                                   pillar, a player, a doorway's edges),
+                                   and it needs no such test.  The air is thicker with
                                    r_depthHaze and inside map fog.  Needs
                                    the scene framebuffer: if r_hdr is 0
                                    and no other effect made one when the
@@ -189,15 +263,55 @@ Cvars for simple rendering features:
                                    strongest in view first, 1 to 8.  Each
                                    one costs about the same. (4)
 *  `r_dlightVolumetricDebug`        - 1: the glow alone.  2: every light
-                                   through the shadow map march (the
-                                   hook for per-light shadow maps) with
-                                   no shadows and no occlusion test.
+                                   through the shadow map march with no
+                                   shadows and no occlusion test (it
+                                   must match 0 where the light is in
+                                   view).
                                    3: list the lights of the next frame.
 *  `r_dlightVolumetricProfile`      - Print the GPU time of the glow every
                                    N frames.
 *  `r_dlightVolumetricTest`         - N synthetic lights in front of the
                                    camera glow instead of the scene's
                                    (to measure the cost), 0 off.
+*  `r_lensFlare`                    - Lens flares: ghosts of the brightest
+                                   things on screen (a close explosion, the
+                                   sun) mirrored through the centre of the
+                                   view, with a slight colour split, a halo
+                                   ring and a soft glare, added before the
+                                   tone mapping.  Maps whose sky does not
+                                   draw the sun get the map's sun added
+                                   where the sky shows (not with
+                                   r_fastsky).  Needs the scene render
+                                   target, made at renderer start: set it,
+                                   then vid_restart.
+                                     0 - Off. (default)
+                                     1 - Always.
+                                     2 - Only while a demo is playing (the
+                                         lens dirt too).
+*  `r_lensFlareStrength`            - Brightness of the ghosts, halo and
+                                   glare, 0 to 4. (1)
+*  `r_lensFlareThreshold`           - How bright a pixel must be, after the
+                                   exposure (the tone mapping's own,
+                                   auto exposure included), to make flares
+                                   and light the dirt; 1 is white on
+                                   screen.  0 is automatic: 0.9 without
+                                   r_hdr, 0.7 with r_hdr and r_toneMap
+                                   (blast cores near the tone curve's
+                                   white, skies below), 1.5 with r_hdr
+                                   alone, so a sky the exposure pushes
+                                   just past white stays out. (0)
+*  `r_lensFlareSun`                 - Brightness of the map's sun as a flare
+                                   source, 0 to 4; 0 uses only what is on
+                                   screen. (1)
+*  `r_lensDirt`                     - Lens dirt strength, 0 to 4: dust and
+                                   smudges on the lens (made in code at
+                                   load) that light up around bright things
+                                   on screen.  Works without r_lensFlare;
+                                   needs a vid_restart like it. (0, off)
+*  `r_lensFlareDebug`               - Cheat. 1: only the lens, over black.
+                                   2: the bright pass that feeds it.
+*  `r_lensFlareProfile`             - Print the GPU time of the lens passes
+                                   every N frames.
 
 Cvars for HDR and tonemapping:
 
