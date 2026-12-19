@@ -249,6 +249,16 @@ static void R_AddWorldSurface(msurface_t* surf, int dlightBits, int pshadowBits)
         pshadowBits = (pshadowBits != 0);
     }
 
+    // shadow maps keep the plain surfaces: chips of a few units do not show in them
+    if (surf->chipData && !(tr.viewParms.flags & (VPF_SHADOWMAP | VPF_DEPTHSHADOW)) && R_EdgeChipNear(surf)) {
+        // the chipped copy (r_edgeChip) takes the light bits worked out above
+        ((srfEdgeChip_t*)surf->chipData)->dlightBits = ((srfBspSurface_t*)surf->data)->dlightBits;
+        ((srfEdgeChip_t*)surf->chipData)->pshadowBits = ((srfBspSurface_t*)surf->data)->pshadowBits;
+        R_AddDrawSurf(surf->chipData, surf->shader, surf->fogIndex, dlightBits, pshadowBits, surf->cubemapIndex);
+        R_EdgeChipDrawn(surf);
+        return;
+    }
+
     R_AddDrawSurf(surf->data, surf->shader, surf->fogIndex, dlightBits, pshadowBits, surf->cubemapIndex);
 }
 
@@ -483,8 +493,14 @@ qboolean R_inPVS(const vec3_t p1, const vec3_t p2) {
     byte* vis;
 
     leaf = R_PointInLeaf(p1);
+    if (leaf->cluster < 0) {
+        return qfalse;
+    }
     vis = ri.CM_ClusterPVS(leaf->cluster);
     leaf = R_PointInLeaf(p2);
+    if (leaf->cluster < 0) {
+        return qfalse;
+    }
 
     if (!(vis[leaf->cluster >> 3] & (1 << (leaf->cluster & 7)))) {
         return qfalse;
@@ -644,6 +660,7 @@ void R_AddWorldSurfaces(void) {
 
         tr.refdef.dlightMask = 0;
 
+        R_EdgeChipBeginView();
         for (i = 0; i < tr.world->numWorldSurfaces; i++) {
             if (tr.world->surfacesViewCount[i] != tr.viewCount)
                 continue;
@@ -651,6 +668,8 @@ void R_AddWorldSurfaces(void) {
             R_AddWorldSurface(tr.world->surfaces + i, tr.world->surfacesDlightBits[i], tr.world->surfacesPshadowBits[i]);
             tr.refdef.dlightMask |= tr.world->surfacesDlightBits[i];
         }
+        // the chamfers of chipped edges whose other face is culled or plain (r_edgeChip)
+        R_EdgeChipEndView();
 
         tr.refdef.dlightMask = ~tr.refdef.dlightMask;
     }

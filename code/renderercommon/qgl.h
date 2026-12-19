@@ -245,8 +245,10 @@ extern void(APIENTRYP qglUnlockArraysEXT)(void);
 #define GL_HALF_FLOAT_ARB 0x140B
 #endif
 
-#define QGL_3_0_PROCS \
-    GLE(const GLubyte*, GetStringi, GLenum name, GLuint index)
+#define QGL_3_0_PROCS                                                                                     \
+    GLE(const GLubyte*, GetStringi, GLenum name, GLuint index)                                            \
+    GLE(void*, MapBufferRange, GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access) \
+    GLE(GLboolean, UnmapBuffer, GLenum target)
 
 #define QGL_ARB_sync_PROCS                                                             \
     GLE(GLsync, FenceSync, GLenum condition, GLbitfield flags)                         \

@@ -284,6 +284,13 @@ extern cvar_t* cl_smoothClock;
 extern cvar_t* cl_freezeDemo;
 
 void CL_DemoSeekApply(void);
+qboolean CL_DemoFastSeeking(void);
+qboolean CL_DemoPrewarmSimulating(void);
+qboolean CL_DemoSeekFrame(void);
+void CL_DemoDrawSeekFrame(void);
+qboolean CL_DemoReadMessages(qboolean seekStep);
+int CL_DemoResetDroppedCommands(void);
+void CL_DemoNoteCommand(const char *cmd);
 void CL_DemoGamestate(void);
 void CL_DemoSnapshotRead(void);
 int CL_DemoSuspend(void);
@@ -325,7 +332,12 @@ extern cvar_t* j_up_axis;
 extern cvar_t* cl_timedemo;
 extern cvar_t* cl_videoFrameRate;
 extern cvar_t* cl_videoCrf;
+extern cvar_t* cl_aviPipeFormat;
+extern cvar_t* cl_aviPipeYUV;
 extern cvar_t* cl_aviMotionJpeg;
+extern cvar_t* cl_aviMotionBlur;
+extern cvar_t* cl_aviShutter;
+extern cvar_t* cl_aviShutterWindow;
 
 extern cvar_t* cl_activeAction;
 
@@ -528,10 +540,13 @@ void CL_Netchan_Transmit(netchan_t* chan, msg_t* msg);
 qboolean CL_Netchan_Process(netchan_t* chan, msg_t* msg);
 
 void CL_TakeVideoFrame(void);
+float CL_TakeVideoSubFrame(void);
+float CL_VideoStepFraction(void);
 void CL_WriteAVIVideoFrame(const byte* imageBuffer, int size);
 void CL_WriteAVIAudioFrame(const byte* pcmBuffer, int size);
 qboolean CL_CloseAVI(void);
 qboolean CL_VideoRecording(void);
+qboolean CL_VideoCapturing(void);
 void CL_VideoInit(void);
 qboolean CL_DemoWindowOpen(void);
 void CL_DemoWindow_f(void);

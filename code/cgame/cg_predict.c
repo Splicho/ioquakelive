@@ -89,12 +89,18 @@ static void CG_ClipMoveToEntities(const vec3_t start, const vec3_t mins, const v
     vec3_t bmins, bmaxs;
     vec3_t origin, angles;
     centity_t* cent;
+    // a box (player, corpse) is a CONTENTS_BODY brush: a box trace whose mask
+    // has no CONTENTS_BODY can never hit it (the capsule path ignores contents)
+    qboolean bmodelsOnly = (qboolean)(!capsule && !(mask & CONTENTS_BODY));
 
     for (i = 0; i < cg_numSolidEntities; i++) {
         cent = cg_solidEntities[i];
         ent = &cent->currentState;
 
         if (ent->number == skipNumber) {
+            continue;
+        }
+        if (bmodelsOnly && ent->solid != SOLID_BMODEL) {
             continue;
         }
 
@@ -476,6 +482,7 @@ static void CG_CheckAutoFire(void) {
             CG_MissileHitWall(cg.predictedPlayerState.weapon,
                               cg.predictedPlayerEntity.currentState.clientNum,
                               trace.endpos, trace.plane.normal, IMPACTSOUND_DEFAULT);
+            CG_ShockwaveImpact(WP_RAILGUN, trace.endpos, trace.plane.normal);
         }
 
         cg.lastAutoFireTime = cg.time;

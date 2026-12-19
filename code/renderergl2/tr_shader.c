@@ -2057,6 +2057,11 @@ static void FixRenderCommandList(int newShader) {
                     curCmd = (const void*)(vf_cmd + 1);
                     break;
                 }
+                case RC_VIDEOACCUM: {
+                    const videoAccumCommand_t* va_cmd = (const videoAccumCommand_t*)curCmd;
+                    curCmd = (const void*)(va_cmd + 1);
+                    break;
+                }
                 case RC_COLORMASK: {
                     const colorMaskCommand_t* cm_cmd = (const colorMaskCommand_t*)curCmd;
                     curCmd = (const void*)(cm_cmd + 1);
@@ -2075,6 +2080,11 @@ static void FixRenderCommandList(int newShader) {
                 case RC_POSTPROCESS: {
                     const postProcessCommand_t* pp_cmd = (const postProcessCommand_t*)curCmd;
                     curCmd = (const void*)(pp_cmd + 1);
+                    break;
+                }
+                case RC_SMOKE_SIMULATE: {
+                    const smokeSimulateCommand_t* ss_cmd = (const smokeSimulateCommand_t*)curCmd;
+                    curCmd = (const void*)(ss_cmd + 1);
                     break;
                 }
                 case RC_EXPORT_CUBEMAPS: {
@@ -2359,8 +2369,64 @@ static void InitShader(const char* name, int lightmapIndex) {
     InitShaderEx(name, lightmapIndex, lightmapIndex);
 }
 
+/*
+====================
+ShaderSpriteMergable
+
+True when nothing a stage draws depends on the entity it is drawn for (its
+colour, lighting, texture offset, portal distance): then the sprites of
+different entities that share this shader and their shaderTime can go out in
+one draw (RB_RenderDrawSurfList), as each sprite carries its colour in its
+vertices.  The rail spiral of cg_railStyle 2 is hundreds of such sprites.
+====================
+*/
+static qboolean ShaderSpriteMergable(void) {
+    int i, b, m;
+
+    for (i = 0; i < shader.numDeforms; i++) {
+        if (shader.deforms[i].deformation == DEFORM_PROJECTION_SHADOW) {
+            return qfalse;
+        }
+    }
+    for (i = 0; i < MAX_SHADER_STAGES; i++) {
+        const shaderStage_t* pStage = &stages[i];
+
+        if (!pStage->active) {
+            continue;
+        }
+        if (pStage->glslShaderGroup == tr.lightallShader) {
+            return qfalse;
+        }
+        switch (pStage->rgbGen) {
+            case CGEN_ENTITY:
+            case CGEN_ONE_MINUS_ENTITY:
+            case CGEN_LIGHTING_DIFFUSE:
+                return qfalse;
+            default:
+                break;
+        }
+        switch (pStage->alphaGen) {
+            case AGEN_ENTITY:
+            case AGEN_ONE_MINUS_ENTITY:
+            case AGEN_LIGHTING_SPECULAR:
+            case AGEN_PORTAL:
+                return qfalse;
+            default:
+                break;
+        }
+        for (b = 0; b < NUM_TEXTURE_BUNDLES; b++) {
+            for (m = 0; m < pStage->bundle[b].numTexMods; m++) {
+                if (pStage->bundle[b].texMods[m].type == TMOD_ENTITY_TRANSLATE) {
+                    return qfalse;
+                }
+            }
+        }
+    }
+    return qtrue;
+}
+
 static shader_t* FinishShader(void) {
-    int stage;
+    int stage, i;
     qboolean hasLightmapStage;
     qboolean vertexLightmap;
 
@@ -2476,9 +2542,19 @@ static shader_t* FinishShader(void) {
     if (stage == 0 && !shader.isSky)
         shader.sort = SS_FOG;
 
+    // soft sprites (tr_softsprites.c): blended, writing no depth, no decal
+    shader.softSprite = stage > 0 && shader.sort >= SS_BLEND0 && !shader.polygonOffset && !shader.isSky && !shader.isPortal;
+    for (i = 0; i < stage && shader.softSprite; i++) {
+        if (stages[i].stateBits & GLS_DEPTHMASK_TRUE)
+            shader.softSprite = qfalse;
+    }
+
     ComputeStageIteratorFunc();
 
     ComputeVertexAttribs();
+
+    shader.spriteMergable = ShaderSpriteMergable();
+    shader.shadowDecal = !Q_stricmp(shader.name, "markShadow");
 
     return GeneratePermanentShader();
 }

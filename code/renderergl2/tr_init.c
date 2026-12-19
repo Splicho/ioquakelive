@@ -42,6 +42,7 @@ cvar_t* r_flareCoeff;
 cvar_t* r_railWidth;
 cvar_t* r_railCoreWidth;
 cvar_t* r_railSegmentLength;
+cvar_t* r_mergeSprites;
 
 cvar_t* r_verbose;
 cvar_t* r_ignore;
@@ -129,6 +130,7 @@ cvar_t* r_deluxeMapping;
 cvar_t* r_parallaxMapping;
 cvar_t* r_parallaxMapOffset;
 cvar_t* r_parallaxMapShadows;
+cvar_t* r_parallaxGrazing;
 cvar_t* r_cubeMapping;
 cvar_t* r_cubemapSize;
 cvar_t* r_deluxeSpecular;
@@ -191,6 +193,7 @@ cvar_t* r_showsky;
 cvar_t* r_shownormals;
 cvar_t* r_finish;
 cvar_t* r_maxQueuedFrames;
+cvar_t* r_videoReadbackBuffers;
 cvar_t* r_clear;
 cvar_t* r_swapInterval;
 cvar_t* r_textureMode;
@@ -232,6 +235,7 @@ cvar_t* r_showImages;
 cvar_t* r_ambientScale;
 cvar_t* r_directedScale;
 cvar_t* r_debugLight;
+cvar_t* r_dlightModelMax;
 cvar_t* r_debugSort;
 cvar_t* r_printShaders;
 cvar_t* r_saveFontData;
@@ -843,18 +847,198 @@ void R_ExportCubemaps_f(void) {
     R_ExportCubemaps();
 }
 
-const void* RB_TakeVideoFrameCmd(const void* data) {
-    const videoFrameCommand_t* cmd;
+/*
+Video readback. A frame for an encoder (RE_CaptureVideoFrame) is read with
+glReadPixels, either straight into the client's buffer (synchronous: the CPU
+waits for the GPU to finish the frame) or, with r_videoReadbackBuffers 2 or
+more, into a ring of pixel pack buffers that is mapped and handed to the
+client r_videoReadbackBuffers - 1 frames later, when the GPU is long done.
+Frames keep their order; RE_FlushVideoFrames hands over the ones in flight.
+
+Layouts: VIDEOFRAME_BGR are the AVI rows TakeVideoFrame always wrote (desktop
+GL packs BGR itself). VIDEOFRAME_I420 is made on the GPU from the colour
+corrected frame (RB_VideoYuvConvert, half the bytes to read back and no
+colour conversion left for the encoder), or on the CPU from BGR rows when the
+frame is not in screenScratchFbo; both use the integer arithmetic of ffmpeg's
+swscale, so the encoder gets the bytes the old BGR path made it compute.
+*/
+#define MAX_VIDEO_READBACK 4
+
+typedef struct {
+    GLuint pbo;
+    int pboSize;
+    int width, height;
+    int format;          /* the layout the client asked for */
+    qboolean yuv;        /* holds I420 made on the GPU; else BGR rows */
+    qboolean gamma;      /* the BGR rows still need R_GammaCorrect */
+    byte* captureBuffer; /* the client's buffers for this frame */
+    byte* encodeBuffer;
+} videoReadback_t;
+
+static videoReadback_t videoRing[MAX_VIDEO_READBACK];
+static int videoRingHead, videoRingCount;
+static qboolean videoDelivering;
+
+static int R_VideoBgrStride(int width) {
+    return PAD(width * 3, AVI_LINE_PADDING);
+}
+
+static int R_VideoI420Size(int width, int height) {
+    return width * height + 2 * (width / 2) * (height / 2);
+}
+
+/* bottom-up BGR rows to top-down I420, as RB_VideoYuvConvert does on the GPU */
+static void R_VideoBgrToI420(const byte* bgr, int stride, int width, int height, byte* out) {
+    byte* yPlane = out;
+    byte* uPlane = out + width * height;
+    byte* vPlane = uPlane + (width / 2) * (height / 2);
+    int x, y;
+
+    for (y = 0; y < height; y++) {
+        const byte* in = bgr + (height - 1 - y) * stride;
+        byte* o = yPlane + y * width;
+
+        for (x = 0; x < width; x++, in += 3) {
+            o[x] = (byte)(((VIDEO_KY_R * in[2] + VIDEO_KY_G * in[1] + VIDEO_KY_B * in[0]) >> 15) + 16);
+        }
+    }
+    for (y = 0; y < height / 2; y++) {
+        const byte* r0 = bgr + (height - 1 - 2 * y) * stride;
+        const byte* r1 = bgr + (height - 2 - 2 * y) * stride;
+        byte* u = uPlane + y * (width / 2);
+        byte* v = vPlane + y * (width / 2);
+
+        for (x = 0; x < width / 2; x++, r0 += 6, r1 += 6) {
+            int b = (r0[0] + r0[3] + r1[0] + r1[3]) >> 2;
+            int g = (r0[1] + r0[4] + r1[1] + r1[4]) >> 2;
+            int r = (r0[2] + r0[5] + r1[2] + r1[5]) >> 2;
+
+            u[x] = (byte)((VIDEO_KU_R * r + VIDEO_KU_G * g + VIDEO_KU_B * b + (128 << 15)) >> 15);
+            v[x] = (byte)((VIDEO_KV_R * r + VIDEO_KV_G * g + VIDEO_KV_B * b + (128 << 15)) >> 15);
+        }
+    }
+}
+
+/* hand one frame read back into data (client memory or a mapped pixel buffer) to the client */
+static void RB_VideoDeliver(const videoReadback_t* f, byte* data) {
+    int stride = R_VideoBgrStride(f->width);
+    int bgrSize = stride * f->height;
+    int pad = stride - f->width * 3;
+
+    if (f->yuv) {
+        ri.CL_WriteAVIVideoFrame(data, R_VideoI420Size(f->width, f->height));
+        return;
+    }
+    if (f->gamma || (pad && f->format == VIDEOFRAME_BGR)) {
+        byte* buf = f->format == VIDEOFRAME_BGR ? f->encodeBuffer : f->captureBuffer;
+        int y;
+
+        if (data != buf) {
+            Com_Memcpy(buf, data, bgrSize);
+            data = buf;
+        }
+        if (f->gamma) {
+            R_GammaCorrect(data, bgrSize);
+        }
+        /* the gamma table must not touch the row padding */
+        for (y = 0; pad && f->format == VIDEOFRAME_BGR && y < f->height; y++) {
+            Com_Memset(data + y * stride + f->width * 3, 0, pad);
+        }
+    }
+    if (f->format == VIDEOFRAME_BGR) {
+        ri.CL_WriteAVIVideoFrame(data, bgrSize);
+        return;
+    }
+    R_VideoBgrToI420(data, stride, f->width, f->height, f->encodeBuffer);
+    ri.CL_WriteAVIVideoFrame(f->encodeBuffer, R_VideoI420Size(f->width, f->height));
+}
+
+static int RB_VideoFrameBytes(const videoReadback_t* f) {
+    return f->yuv ? R_VideoI420Size(f->width, f->height) : R_VideoBgrStride(f->width) * f->height;
+}
+
+/* map the oldest frame of the ring (waits for the GPU if it is not done yet) and hand it over */
+static void RB_VideoDeliverOldest(void) {
+    videoReadback_t* f = &videoRing[videoRingHead];
+    byte* data;
+
+    qglBindBuffer(GL_PIXEL_PACK_BUFFER, f->pbo);
+    data = qglMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, RB_VideoFrameBytes(f), GL_MAP_READ_BIT);
+    if (data) {
+        videoDelivering = qtrue;
+        RB_VideoDeliver(f, data);
+        videoDelivering = qfalse;
+        qglUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+    } else {
+        ri.Printf(PRINT_WARNING, "video capture: could not map a readback buffer, frame lost\n");
+    }
+    qglBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    videoRingHead = (videoRingHead + 1) % MAX_VIDEO_READBACK;
+    videoRingCount--;
+}
+
+static void RB_VideoDeliverAll(void) {
+    if (videoDelivering) {
+        return;
+    }
+    while (videoRingCount > 0) {
+        RB_VideoDeliverOldest();
+    }
+}
+
+/* the ring slot for the next frame, with a pixel buffer of at least size bytes; NULL without pixel buffers */
+static videoReadback_t* RB_VideoRingSlot(int size) {
+    videoReadback_t* f;
+
+    if (!qglMapBufferRange || !qglUnmapBuffer || qglesMajorVersion >= 1) {
+        return NULL;
+    }
+    if (videoRingCount == MAX_VIDEO_READBACK) {
+        RB_VideoDeliverOldest();
+    }
+    f = &videoRing[(videoRingHead + videoRingCount) % MAX_VIDEO_READBACK];
+    if (!f->pbo) {
+        qglGenBuffers(1, &f->pbo);
+        f->pboSize = 0;
+    }
+    if (f->pboSize < size) {
+        qglBindBuffer(GL_PIXEL_PACK_BUFFER, f->pbo);
+        qglBufferData(GL_PIXEL_PACK_BUFFER, size, NULL, GL_STREAM_READ);
+        qglBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        f->pboSize = size;
+    }
+    return f;
+}
+
+/* hands over the frames in flight and frees the pixel buffers */
+void R_VideoReadbackShutdown(void) {
+    int i;
+
+    RB_VideoDeliverAll();
+    for (i = 0; i < MAX_VIDEO_READBACK; i++) {
+        if (videoRing[i].pbo) {
+            qglDeleteBuffers(1, &videoRing[i].pbo);
+        }
+        Com_Memset(&videoRing[i], 0, sizeof(videoRing[i]));
+    }
+    videoRingHead = videoRingCount = 0;
+}
+
+void RE_FlushVideoFrames(void) {
+    if (!tr.registered || videoDelivering) {
+        return;
+    }
+    R_IssuePendingRenderCommands();
+    R_VideoReadbackShutdown();
+}
+
+/* motion JPEG and OpenGL ES: read RGB(A), then swizzle or compress on the CPU */
+static void RB_TakeVideoFrameSwizzle(const videoFrameCommand_t* cmd) {
     byte* cBuf;
     size_t memcount, bytesPerPixel, linelen, avilinelen;
     int padwidth, avipadwidth, padlen, avipadlen;
     int yin, xin, xout;
     GLint packAlign, format;
-
-    if (tess.numIndexes)
-        RB_EndSurface();
-
-    cmd = (const videoFrameCommand_t*)data;
 
     if (qglesMajorVersion >= 1) {
         format = GL_RGBA;
@@ -882,7 +1066,15 @@ const void* RB_TakeVideoFrameCmd(const void* data) {
         FBO_t* oldFbo;
         qboolean bound;
 
-        oldFbo = RB_BindCaptureFbo(&bound);
+        if (backEnd.videoAccumReady) {
+            /* the motion blurred frame RB_AccumulateVideoFrameCmd left */
+            oldFbo = glState.currentFBO;
+            FBO_Bind(tr.screenScratchFbo);
+            bound = qtrue;
+            backEnd.videoAccumReady = qfalse;
+        } else {
+            oldFbo = RB_BindCaptureFbo(&bound);
+        }
         qglReadPixels(0, 0, cmd->width, cmd->height, format,
                       GL_UNSIGNED_BYTE, cBuf);
         if (bound)
@@ -935,7 +1127,104 @@ const void* RB_TakeVideoFrameCmd(const void* data) {
             srcptr += padlen;
         }
 
+        if (cmd->format == VIDEOFRAME_I420) {
+            /* the RGBA rows are used up: the capture buffer takes the converted frame */
+            R_VideoBgrToI420(cmd->encodeBuffer, avipadwidth, cmd->width, cmd->height, cmd->captureBuffer);
+            ri.CL_WriteAVIVideoFrame(cmd->captureBuffer, R_VideoI420Size(cmd->width, cmd->height));
+            return;
+        }
         ri.CL_WriteAVIVideoFrame(cmd->encodeBuffer, avipadwidth * cmd->height);
+    }
+}
+
+const void* RB_TakeVideoFrameCmd(const void* data) {
+    const videoFrameCommand_t* cmd = (const videoFrameCommand_t*)data;
+    videoReadback_t frame, *slot = NULL;
+    FBO_t* oldFbo;
+    qboolean bound, scratch;
+    GLint packAlign;
+    byte* dst;
+
+    if (tess.numIndexes)
+        RB_EndSurface();
+
+    if (cmd->motionJpeg || qglesMajorVersion >= 1) {
+        RB_VideoDeliverAll();
+        RB_TakeVideoFrameSwizzle(cmd);
+        return (const void*)(cmd + 1);
+    }
+
+    Com_Memset(&frame, 0, sizeof(frame));
+    frame.width = cmd->width;
+    frame.height = cmd->height;
+    frame.format = cmd->format;
+    frame.captureBuffer = cmd->captureBuffer;
+    frame.encodeBuffer = cmd->encodeBuffer;
+
+    if (backEnd.videoAccumReady) {
+        /* the motion blurred frame RB_AccumulateVideoFrameCmd left */
+        oldFbo = glState.currentFBO;
+        FBO_Bind(tr.screenScratchFbo);
+        bound = qtrue;
+        backEnd.videoAccumReady = qfalse;
+    } else {
+        oldFbo = RB_BindCaptureFbo(&bound);
+    }
+    scratch = bound;
+
+    /* I420 on the GPU when the frame is in screenScratchFbo (leaves the packed frame bound) */
+    frame.yuv = (cmd->format == VIDEOFRAME_I420 && scratch && RB_VideoYuvConvert(cmd->width, cmd->height)) ? qtrue : qfalse;
+    if (frame.yuv) {
+        bound = qtrue;
+    } else {
+        frame.gamma = R_CaptureGammaCorrect();
+    }
+
+    if (cmd->async) {
+        slot = RB_VideoRingSlot(RB_VideoFrameBytes(&frame));
+    }
+    if (!slot) {
+        /* synchronous: frames still in the ring go first */
+        RB_VideoDeliverAll();
+    }
+
+    if (slot) {
+        qglBindBuffer(GL_PIXEL_PACK_BUFFER, slot->pbo);
+        dst = NULL; /* offset 0 into the pixel buffer */
+    } else if (frame.yuv || cmd->format == VIDEOFRAME_BGR) {
+        dst = cmd->encodeBuffer;
+    } else {
+        dst = cmd->captureBuffer; /* BGR rows the CPU converts into encodeBuffer */
+    }
+
+    qglGetIntegerv(GL_PACK_ALIGNMENT, &packAlign);
+    qglPixelStorei(GL_PACK_ALIGNMENT, AVI_LINE_PADDING);
+    if (frame.yuv) {
+        /* four I420 bytes per texel: rows are width bytes long */
+        qglReadPixels(0, 0, cmd->width / 4, cmd->height * 3 / 2, GL_RGBA, GL_UNSIGNED_BYTE, dst);
+    } else {
+        /* desktop GL packs BGR rows itself, padded the way AVI wants them */
+        qglReadPixels(0, 0, cmd->width, cmd->height, GL_BGR, GL_UNSIGNED_BYTE, dst);
+    }
+    qglPixelStorei(GL_PACK_ALIGNMENT, packAlign);
+
+    if (bound)
+        FBO_Bind(oldFbo);
+
+    if (!slot) {
+        RB_VideoDeliver(&frame, dst);
+        return (const void*)(cmd + 1);
+    }
+
+    qglBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    frame.pbo = slot->pbo;
+    frame.pboSize = slot->pboSize;
+    *slot = frame;
+    videoRingCount++;
+
+    /* hand over what is older than the ring depth asked for */
+    while (videoRingCount >= (int)Com_Clamp(2, MAX_VIDEO_READBACK, r_videoReadbackBuffers->integer)) {
+        RB_VideoDeliverOldest();
     }
 
     return (const void*)(cmd + 1);
@@ -1110,11 +1399,27 @@ qboolean R_EffectActive(const cvar_t* cv) {
 }
 
 /*
-The film look, depth of field and water refraction each rewrite the finished
-scene, which takes an off screen render target and a scratch copy of it.
+The film look, depth of field, water refraction, shock waves and heat haze each rewrite the
+finished scene, which takes an off screen render target and a scratch copy of it.
 */
 qboolean R_ScenePassWanted(void) {
-    return r_film->integer || r_dof->integer || r_waterRefraction->integer;
+    // The plasma bolts of cg_plasmaStyle 3..7 (FX-47) need it too, but only
+    // when one of those styles is picked: nobody else pays for the target.
+    if (r_plasma && r_plasma->integer && ri.Cvar_VariableIntegerValue("cg_plasmaStyle") >= 3) {
+        return qtrue;
+    }
+    // The glow of the dynamic lights (FX-35) reads the scene depth.
+    if (r_dlightVolumetric && r_dlightVolumetric->integer) {
+        return qtrue;
+    }
+    // Lens flares and dirt (FX-40) composite into the scene target.
+    if (R_LensFlareWanted()) {
+        return qtrue;
+    }
+    return r_film->integer || r_dof->integer || r_waterRefraction->integer || r_shockwave->integer || r_heatHaze->integer || r_ao->integer ||
+           (r_contactShadows && r_contactShadows->integer) ||
+           (r_taa && r_taa->integer) || (r_wetness && r_wetness->integer) ||
+           (r_ssgi && r_ssgi->integer);
 }
 
 void R_Register(void) {
@@ -1191,7 +1496,21 @@ void R_Register(void) {
     r_cameraExposure = ri.Cvar_Get("r_cameraExposure", "1", CVAR_CHEAT);
 
     r_depthPrepass = ri.Cvar_Get("r_depthPrepass", "0", CVAR_ARCHIVE);
+    // FX-42: wet blood and water splashes lower the roughness (0 off, 1 always,
+    // 2 demos only); its shader code is built in at renderer start
+    r_wetness = ri.Cvar_Get("r_wetness", "0", CVAR_ARCHIVE | CVAR_LATCH);
+    ri.Cvar_SetDescription(r_wetness, "Wet surfaces: blood stains and water splashes lower the roughness so cube maps and r_ssr show a wet sheen. 0 off, 1 always, 2 demos only (needs vid_restart)");
+    r_wetnessStrength = ri.Cvar_Get("r_wetnessStrength", "1", CVAR_ARCHIVE);
+    r_wetnessDebug = ri.Cvar_Get("r_wetnessDebug", "0", CVAR_TEMP);
+    ri.Cvar_SetDescription(r_wetnessDebug, "Wet surfaces debug: 1 shows the wetness mask over the scene (cyan how wet, red where the blood shades its own sheen), 2 prints what the pass gets once a second, 3 both.");
+    ri.Cvar_SetDescription(r_wetnessStrength, "Wet surfaces: scales the wetness of the mask (0..2, 1 default; 0 shows the scene as if dry).");
     r_ssao = ri.Cvar_Get("r_ssao", "0", CVAR_LATCH | CVAR_ARCHIVE);
+    R_AoInit();
+    R_ContactShadowInit();
+    R_SsgiInit();
+    R_SoftSpritesInit();
+    R_EdgeChipInit();
+    R_TaaInit();
 
     r_normalMapping = ri.Cvar_Get("r_normalMapping", "0", CVAR_ARCHIVE | CVAR_LATCH);
     r_specularMapping = ri.Cvar_Get("r_specularMapping", "0", CVAR_ARCHIVE | CVAR_LATCH);
@@ -1199,6 +1518,8 @@ void R_Register(void) {
     r_parallaxMapping = ri.Cvar_Get("r_parallaxMapping", "0", CVAR_ARCHIVE | CVAR_LATCH);
     r_parallaxMapOffset = ri.Cvar_Get("r_parallaxMapOffset", "0", CVAR_ARCHIVE | CVAR_LATCH);
     r_parallaxMapShadows = ri.Cvar_Get("r_parallaxMapShadows", "0", CVAR_ARCHIVE | CVAR_LATCH);
+    r_parallaxGrazing = ri.Cvar_Get("r_parallaxGrazing", "0", CVAR_ARCHIVE | CVAR_LATCH);
+    ri.Cvar_SetDescription(r_parallaxGrazing, "Fades parallax mapping out at grazing view angles, where it smears.\n0 off (stock behaviour); e.g. 0.35 = full depth only when looking at the surface more steeply than ~20 degrees.");
     r_cubeMapping = ri.Cvar_Get("r_cubeMapping", "0", CVAR_ARCHIVE | CVAR_LATCH);
     r_cubemapSize = ri.Cvar_Get("r_cubemapSize", "128", CVAR_ARCHIVE | CVAR_LATCH);
     r_deluxeSpecular = ri.Cvar_Get("r_deluxeSpecular", "0.3", CVAR_ARCHIVE | CVAR_LATCH);
@@ -1267,6 +1588,9 @@ void R_Register(void) {
     r_dlightBacks = ri.Cvar_Get("r_dlightBacks", "1", CVAR_ARCHIVE);
     r_finish = ri.Cvar_Get("r_finish", "0", CVAR_ARCHIVE);
     r_maxQueuedFrames = ri.Cvar_Get("r_maxQueuedFrames", "0", CVAR_ARCHIVE);
+    /* video capture: frames read back through a ring of this many pixel buffers (0, 1: wait for each frame) */
+    r_videoReadbackBuffers = ri.Cvar_Get("r_videoReadbackBuffers", "3", 0);
+    ri.Cvar_CheckRange(r_videoReadbackBuffers, 0, 4, qtrue);
     r_textureMode = ri.Cvar_Get("r_textureMode", "GL_LINEAR_MIPMAP_LINEAR", CVAR_ARCHIVE | CVAR_USERSAVE);
 #ifdef __EMSCRIPTEN__
     r_swapInterval = ri.Cvar_Get("r_swapInterval", "1",
@@ -1281,6 +1605,7 @@ void R_Register(void) {
     r_railWidth = ri.Cvar_Get("r_railWidth", "16", CVAR_ARCHIVE | CVAR_USERSAVE);
     r_railCoreWidth = ri.Cvar_Get("r_railCoreWidth", "6", CVAR_ARCHIVE | CVAR_USERSAVE);
     r_railSegmentLength = ri.Cvar_Get("r_railSegmentLength", "32", CVAR_ARCHIVE | CVAR_USERSAVE);
+    r_mergeSprites = ri.Cvar_Get("r_mergeSprites", "1", 0);
 
     r_teleporterFlash = ri.Cvar_Get("r_teleporterFlash", "1", CVAR_ARCHIVE | CVAR_REPLICATE | CVAR_USERSAVE);
 
@@ -1292,6 +1617,9 @@ void R_Register(void) {
     r_showImages = ri.Cvar_Get("r_showImages", "0", CVAR_TEMP);
 
     r_debugLight = ri.Cvar_Get("r_debuglight", "0", CVAR_TEMP);
+    R_DlightShadowsRegister();
+    r_dlightModelMax = ri.Cvar_Get("r_dlightModelMax", "2.5", CVAR_ARCHIVE);
+    ri.Cvar_SetDescription(r_dlightModelMax, "Most dynamic light a model takes, in times a fully lit texture: above 1 the light rolls off smoothly towards this, so a gun next to its own muzzle flash glows instead of burning to white. 0: no ceiling (before FX-55).");
     r_debugSort = ri.Cvar_Get("r_debugSort", "0", CVAR_CHEAT);
     r_printShaders = ri.Cvar_Get("r_printShaders", "0", 0);
     r_saveFontData = ri.Cvar_Get("r_saveFontData", "0", 0);
@@ -1373,6 +1701,7 @@ void R_Register(void) {
     ri.Cmd_AddCommand("minimize", GLimp_Minimize);
     ri.Cmd_AddCommand("gfxmeminfo", GfxMemInfo_f);
     ri.Cmd_AddCommand("exportCubemaps", R_ExportCubemaps_f);
+    ri.Cmd_AddCommand("r_effectsStatus", R_EffectsStatus_f);
 }
 
 void R_InitQueries(void) {
@@ -1452,6 +1781,19 @@ void R_Init(void) {
     R_FilmInit();
     R_DofInit();
     R_WaterRefractionInit();
+    R_CausticsInit();
+    R_SmokeInit();
+    R_FluidInit();
+    R_MarkInit();
+    R_ShockwaveInit();
+    R_BeamFxInit();
+    R_PlasmaInit();
+    R_HeatHazeInit();
+    R_SunShaftsInit();
+    R_DlightVolumetricInit();
+    R_LensFlareInit();
+    R_SsrInit();
+    R_LavaInit();
 
     R_QLPostInit();
 
@@ -1461,6 +1803,12 @@ void R_Init(void) {
         FBO_Init();
 
     GLSL_InitGPUShaders();
+
+    R_PlasmaSetCaps();
+
+    R_AoStartup();
+    R_ContactShadowStartup();
+    R_SsgiStartup();
 
     R_InitVaos();
 
@@ -1495,13 +1843,35 @@ void RE_Shutdown(qboolean destroyWindow) {
     ri.Cmd_RemoveCommand("screenshotJPEG");
     ri.Cmd_RemoveCommand("screenshotPNG");
     ri.Cmd_RemoveCommand("gfxinfo");
+    ri.Cmd_RemoveCommand("edgechip_sweep");
+    ri.Cmd_RemoveCommand("edgechip_view");
     ri.Cmd_RemoveCommand("minimize");
     ri.Cmd_RemoveCommand("gfxmeminfo");
     ri.Cmd_RemoveCommand("exportCubemaps");
+    ri.Cmd_RemoveCommand("r_effectsStatus");
+    ri.Cmd_RemoveCommand("filmLutReload");
 
     if (tr.registered) {
         R_IssuePendingRenderCommands();
+        R_VideoReadbackShutdown();
+        R_FluidShutdown();
+        R_SmokeShutdown();
+        R_MarkShutdown();
         R_ShutDownQueries();
+        R_ShockwaveShutdown();
+        R_BeamFxShutdown();
+        R_PlasmaShutdown();
+        R_HeatHazeShutdown();
+        R_SunShaftsShutdown();
+        R_DlightVolumetricShutdown();
+        R_LensFlareShutdown();
+        R_SsrShutdown();
+        R_TaaShutdown();
+        R_LavaShutdown();
+        R_AoShutdown();
+        R_ContactShadowShutdown();
+        R_SsgiShutdown();
+        R_SoftSpritesShutdown();
         if (glRefConfig.framebufferObject)
             FBO_Shutdown();
         R_DeleteTextures();
@@ -1617,6 +1987,9 @@ refexport_t* GetRefAPI(int apiVersion, refimport_t* rimp) {
     re.inPVS = R_inPVS;
 
     re.TakeVideoFrame = RE_TakeVideoFrame;
+    re.AccumulateVideoFrame = RE_AccumulateVideoFrame;
+    re.CaptureVideoFrame = RE_CaptureVideoFrame;
+    re.FlushVideoFrames = RE_FlushVideoFrames;
 
     re.BeginBloomScene = RE_BeginBloomScene;
     re.ApplyBloom = RE_ApplyBloom;

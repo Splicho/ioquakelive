@@ -141,6 +141,8 @@ void CG_FX_RegisterCommands(void) {
     trap_AddCommand("clearfx");
     trap_AddCommand("fxmath");
     trap_AddCommand("runfx");
+    trap_AddCommand("particlesReload");
+    trap_AddCommand("particlesList");
 }
 
 qboolean CG_FX_Command(const char* cmd) {
@@ -166,6 +168,14 @@ qboolean CG_FX_Command(const char* cmd) {
     }
     if (!Q_stricmp(cmd, "runfx")) {
         CG_RunFX_f();
+        return qtrue;
+    }
+    if (!Q_stricmp(cmd, "particlesReload")) {
+        CG_AmbientReload();
+        return qtrue;
+    }
+    if (!Q_stricmp(cmd, "particlesList")) {
+        CG_AmbientList();
         return qtrue;
     }
     return qfalse;

@@ -72,6 +72,9 @@ void CG_AddEffectLight(const vec3_t org, float intensity, float r, float g, floa
     if (r_dynamicLight.integer == 2) {
         return;
     }
+    if (CG_LightOccluded(org)) {
+        return; // cg_occludedFx: a hidden shot lights nothing through the walls
+    }
     trap_R_AddLightToScene(org, intensity, r, g, b);
 }
 
@@ -890,7 +893,7 @@ static void CG_Missile(centity_t* cent) {
     if (weapon->missileTrailFunc) {
         weapon->missileTrailFunc(cent, weapon);
     }
-    if (weapon->missileDlight) {
+    if (weapon->missileDlight && !CG_LightFxMissile(cent->lerpOrigin, weapon->missileDlight, weapon->missileDlightColor, &s1->pos)) {
         CG_AddEffectLight(cent->lerpOrigin, weapon->missileDlight,
                                weapon->missileDlightColor[0], weapon->missileDlightColor[1], weapon->missileDlightColor[2]);
     }
@@ -908,6 +911,10 @@ static void CG_Missile(centity_t* cent) {
     VectorAdd(cent->lerpOrigin, leadOffset, ent.origin);
     VectorCopy(ent.origin, ent.oldorigin);
 
+    if (cent->currentState.weapon == WP_PLASMAGUN && CG_PlasmaStyle() >= 0) {
+        CG_PlasmaBolt(cent, ent.origin);
+        return;
+    }
     if (cent->currentState.weapon == WP_PLASMAGUN) {
         ent.reType = RT_SPRITE;
         ent.radius = 16;
@@ -920,6 +927,9 @@ static void CG_Missile(centity_t* cent) {
     ent.skinNum = cg.clientFrame & 1;
     ent.hModel = weapon->missileModel;
     ent.renderfx = weapon->missileRenderfx | RF_NOSHADOW;
+    if (CG_PointOccluded(cent->lerpOrigin)) {
+        ent.renderfx |= RF_OCCLUDED; // no sun shadow of a hidden missile (cg_occludedFx)
+    }
 
     if (cent->currentState.weapon == WP_PROX_LAUNCHER) {
         if (s1->generic1 == TEAM_BLUE) {
@@ -953,6 +963,7 @@ static void CG_Missile(centity_t* cent) {
     }
 
     CG_AddRefEntityWithPowerups(&ent, s1, TEAM_FREE);
+    CG_WeaponFxMissile(cent, &ent);
 }
 
 static void CG_Grapple(centity_t* cent) {
@@ -979,6 +990,9 @@ static void CG_Grapple(centity_t* cent) {
     ent.skinNum = cg.clientFrame & 1;
     ent.hModel = weapon->missileModel;
     ent.renderfx = weapon->missileRenderfx | RF_NOSHADOW;
+    if (CG_PointOccluded(cent->lerpOrigin)) {
+        ent.renderfx |= RF_OCCLUDED; // no sun shadow of a hidden missile (cg_occludedFx)
+    }
 
     if (VectorNormalize2(s1->pos.trDelta, ent.axis[0]) == 0) {
         ent.axis[0][2] = 1;
@@ -1247,6 +1261,20 @@ static void CG_CalcEntityLerpPositions(centity_t* cent) {
         CG_AdjustPositionForMover(cent->lerpOrigin, cent->currentState.groundEntityNum,
                                   cg.snap->serverTime, cg.time, cent->lerpOrigin, cent->lerpAngles, cent->lerpAngles);
     }
+}
+
+/*
+Tooling: where an entity is drawn this frame, for the demo camera director,
+which places the camera before the packet entities are added.
+*/
+void CG_DirectorLerpEntity(centity_t* cent) {
+    if (cg.nextSnap && cg.nextSnap->serverTime != cg.snap->serverTime) {
+        cg.frameInterpolation = ((float)(cg.time - cg.snap->serverTime) + cg.timeFraction) /
+                                (cg.nextSnap->serverTime - cg.snap->serverTime);
+    } else {
+        cg.frameInterpolation = 0;
+    }
+    CG_CalcEntityLerpPositions(cent);
 }
 
 static void CG_TeamBase(centity_t* cent) {

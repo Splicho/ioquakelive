@@ -22,11 +22,17 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "tr_local.h"
 
 void R_DrawElements(int numIndexes, int firstIndex) {
-    if (tess.useCacheVao) {
-        VaoCache_DrawElements(numIndexes, firstIndex);
-    } else {
-        qglDrawElements(GL_TRIANGLES, numIndexes, GL_INDEX_TYPE, BUFFER_OFFSET(firstIndex * sizeof(glIndex_t)));
+    if (numIndexes > 0) {
+        if (tess.useCacheVao) {
+            VaoCache_DrawElements(numIndexes, firstIndex);
+        } else {
+            qglDrawElements(GL_TRIANGLES, numIndexes, GL_INDEX_TYPE, BUFFER_OFFSET(firstIndex * sizeof(glIndex_t)));
+        }
     }
+
+    // chipped world surfaces of this batch (r_edgeChip), from their static VAO
+    if (RB_EdgeChipPending())
+        RB_EdgeChipDraw();
 }
 
 shaderCommands_t tess;
@@ -89,6 +95,13 @@ static void DrawNormals(shaderCommands_t* input) {
 void RB_BeginSurface(shader_t* shader, int fogNum, int cubemapIndex) {
     shader_t* state = (shader->remappedShader) ? shader->remappedShader : shader;
 
+    // a batch that restarts with its own shader (RB_CheckVao after a model
+    // in its own vertex buffer, RB_CheckOverflow...) stays soft: the soft
+    // sprite behind a passing player model was drawn hard.  A new batch of
+    // the draw surface list sets it again.
+    if (state != tess.shader)
+        tess.softSize = 0.0f;
+
     tess.numIndexes = 0;
     tess.firstIndex = 0;
     tess.numVertexes = 0;
@@ -102,6 +115,7 @@ void RB_BeginSurface(shader_t* shader, int fogNum, int cubemapIndex) {
     tess.currentStageIteratorFunc = state->optimalStageIteratorFunc;
     tess.useInternalVao = qtrue;
     tess.useCacheVao = qfalse;
+    RB_EdgeChipReset();
 
     tess.shaderTime = backEnd.refdef.floatTime - tess.shader->timeOffset;
     if (tess.shader->clampTime && tess.shaderTime >= tess.shader->clampTime) {
@@ -295,8 +309,76 @@ static void ComputeDeformValues(int* deformGen, vec5_t deformParams) {
     }
 }
 
+/*
+=================
+RB_DlightScissor
+
+The pixels a dynamic light can reach: the screen rectangle of its sphere
+(radius * scale), conservative (a box around the sphere in eye space, its
+nearest and farthest depth).  Returns 0 when the light reaches no pixel of
+the view, 1 when it set a scissor (RB_DlightScissorEnd restores the view's),
+2 when the whole view may be lit (nothing to do).
+=================
+*/
+static int RB_DlightScissor(const dlight_t* dl, float scale) {
+    const float* m = backEnd.viewParms.world.modelMatrix;
+    const float* p = backEnd.viewParms.projectionMatrix;
+    const float* o = dl->origin;
+    float r = dl->radius * scale, ex, ey, d, lo, hi, x0, x1, y0, y1;
+    int vx = backEnd.viewParms.viewportX, vy = backEnd.viewParms.viewportY;
+    int vw = backEnd.viewParms.viewportWidth, vh = backEnd.viewParms.viewportHeight;
+    int box[4];
+
+    // only the usual perspective projection (no stereo shift, no ortho)
+    if (p[11] != -1.0f || p[15] != 0.0f || p[12] != 0.0f || p[13] != 0.0f || p[1] != 0.0f || p[4] != 0.0f ||
+        p[0] <= 0.0f || p[5] <= 0.0f) {
+        return 2;
+    }
+    ex = m[0] * o[0] + m[4] * o[1] + m[8] * o[2] + m[12];
+    ey = m[1] * o[0] + m[5] * o[1] + m[9] * o[2] + m[13];
+    d = -(m[2] * o[0] + m[6] * o[1] + m[10] * o[2] + m[14]);
+    if (d + r <= 0.0f) {
+        return 0;  // all behind the eye
+    }
+    if (d - r < 1.0f) {
+        return 2;  // reaches the eye
+    }
+
+    // x/d over the box: the largest numerator over the smallest positive depth
+    hi = ex + r;
+    lo = ex - r;
+    x1 = p[0] * (hi >= 0.0f ? hi / (d - r) : hi / (d + r)) - p[8];
+    x0 = p[0] * (lo >= 0.0f ? lo / (d + r) : lo / (d - r)) - p[8];
+    hi = ey + r;
+    lo = ey - r;
+    y1 = p[5] * (hi >= 0.0f ? hi / (d - r) : hi / (d + r)) - p[9];
+    y0 = p[5] * (lo >= 0.0f ? lo / (d + r) : lo / (d - r)) - p[9];
+    if (x1 <= -1.0f || x0 >= 1.0f || y1 <= -1.0f || y0 >= 1.0f) {
+        return 0;
+    }
+    if (x0 <= -1.0f && x1 >= 1.0f && y0 <= -1.0f && y1 >= 1.0f) {
+        return 2;
+    }
+
+    box[0] = vx + MAX(0, (int)floor((Com_Clamp(-1.0f, 1.0f, x0) * 0.5f + 0.5f) * vw) - 1);
+    box[1] = vy + MAX(0, (int)floor((Com_Clamp(-1.0f, 1.0f, y0) * 0.5f + 0.5f) * vh) - 1);
+    box[2] = vx + MIN(vw, (int)ceil((Com_Clamp(-1.0f, 1.0f, x1) * 0.5f + 0.5f) * vw) + 1) - box[0];
+    box[3] = vy + MIN(vh, (int)ceil((Com_Clamp(-1.0f, 1.0f, y1) * 0.5f + 0.5f) * vh) + 1) - box[1];
+    if (box[2] <= 0 || box[3] <= 0) {
+        return 0;
+    }
+    qglScissor(box[0], box[1], box[2], box[3]);
+    return 1;
+}
+
+static void RB_DlightScissorEnd(void) {
+    qglScissor(backEnd.viewParms.viewportX, backEnd.viewParms.viewportY, backEnd.viewParms.viewportWidth,
+               backEnd.viewParms.viewportHeight);
+}
+
 static void ProjectDlightTexture(void) {
     int l;
+    qboolean scissored = qfalse;
     vec3_t origin;
     float scale;
     float radius;
@@ -313,12 +395,25 @@ static void ProjectDlightTexture(void) {
         dlight_t* dl;
         shaderProgram_t* sp;
         vec4_t vector;
+        int scissor;
 
         if (!(tess.dlightBits & (1 << l))) {
             continue;
         }
 
         dl = &backEnd.refdef.dlights[l];
+        // the projected texture reaches |xy| <= r / 2 and |z| <= r around the
+        // light: inside 1.25 r (a scaled model's local space: no scissor)
+        scissor = backEnd.currentEntity && backEnd.currentEntity->e.nonNormalizedAxes ? 2 : RB_DlightScissor(dl, 1.25f);
+        if (!scissor) {
+            continue;
+        }
+        if (scissor == 1) {
+            scissored = qtrue;
+        } else if (scissored) {
+            RB_DlightScissorEnd();  // this one may light all of the view
+            scissored = qfalse;
+        }
         VectorCopy(dl->transformed, origin);
         radius = dl->radius;
         scale = 1.0f / radius;
@@ -353,6 +448,8 @@ static void ProjectDlightTexture(void) {
 
         GL_BindToTMU(tr.dlightImage, TB_COLORMAP);
 
+        RB_DlightShadowUniforms(sp, dl);
+
         if (dl->additive) {
             GL_State(GLS_ATEST_GT_0 | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE | GLS_DEPTHFUNC_EQUAL);
         } else {
@@ -366,6 +463,9 @@ static void ProjectDlightTexture(void) {
         backEnd.pc.c_totalIndexes += tess.numIndexes;
         backEnd.pc.c_dlightIndexes += tess.numIndexes;
         backEnd.pc.c_dlightVertexes += tess.numVertexes;
+    }
+    if (scissored) {
+        RB_DlightScissorEnd();
     }
 }
 
@@ -576,9 +676,18 @@ static void ComputeFogColorMask(shaderStage_t* pStage, vec4_t fogColorMask) {
     }
 }
 
+static void RB_SetAoParams(shaderProgram_t* sp, qboolean on);
+static void RB_SetWetParams(shaderProgram_t* sp, qboolean on);
+static void RB_SetContactShadowParams(shaderProgram_t* sp, qboolean on);
+static void RB_SetContactShadowParamsMode(shaderProgram_t* sp, qboolean on, qboolean decal);
+static qboolean RB_ContactShadowDecalReceiver(const shaderCommands_t* input);
+static qboolean RB_SunMaskView(void);
+
 static void ForwardDlight(void) {
     int l;
+    qboolean scissored = qfalse;
     float radius;
+    shaderProgram_t* shadowed = NULL;  // the program last given a light's shadow
 
     int deformGen;
     vec5_t deformParams;
@@ -602,6 +711,7 @@ static void ForwardDlight(void) {
         shaderProgram_t* sp;
         vec4_t vector;
         vec4_t texMatrix[8];
+        int scissor;
 
         if (!(tess.dlightBits & (1 << l))) {
             continue;
@@ -609,6 +719,17 @@ static void ForwardDlight(void) {
 
         dl = &backEnd.refdef.dlights[l];
         radius = dl->radius;
+        // no light past the radius (CalcLightAttenuation): only its pixels
+        scissor = RB_DlightScissor(dl, 1.0f);
+        if (!scissor) {
+            continue;
+        }
+        if (scissor == 1) {
+            scissored = qtrue;
+        } else if (scissored) {
+            RB_DlightScissorEnd();  // this one may light all of the view
+            scissored = qfalse;
+        }
 
         {
             int index = pStage->glslShaderIndex;
@@ -622,6 +743,20 @@ static void ForwardDlight(void) {
         backEnd.pc.c_lightallDraws++;
 
         GLSL_BindProgram(sp);
+
+        // a dynamic light is direct light: no ambient occlusion, and its own
+        // direction, not the one the contact shadows were marched along
+        RB_SetAoParams(sp, qfalse);
+        RB_SetContactShadowParams(sp, qfalse);
+        // FX-42: but its highlight is as sharp as the wet surface it lights
+        RB_SetWetParams(sp, R_WetnessActive() && tess.shader->sort <= SS_OPAQUE &&
+                                !(backEnd.currentEntity && (backEnd.currentEntity->e.renderfx & RF_DEPTHHACK)));
+        // and no indirect light either: the base pass added it
+        RB_SsgiSetParams(sp, NULL, NULL);
+
+        // r_dlightShadows: its shadow, if it has one
+        RB_DlightShadowUniforms(sp, dl);
+        shadowed = sp;
 
         GLSL_SetUniformMat4(sp, UNIFORM_MODELVIEWPROJECTIONMATRIX, glState.modelviewProjection);
         GLSL_SetUniformVec3(sp, UNIFORM_VIEWORIGIN, backEnd.viewParms.or.origin);
@@ -724,6 +859,13 @@ static void ForwardDlight(void) {
         backEnd.pc.c_dlightIndexes += tess.numIndexes;
         backEnd.pc.c_dlightVertexes += tess.numVertexes;
     }
+    if (scissored) {
+        RB_DlightScissorEnd();
+    }
+    // the same program lights models with the light grid: no shadow lookup there
+    if (shadowed) {
+        RB_DlightShadowUniforms(shadowed, NULL);
+    }
 }
 
 static void ProjectPshadowVBOGLSL(void) {
@@ -779,6 +921,11 @@ static void ProjectPshadowVBOGLSL(void) {
         VectorSet4(vector, Com_Clamp(0.0f, 1.0f, r_playerShadowSoftness->value) * 0.03f,
                    Com_Clamp(0.0f, 1.0f, r_playerShadowStrength->value), 0.0f, 0.0f);
         GLSL_SetUniformVec4(sp, UNIFORM_EFFECTPARAMS, vector);
+
+        // where the contact shadows already darkened the surface, add only
+        // the darkness that is missing (r_contactShadows)
+        RB_SetContactShadowParamsMode(sp, R_ContactShadowActive() && !(backEnd.currentEntity && (backEnd.currentEntity->e.renderfx & RF_DEPTHHACK)) &&
+                                              RB_ContactShadowDecalReceiver(input), qtrue);
 
         GL_State(GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA | GLS_DEPTHFUNC_EQUAL);
         GLSL_SetUniformInt(sp, UNIFORM_ALPHATEST, 0);
@@ -862,6 +1009,14 @@ static void RB_FogPass(void) {
 static unsigned int RB_CalcShaderVertexAttribs(shaderCommands_t* input) {
     unsigned int vertexAttribs = input->shader->vertexAttribs;
 
+    // the material pass of the screen space reflections needs the normals of every surface
+    if (backEnd.ssrFill)
+        vertexAttribs |= ATTR_NORMAL;
+
+    // the caustic pass: normals, the lightmap coordinates and the vertex light
+    if (backEnd.causticFill)
+        vertexAttribs |= ATTR_NORMAL | ATTR_LIGHTCOORD | ATTR_COLOR;
+
     if (glState.vertexAnimation) {
         vertexAttribs |= ATTR_POSITION2;
         if (vertexAttribs & ATTR_NORMAL) {
@@ -871,6 +1026,179 @@ static unsigned int RB_CalcShaderVertexAttribs(shaderCommands_t* input) {
     }
 
     return vertexAttribs;
+}
+
+/*
+Whether the ambient occlusion (tr_ao.c) and the contact shadows
+(tr_contactshadow.c) darken this stage: only baked light, the lightmap and
+the light grid, on opaque surfaces of the main view.  Dynamic lights, the sun of r_sunlightMode 2 and anything added on top
+(glows, additive passes) keep their full strength.
+*/
+static qboolean RB_BakedLightStage(const shaderCommands_t* input, const shaderStage_t* pStage) {
+    if (backEnd.depthFill || input->shader->sort > SS_OPAQUE || r_lightmap->integer)
+        return qfalse;
+    // the view weapon is drawn squashed into the near depth range
+    if (backEnd.currentEntity && (backEnd.currentEntity->e.renderfx & RF_DEPTHHACK))
+        return qfalse;
+    if (pStage->glslShaderGroup == tr.lightallShader)
+        return (pStage->glslShaderIndex & LIGHTDEF_LIGHTTYPE_MASK) != 0;
+    if ((pStage->stateBits & GLS_DSTBLEND_BITS) == GLS_DSTBLEND_ONE)
+        return qfalse;
+    if (pStage->bundle[0].isLightmap)
+        return qtrue;
+    switch (pStage->rgbGen) {
+        case CGEN_LIGHTING_DIFFUSE:
+        case CGEN_EXACT_VERTEX:
+        case CGEN_VERTEX:
+        case CGEN_EXACT_VERTEX_LIT:
+        case CGEN_VERTEX_LIT:
+            return qtrue;
+        default:
+            return qfalse;
+    }
+}
+
+/*
+A lightall stage without light of its own whose colour is the light baked
+into the vertices (r_vertexLight collapses the lightmap into them): the
+contact shadows take their share of it.  The ambient occlusion keeps to
+RB_BakedLightStage, as it always has.
+*/
+static qboolean RB_VertexLitStage(const shaderCommands_t* input, const shaderStage_t* pStage) {
+    if (backEnd.depthFill || input->shader->sort > SS_OPAQUE || r_lightmap->integer)
+        return qfalse;
+    if (backEnd.currentEntity && (backEnd.currentEntity->e.renderfx & RF_DEPTHHACK))
+        return qfalse;
+    if (pStage->glslShaderGroup != tr.lightallShader || (pStage->glslShaderIndex & LIGHTDEF_LIGHTTYPE_MASK))
+        return qfalse;
+    if ((pStage->stateBits & GLS_DSTBLEND_BITS) == GLS_DSTBLEND_ONE)
+        return qfalse;
+    switch (pStage->rgbGen) {
+        case CGEN_LIGHTING_DIFFUSE:
+        case CGEN_EXACT_VERTEX:
+        case CGEN_VERTEX:
+        case CGEN_EXACT_VERTEX_LIT:
+        case CGEN_VERTEX_LIT:
+            return qtrue;
+        default:
+            return qfalse;
+    }
+}
+
+/*
+The contact shadows: the visibility the main pass multiplies the direct share
+of the light by.  y is the share of a light that is not split (generic, the
+fast path of lightall) taken as direct, as lightall splits a lightmap.
+*/
+static void RB_SetContactShadowParams(shaderProgram_t* sp, qboolean on) {
+    RB_SetContactShadowParamsMode(sp, on, qfalse);
+}
+
+/*
+decal: the stage is a shadow multiplied over what is already drawn (the
+blob shadow, r_playerShadows): it adds only the darkness the contact shadow
+has not already given, the darker of the two, not both.  What the main pass
+gave is mix(1, c, y) of the light; with r_ao the main pass took min(occlusion,
+c), so beyond the occlusion only min(ao, c) / ao: w 1 has the decal read the
+occlusion (2 with its multiple bounce), as the main pass did.
+*/
+static void RB_SetContactShadowParamsMode(shaderProgram_t* sp, qboolean on, qboolean decal) {
+    vec4_t params;
+
+    if (!r_contactShadows->integer)
+        return;
+    VectorSet4(params, 0.0f, 0.0f, 0.0f, 0.0f);
+    if (on) {
+        RB_ContactShadowBindResult();
+        params[0] = 1.0f;
+        params[1] = 0.75f;
+        params[2] = decal ? 1.0f : 0.0f;
+        if (decal && R_AoActive()) {
+            RB_AoBindResult();
+            params[3] = r_aoMultiBounce->integer ? 2.0f : 1.0f;
+        } else if (!decal) {
+            // lightall: marched toward the sun, they join its screen shadow mask
+            params[3] = R_ContactShadowSunLit() ? 1.0f : 0.0f;
+        }
+    }
+    GLSL_SetUniformVec4(sp, UNIFORM_CONTACTSHADOWPARAMS, params);
+}
+
+/*
+Whether lightall stages take the contact shadow into the sun's screen shadow
+mask in this view (r_sunShadows, r_sunlightMode 1, contact shadows marched
+toward the sun): min(mask, c) on the sun's share where the sun reaches, the
+direct share of the baked light where it does not; a shadow decal cannot tell
+the two apart (it does not read the mask), so it does not take anything back.
+*/
+static qboolean RB_SunMaskView(void) {
+    return R_SUNLIGHT_MODE() && (backEnd.viewParms.flags & VPF_USESUNLIGHT) && R_ContactShadowSunLit();
+}
+
+/*
+A shadow decal over this receiver (r_playerShadows: the receiver is the
+batch being drawn) may take back what the contact shadow gave: not over a
+lightall stage that took it through the sun mask, where taking back
+mix(1, c, y) would brighten the surface.  There the decal darkens as without
+contact shadows: never lighter than with them off, at worst both shadows.
+*/
+static qboolean RB_ContactShadowDecalReceiver(const shaderCommands_t* input) {
+    int stage;
+
+    if (!RB_SunMaskView())
+        return qtrue;
+    for (stage = 0; stage < MAX_SHADER_STAGES; stage++) {
+        const shaderStage_t* pStage = input->xstages[stage];
+
+        if (!pStage)
+            break;
+        if (pStage->glslShaderGroup == tr.lightallShader && (pStage->glslShaderIndex & LIGHTDEF_LIGHTTYPE_MASK))
+            return qfalse;
+    }
+    return qtrue;
+}
+
+static void RB_SetAoParams(shaderProgram_t* sp, qboolean on) {
+    vec4_t params;
+
+    if (!r_ao->integer)
+        return;
+    VectorSet4(params, 0.0f, 0.0f, 0.0f, 0.0f);
+    if (on) {
+        RB_AoBindResult();
+        params[0] = 1.0f;
+        params[1] = Com_Clamp(0.0f, 1.0f, r_aoDetail->value);
+        params[2] = r_aoMultiBounce->integer ? 1.0f : 0.0f;
+    }
+    GLSL_SetUniformVec4(sp, UNIFORM_AOPARAMS, params);
+}
+
+/*
+FX-42: whether the wetness mask (r_wetness, tr_fluid.c) applies to this
+stage: lightall's lit stages of opaque surfaces in the main view, the mask
+being made from the prepass depth of what is opaque.  The view weapon is
+never wet.
+*/
+static qboolean RB_WetStage(const shaderCommands_t* input, const shaderStage_t* pStage) {
+    if (!R_WetnessActive() || backEnd.depthFill || input->shader->sort > SS_OPAQUE)
+        return qfalse;
+    if (backEnd.currentEntity && (backEnd.currentEntity->e.renderfx & RF_DEPTHHACK))
+        return qfalse;
+    return pStage->glslShaderGroup == tr.lightallShader && (pStage->glslShaderIndex & LIGHTDEF_LIGHTTYPE_MASK) != 0;
+}
+
+static void RB_SetWetParams(shaderProgram_t* sp, qboolean on) {
+    vec4_t params;
+
+    if (!r_wetness->integer)
+        return;
+    VectorSet4(params, 0.0f, 0.0f, 0.0f, 0.0f);
+    if (on) {
+        RB_WetnessBind(WET_TMU);
+        params[0] = 1.0f;
+        params[1] = Com_Clamp(0.0f, 2.0f, r_wetnessStrength->value);
+    }
+    GLSL_SetUniformVec4(sp, UNIFORM_WETPARAMS, params);
 }
 
 static void RB_IterateStagesGeneric(shaderCommands_t* input) {
@@ -892,12 +1220,32 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
         shaderStage_t* pStage = input->xstages[stage];
         shaderProgram_t* sp;
         vec4_t texMatrix[8];
+        qboolean ssrWorld = qfalse, ssrLit = qfalse;
+        vec4_t ssrParams;
 
         if (!pStage) {
             break;
         }
 
-        if (backEnd.depthFill) {
+        if (backEnd.velocityFill) {
+            // r_taa: the motion of the entity, once for the batch (tr_taa.c)
+            RB_TaaMotionStage(input);
+            break;
+        }
+
+        if (backEnd.causticFill) {
+            // the water caustics (tr_caustics.c): one program for every surface
+            sp = RB_CausticsProgram();
+        } else if (backEnd.ssrFill) {
+            // the material pass of the screen space reflections (tr_ssr.c) draws
+            // only what may reflect; it tests against the prepass depth, so
+            // whatever stands in front still hides it
+            ssrWorld = !backEnd.currentEntity || backEnd.currentEntity == &tr.worldEntity;
+            ssrLit = R_SsrStageLit(pStage);
+            if (!R_SsrMaterialParams(input->shader, pStage, ssrWorld, ssrLit, ssrParams))
+                break;
+            sp = RB_SsrMaterialProgram();
+        } else if (backEnd.depthFill) {
             if (pStage->glslShaderGroup == tr.lightallShader) {
                 int index = 0;
 
@@ -963,6 +1311,27 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
 
         GLSL_BindProgram(sp);
 
+        if (!backEnd.depthFill) {
+            qboolean baked = RB_BakedLightStage(input, pStage);
+
+            RB_SetAoParams(sp, baked && R_AoActive());
+            if (input->shader->shadowDecal)
+                // the blob does not know what it lies on: with the sun mask
+                // running, the floor is most likely a lightall stage that took
+                // the contact shadow into it (RB_ContactShadowDecalReceiver)
+                RB_SetContactShadowParamsMode(sp, R_ContactShadowActive() && !RB_SunMaskView(), qtrue);
+            else
+                RB_SetContactShadowParams(sp, (baked || RB_VertexLitStage(input, pStage)) && R_ContactShadowActive());
+            if (pStage->glslShaderGroup == tr.lightallShader)
+                RB_SetWetParams(sp, RB_WetStage(input, pStage));
+            RB_SsgiSetParams(sp, input, pStage);
+        } else if (backEnd.ssrFill) {
+            // the material pass reads the same mask: the reflection is as sharp
+            // as lightall makes the surface
+            RB_SetWetParams(sp, R_WetnessActive());
+        }
+        RB_SetSoftParams(sp, pStage);
+
         GLSL_SetUniformMat4(sp, UNIFORM_MODELVIEWPROJECTIONMATRIX, glState.modelviewProjection);
         GLSL_SetUniformVec3(sp, UNIFORM_VIEWORIGIN, backEnd.viewParms.or.origin);
         GLSL_SetUniformVec3(sp, UNIFORM_LOCALVIEWORIGIN, backEnd.or.viewOrigin);
@@ -985,7 +1354,11 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
             GLSL_SetUniformFloat(sp, UNIFORM_FOGEYET, eyeT);
         }
 
-        GL_State(backEnd.waterMask ? GLS_DEPTHMASK_TRUE : pStage->stateBits);
+        if (backEnd.causticFill)
+            // light: dst * (caustic + 1 - its mean), over the depth already there (r_causticsDebug 2 shows the masks)
+            GL_State(r_causticsDebug->integer == 2 ? GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO : GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_SRC_ALPHA);
+        else
+            GL_State(backEnd.ssrFill ? 0 : backEnd.waterMask ? GLS_DEPTHMASK_TRUE : pStage->stateBits);
         if ((pStage->stateBits & GLS_ATEST_BITS) == GLS_ATEST_GT_0) {
             GLSL_SetUniformInt(sp, UNIFORM_ALPHATEST, 1);
         } else if ((pStage->stateBits & GLS_ATEST_BITS) == GLS_ATEST_LT_80) {
@@ -1090,7 +1463,46 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
             GLSL_SetUniformVec4(sp, UNIFORM_SPECULARSCALE, specularScale);
         }
 
-        if (backEnd.depthFill) {
+        if (backEnd.causticFill) {
+            static const mat4_t identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+            const qboolean world = !backEnd.currentEntity || backEnd.currentEntity == &tr.worldEntity;
+
+            // the world is drawn untransformed, and its matrix is left unset
+            if (world)
+                GLSL_SetUniformMat4(sp, UNIFORM_MODELMATRIX, identity);
+            RB_CausticsBatch(sp, input, world);
+
+            // meet the depth of the main pass where the two programs round it apart
+            qglEnable(GL_POLYGON_OFFSET_FILL);
+        } else if (backEnd.ssrFill) {
+            static const mat4_t identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+            vec4_t enableTextures;
+
+            // the world is drawn untransformed, and its matrix is left unset
+            if (ssrWorld)
+                GLSL_SetUniformMat4(sp, UNIFORM_MODELMATRIX, identity);
+
+            if (pStage->bundle[TB_DIFFUSEMAP].image[0])
+                R_BindAnimatedImageToTMU(&pStage->bundle[TB_DIFFUSEMAP], TB_DIFFUSEMAP);
+            else
+                GL_BindToTMU(tr.whiteImage, TB_DIFFUSEMAP);
+
+            VectorSet4(enableTextures, 0.0f, 0.0f, 0.0f, 0.0f);
+            if (ssrParams[2] > 0.5f) {
+                R_BindAnimatedImageToTMU(&pStage->bundle[TB_SPECULARMAP], TB_SPECULARMAP);
+                enableTextures[2] = 1.0f;
+            }
+            // only where lightall adds a cube map reflection itself
+            if (ssrLit && r_cubeMapping->integer && !r_pbr->integer && !(tr.viewParms.flags & VPF_NOCUBEMAPS) && input->cubemapIndex)
+                enableTextures[3] = 1.0f;
+            GLSL_SetUniformVec4(sp, UNIFORM_ENABLETEXTURES, enableTextures);
+
+            GLSL_SetUniformVec4(sp, UNIFORM_EFFECTPARAMS, ssrParams);
+
+            // pass the prepass depth where the single sample raster and the
+            // multisampled one disagree by a fraction of a pixel
+            qglEnable(GL_POLYGON_OFFSET_FILL);
+        } else if (backEnd.depthFill) {
             if (!(pStage->stateBits & GLS_ATEST_BITS))
                 GL_BindToTMU(tr.whiteImage, TB_COLORMAP);
             else if (pStage->bundle[TB_COLORMAP].image[0] != 0)
@@ -1258,7 +1670,7 @@ void RB_StageIteratorGeneric(void) {
 
     input = &tess;
 
-    if (!input->numVertexes || !input->numIndexes) {
+    if ((!input->numVertexes || !input->numIndexes) && !RB_EdgeChipPending()) {
         return;
     }
 
@@ -1323,7 +1735,9 @@ void RB_StageIteratorGeneric(void) {
         return;
     }
 
-    RB_IterateStagesGeneric(input);
+    // lava and slime: one procedural program instead of the stages (tr_lava.c)
+    if (!RB_LavaSurface(input, RB_IterateStagesGeneric))
+        RB_IterateStagesGeneric(input);
 
     if (glRefConfig.framebufferObject && (r_shadows->integer == 4 || R_EffectActive(r_playerShadows)) && tess.pshadowBits && tess.shader->sort <= SS_OPAQUE && !(tess.shader->surfaceFlags & (SURF_NODLIGHT | SURF_SKY))) {
         ProjectPshadowVBOGLSL();
@@ -1351,7 +1765,7 @@ void RB_EndSurface(void) {
 
     input = &tess;
 
-    if (input->numIndexes == 0 || input->numVertexes == 0) {
+    if ((input->numIndexes == 0 || input->numVertexes == 0) && !RB_EdgeChipPending()) {
         return;
     }
 
@@ -1376,9 +1790,9 @@ void RB_EndSurface(void) {
     }
 
     backEnd.pc.c_shaders++;
-    backEnd.pc.c_vertexes += tess.numVertexes;
-    backEnd.pc.c_indexes += tess.numIndexes;
-    backEnd.pc.c_totalIndexes += tess.numIndexes * tess.numPasses;
+    backEnd.pc.c_vertexes += tess.numVertexes + RB_EdgeChipPendingVerts();
+    backEnd.pc.c_indexes += tess.numIndexes + RB_EdgeChipPendingIndexes();
+    backEnd.pc.c_totalIndexes += (tess.numIndexes + RB_EdgeChipPendingIndexes()) * tess.numPasses;
 
     tess.currentStageIteratorFunc();
 
@@ -1393,6 +1807,7 @@ void RB_EndSurface(void) {
     tess.firstIndex = 0;
     tess.useCacheVao = qfalse;
     tess.useInternalVao = qfalse;
+    RB_EdgeChipReset();
 
     GLimp_LogComment("----------\n");
 }

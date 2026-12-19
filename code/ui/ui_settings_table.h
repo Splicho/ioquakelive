@@ -32,7 +32,7 @@ static const stOption_t stOpts_cg_guny[] = {{"Default", "0"}, {"Left", "18"}, {"
 static const stOption_t stOpts_cg_gunskin[] = {{"Default", "0"}, {"Full Bright", "1"}};
 static const stOption_t stOpts_cg_brasstime[] = {{"None", "0"}, {"Short", "1000"}, {"Normal", "2500"}, {"Long", "5000"}};
 static const stOption_t stOpts_cg_impactmarktime[] = {{"Off", "0"}, {"Short", "2500"}, {"Normal", "5000"}, {"Long", "10000"}};
-static const stOption_t stOpts_cg_plasmastyle[] = {{"No Trail", "1"}, {"Particle Trails", "2"}};
+static const stOption_t stOpts_cg_plasmastyle[] = {{"No Trail", "1"}, {"Particle Trails", "2"}, {"Goo", "3"}, {"Star", "4"}, {"Electric Jelly", "5"}, {"Mercury", "6"}, {"Void", "7"}};
 static const stOption_t stOpts_cg_rocketstyle[] = {{"No Plume", "1"}, {"Fire Plume", "2"}};
 static const stOption_t stOpts_cg_lightningstyle[] = {{"Default", "1"},   {"QuakeWorld", "2"}, {"Team Arena", "3"}, {"Thin Shaft", "4"}, {"Wide Beam", "5"}, {"Transparent", "6"},
                                                            {"OSP 1", "7"},      {"OSP 2", "8"},      {"OSP 3", "9"},      {"OSP 4", "10"},     {"OSP 5", "11"},    {"OSP 6", "12"},
@@ -46,6 +46,15 @@ static const stOption_t stOpts_r_picmip[] = {{"Low", "8"}, {"Medium", "2"}, {"Hi
 static const stOption_t stOpts_r_enablebloom[] = {{"Off", "0"}, {"On (One Pass)", "1"}, {"On (Two Passes)", "2"}};
 static const stOption_t stOpts_cl_renderer[] = {{"OpenGL 1", "opengl1"}, {"OpenGL 2", "opengl2"}};
 static const stOption_t stOpts_effectmode[] = {{"Off", "0"}, {"Always", "1"}, {"Demos Only", "2"}};
+static const stOption_t stOpts_r_filmlut[] = {{"None", ""}, {"Subtle Film", "filmic"}, {"Quake", "quake"}, {"Teal & Orange", "teal_orange"}, {"Cold Steel", "steel"}, {"Warm Golden", "golden"}, {"Bleach Bypass", "bleach_bypass"}, {"Gritty", "gritty"}, {"Punchy", "punchy"}, {"Neutral (Test)", "neutral"}};
+static const stOption_t stOpts_cg_smoke[] = {{"Classic", "0"}, {"Lit Particles", "1"}, {"Volumetric", "2"}};
+static const stOption_t stOpts_r_smokevolumequality[] = {{"Low", "1"}, {"Medium", "2"}, {"High", "3"}};
+static const stOption_t stOpts_r_sunshafts[] = {{"Off", "0"}, {"Shadow Traced", "1"}, {"Screen Space", "2"}};
+static const stOption_t stOpts_cg_gore[] = {{"Off", "0"}, {"Light", "1"}, {"Heavy", "2"}};
+static const stOption_t stOpts_cg_goreQuality[] = {{"Classic Marks", "0"}, {"Liquid (Play)", "1"}, {"Liquid (Capture)", "2"}};
+static const stOption_t stOpts_r_lava[] = {{"Original", "0"}, {"Flowing Crust", "1"}, {"Crust + Bubbles", "2"}, {"Simulated Crust", "3"}};
+static const stOption_t stOpts_r_lavalook[] = {{"No Crust", "1"}, {"Drifting Floes", "2"}, {"Half Crusted", "3"}};
+static const stOption_t stOpts_r_ao[] = {{"Off", "0"}, {"Game (Half Res)", "1"}, {"Capture (Full Res)", "2"}};
 static const stOption_t stOpts_r_dlightmode[] = {{"Classic", "0"}, {"Per Pixel", "1"}, {"Per Pixel + Shadows", "2"}};
 static const stOption_t stOpts_r_sunshadows[] = {{"Off", "0"}, {"Maps Built For It", "1"}, {"Any Map With A Sun", "2"}};
 static const stOption_t stOpts_r_ext_framebuffer_multisample[] = {{"Off", "0"}, {"2x", "2"}, {"4x", "4"}, {"8x", "8"}};
@@ -308,7 +317,7 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_WEAPONS, "Brass Ejections", "cg_brasstime", ST_SELECT, 0.0f, 0.0f, 0.0f, stOpts_cg_brasstime, 4, "The amount of time brass ejections remain in the worldspace.", 0},
     {ST_TAB_WEAPONS, "Impact Marks", "cg_impactmarktime", ST_SELECT, 0.0f, 10000.0f, 0.0f, stOpts_cg_impactmarktime, 4, NULL, 0},
     {ST_TAB_WEAPONS, "Bubble Trail", "cg_bubbletrail", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Draw a bubble trail for weapon projectiles that travel underwater.", 0},
-    {ST_TAB_WEAPONS, "Plasma Style", "cg_plasmastyle", ST_SELECT, 1.0f, 2.0f, 0.0f, stOpts_cg_plasmastyle, 2, "Customize the plasma to either exclude or include a particle trail.", 0},
+    {ST_TAB_WEAPONS, "Plasma Style", "cg_plasmastyle", ST_SELECT, 1.0f, 7.0f, 0.0f, stOpts_cg_plasmastyle, 7, "Plasma bolts: no trail, particle trails, or goo, star, electric jelly, mercury and void (OpenGL2 traces them; other renderers use sprites).", 0},
     {ST_TAB_WEAPONS, "Rocket Style", "cg_rocketstyle", ST_SELECT, 1.0f, 2.0f, 0.0f, stOpts_cg_rocketstyle, 2, "Customize the rocket explosion to either exclude or include a fire plume.", 0},
     {ST_TAB_WEAPONS, "Lightning Style", "cg_lightningstyle", ST_SELECT, 1.0f, 14.0f, 0.0f, stOpts_cg_lightningstyle, 14, "Customize the lightning gun stream effect, including Transparent and the OSP beams.", 0},
     {ST_TAB_WEAPONS, "Lightning Impact", "cg_lightningimpact", ST_BOOL, 0.0f, 1.0f, 1.0f, NULL, 0, "Draw the lightning gun impact effect on surfaces.", 0},
@@ -389,6 +398,9 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_VIDEO, "Contrast", "r_filmContrast", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Deepens shadows and lifts highlights.", 0, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Saturation", "r_filmSaturation", ST_RANGE, 0.0f, 2.0f, 0.05f, NULL, 0, "1 leaves colours alone, 0 is black and white.", 0, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Split Toning", "r_filmTint", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Cools the shadows and warms the highlights.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Color Look (LUT)", "r_filmLut", ST_SELECT, 0.0f, 0.0f, 0.0f, stOpts_r_filmlut, 10, "A ready made colour grade, like a film or photo filter. Applied after the sliders above. Your own .cube files go in luts/ and are set with r_filmLut.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Look Strength", "r_filmLutStrength", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "How much of the colour look to use. 0 is none, 1 is all of it.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Per Map Looks", "r_filmLutPerMap", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Use luts/maps/<mapname>.cube instead on maps that have one.", 1, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Sharpen", "r_filmSharpen", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Counters the softness of antialiasing and bloom.", 1, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Vignette", "r_filmVignette", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Darkens the corners of the view.", 1, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Film Grain", "r_filmGrain", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, "Fine animated noise over the view.", 1, "cl_renderer", "opengl2"},
@@ -413,11 +425,63 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_VIDEO, "Focus Distance", "r_dofFocus", ST_RANGE, 0.0f, 4000.0f, 50.0f, NULL, 0, "In world units. 0 focuses on whatever is at the centre of the view.", 0, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Focus Range", "r_dofRange", ST_RANGE, 50.0f, 3000.0f, 50.0f, NULL, 0, "Distance from the focus at which the blur reaches full strength.", 1, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Blur Size", "r_dofStrength", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, NULL, 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Ambient Particles", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1},
+    {ST_TAB_VIDEO, "Enabled", "cg_ambientParticles", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_effectmode, 3, "Dust motes that drift in the air and glint where the light is strong. Demos Only keeps them off while you play.", 0},
+    {ST_TAB_VIDEO, "Density", "cg_ambientParticleDensity", ST_RANGE, 0.0f, 4.0f, 0.25f, NULL, 0, "How many motes float around the view.", 0},
+    {ST_TAB_VIDEO, "Size", "cg_ambientParticleSize", ST_RANGE, 0.25f, 4.0f, 0.25f, NULL, 0, NULL, 1},
+    {ST_TAB_VIDEO, "Brightness", "cg_ambientParticleBrightness", ST_RANGE, 0.0f, 4.0f, 0.1f, NULL, 0, NULL, 1},
+    {ST_TAB_VIDEO, "Embers", "cg_ambientEmbers", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Sparks rising from lava and flames.", 0},
     {ST_TAB_VIDEO, "Water Refraction", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Enabled", "r_waterRefraction", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_effectmode, 3, "Ripple what is seen through water surfaces. The first time you enable it, press Apply video settings.", 0, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Strength", "r_waterRefractionStrength", ST_RANGE, 0.0f, 1.0f, 0.05f, NULL, 0, NULL, 0, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Ripple Size", "r_waterRefractionScale", ST_RANGE, 8.0f, 256.0f, 8.0f, NULL, 0, "In world units.", 1, "cl_renderer", "opengl2"},
     {ST_TAB_VIDEO, "Ripple Speed", "r_waterRefractionSpeed", ST_RANGE, 0.0f, 3.0f, 0.1f, NULL, 0, "0 freezes the ripples.", 1, "cl_renderer", "opengl2"},
+    /* The fork's effects, one section per family. Add a new effect cvar to its
+       section, gate it on cl_renderer opengl2 when only that renderer has it,
+       and end its tip with "Press Apply video settings." when it is latched or
+       needs a vid_restart to turn on. */
+    {ST_TAB_VIDEO, "Effects", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1},
+    {ST_TAB_VIDEO, "Missile Smoke", "cg_smoke", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_cg_smoke, 3, "Rocket and grenade trails. Lit Particles are shaded by the map light; Volumetric is real smoke that drifts and is pushed by players and explosions (needs OpenGL 4.3).", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Volumetric Smoke Quality", "r_smokeVolumeQuality", ST_SELECT, 1.0f, 3.0f, 0.0f, stOpts_r_smokevolumequality, 3, "Grid size and ray march steps of Volumetric smoke. High costs the most.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Smoke Prewarm (Demos)", "r_smokePrewarm", ST_RANGE, 0.0f, 5.0f, 0.5f, NULL, 0, "Seconds of a demo replayed before a seek target so the smoke is already there. 0 starts without smoke.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Explosion Lights", "cg_lightFx", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Coloured explosion lights with a hot flash that cools as it fades, and a faint glow over players. Needs Dynamic Light.", 0},
+    {ST_TAB_VIDEO, "Shock Waves", "r_shockwave", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_effectmode, 3, "Bend the view in an expanding ring around explosions and rail impacts. The first time you enable it, press Apply video settings.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Sun Shafts", "r_sunShafts", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_r_sunshafts, 3, "Soft beams of sunlight in the air. Shadow Traced follows Sun Shadows when they are drawn, else falls back to Screen Space.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Lava & Slime", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Lava Surface", "r_lava", ST_SELECT, 0.0f, 3.0f, 0.0f, stOpts_r_lava, 4, "Modern lava: crust plates with glowing cracks that flow. Bubbles grow and burst; Simulated Crust also moves the crust of the pools.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Crust", "r_lavaLook", ST_SELECT, 1.0f, 3.0f, 0.0f, stOpts_r_lavalook, 3, "How much crust covers the modern lava.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Slime & Acid Too", "r_lavaSlime", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Draw slime and acid the modern way as well, with their own colour.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Lava Glow", "r_lavaGlow", ST_RANGE, 0.2f, 4.0f, 0.1f, NULL, 0, "Brightness of the lava's own light.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Flow Speed", "r_lavaSpeed", ST_RANGE, 0.0f, 4.0f, 0.1f, NULL, 0, NULL, 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Bubble Splashes", "cg_lavaBubbles", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Droplets, sparks and a flash where bubbles burst near you. Needs Crust + Bubbles or more.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Lava Lights", "cg_lavaLights", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Warm flickering light from the lava onto what is around it. Needs Crust + Bubbles or more.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Heat Haze", "r_heatHaze", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_effectmode, 3, "Shimmer of the hot air over lava. The first time you enable it, press Apply video settings.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Heat Haze Strength", "r_heatHazeStrength", ST_RANGE, 0.0f, 4.0f, 0.1f, NULL, 0, "How far the hot air bends the view.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Lava Smoke", "cg_lavaSmoke", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_effectmode, 3, "Smoke over lava, lit from below.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Event Effects", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1},
+    {ST_TAB_VIDEO, "Teleports", "cg_eventFxTeleport", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_effectmode, 3, "Flash and sparks where players teleport or respawn. Demos Only keeps it off while you play.", 0},
+    {ST_TAB_VIDEO, "Impacts", "cg_eventFxImpacts", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_effectmode, 3, "Sparks and chips off metal and stone where missiles and bullets hit.", 0},
+    {ST_TAB_VIDEO, "Jump Pads", "cg_eventFxJumpPad", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_effectmode, 3, "A short burst when a jump pad throws a player.", 0},
+    {ST_TAB_VIDEO, "Railgun", "cg_eventFxRail", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_effectmode, 3, "Sparks in the shooter's rail colour where a rail shot hits.", 1},
+    {ST_TAB_VIDEO, "Lightning Gun", "cg_eventFxLightning", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_effectmode, 3, "Small arcs crawl over players hit by the lightning gun.", 1},
+    {ST_TAB_VIDEO, "Gore", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1},
+    {ST_TAB_VIDEO, "Enabled", "cg_gore", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_cg_gore, 3, "Blood spray, mist and drops on hits and gibs. Needs blood on. The options below need it too.", 0},
+    {ST_TAB_VIDEO, "Blood Quality", "cg_goreQuality", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_cg_goreQuality, 3, "Liquid blood lit by the surface it lands on, running and drying. Capture is heavier, for recording demos.", 0},
+    {ST_TAB_VIDEO, "Amount of Blood", "cg_goreAmount", ST_RANGE, 0.25f, 2.0f, 0.25f, NULL, 0, "How much blood each hit and gib spills.", 1},
+    {ST_TAB_VIDEO, "Blood Stain Time", "cg_goreMarkTime", ST_RANGE, 0.0f, 60000.0f, 1000.0f, NULL, 0, "Milliseconds blood marks stay, drying as they age. 0 uses the normal mark time.", 0},
+    {ST_TAB_VIDEO, "Keep Off Glass", "cg_goreMask", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_effectmode, 3, "Blood never paints over glass, water or the holes of grates. Demos Only keeps it off while you play.", 0},
+    {ST_TAB_VIDEO, "Blood Runs", "cg_goreRun", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Blood crawls down walls, pools on floors and drips from ceilings.", 1},
+    {ST_TAB_VIDEO, "Blood in Water", "cg_goreWater", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Blood that reaches water spreads as dark red clouds.", 1},
+    {ST_TAB_VIDEO, "Materials & Reflections", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Normal Maps", "r_normalMapping", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Surface relief from the _n maps of HD texture packs. Press Apply video settings.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Specular Maps", "r_specularMapping", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Shine and roughness from the _s maps of HD texture packs. Press Apply video settings.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Cube Map Reflections", "r_cubeMapping", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Reflections of the surroundings on shiny surfaces. Specular Maps need it to look right. Press Apply video settings.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Screen Space Reflections", "r_ssr", ST_BOOL, 0.0f, 1.0f, 0.0f, NULL, 0, "Players and lights on screen reflect in metal, wet stone and other glossy surfaces.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Reflection Strength", "r_ssrIntensity", ST_RANGE, 0.0f, 2.0f, 0.1f, NULL, 0, NULL, 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Reflectivity", "r_ssrF0Scale", ST_RANGE, 0.0f, 10.0f, 0.5f, NULL, 0, "How strongly surfaces reflect when seen head on.", 0, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Horizon Occlusion (GTAO)", "r_ao", ST_SELECT, 0.0f, 2.0f, 0.0f, stOpts_r_ao, 3, "Contact shadows in corners, edges and joints. Capture is for recording videos. Press Apply video settings.", 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Occlusion Strength", "r_aoIntensity", ST_RANGE, 0.0f, 2.0f, 0.1f, NULL, 0, NULL, 1, "cl_renderer", "opengl2"},
+    {ST_TAB_VIDEO, "Occlusion Radius", "r_aoRadius", ST_RANGE, 8.0f, 256.0f, 8.0f, NULL, 0, "Reach of the occlusion in world units. A player is 56 tall.", 1, "cl_renderer", "opengl2"},
     {ST_TAB_SOUND, "Sound", NULL, ST_HEADING, 0.0f, 0.0f, 0.0f, NULL, 0, NULL, -1},
     {ST_TAB_SOUND, "Master Volume", "s_volume", ST_RANGE, 0.0f, 2.0f, 0.1f, NULL, 0, "Adjust the master game volume.", 0},
     {ST_TAB_SOUND, "Music Volume", "s_musicvolume", ST_RANGE, 0.0f, 2.0f, 0.1f, NULL, 0, "Adjust the in-game music volume.", 0},
@@ -457,6 +521,24 @@ static const stCvar_t stCvars[] = {
     {ST_TAB_STREAMING, "Replay", "replay", ST_BIND, 0.0f, 0.0f, 0.0f, NULL, 0, "Save the last seconds of gameplay as a video. Replays are saved in videos/replays, and videos/replay.mp4 always contains the latest one, ready to use in OBS.", 1},
     {ST_TAB_STREAMING, "Split Screen", "split", ST_BIND, 0.0f, 0.0f, 0.0f, NULL, 0, "While spectating, show the followed player and another player side by side. Press again to return to the normal view.", 1},
     {ST_TAB_STREAMING, "Next Split Player", "splitnext", ST_BIND, 0.0f, 0.0f, 0.0f, NULL, 0, "Change the player shown on the right side of the split screen.", 1},
+};
+
+/* Cvars of the rows above that the cgame only registers when a map loads.
+   The menu registers them with the cgame's defaults, so before the first map
+   they show their value instead of "Select..." and a change is archived. */
+static const struct {
+    const char* name;
+    const char* value;
+} stLateCvars[] = {
+    {"cg_lightFx", "0"},
+    {"cg_lavaSmoke", "0"},
+    {"cg_lavaBubbles", "1"},
+    {"cg_lavaLights", "1"},
+    {"cg_eventFxTeleport", "0"},
+    {"cg_eventFxImpacts", "0"},
+    {"cg_eventFxRail", "0"},
+    {"cg_eventFxLightning", "0"},
+    {"cg_eventFxJumpPad", "0"},
 };
 
 static const char* const stTabNames[] = {"INPUT", "GAMEPAD", "BASIC", "GAME", "CROSSHAIR", "HUD", "TEAM", "WEAPONS", "VIDEO", "SOUND", "SPECTATING", "STREAMING"};

@@ -66,3 +66,5 @@ profile
 *.pk3
 misc/msvc/.vs/
 misc/msvc/.res
+# agent scratch space (run dirs, bundles, delivery dirs)
+.work/

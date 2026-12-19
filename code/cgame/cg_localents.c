@@ -28,7 +28,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 localEntity_t cg_localEntities[MAX_LOCAL_ENTITIES];
 localEntity_t cg_activeLocalEntities;
 localEntity_t* cg_freeLocalEntities;
-static localEntity_t *cg_fxUpdatingEntity, *cg_nextLocalEntity;
+localEntity_t* cg_fxUpdatingEntity; // the one CG_AddLocalEntities is updating
+static localEntity_t* cg_nextLocalEntity;
 unsigned int cg_localEntitySerial;
 
 void CG_InitLocalEntities(void) {
@@ -102,6 +103,26 @@ void CG_BloodTrail(localEntity_t* le) {
     t = step * ((cg.time - cg.frametime + step) / step);
     t2 = step * (cg.time / step);
 
+    if (CG_GoreFluidOn()) {
+        /* FX-17: liquid drops shed along the way instead of flat spray sprites */
+        if (cg.time - le->startTime > 1500) {
+            return;
+        }
+        for (; t <= t2; t += step) {
+            vec3_t vel;
+
+            BG_EvaluateTrajectory(&le->pos, t, newOrigin);
+            BG_EvaluateTrajectoryDelta(&le->pos, t, vel);
+            VectorScale(vel, 0.3f, vel);
+            vel[0] += crandom() * 25.0f;
+            vel[1] += crandom() * 25.0f;
+            vel[2] += crandom() * 25.0f;
+            CG_GoreFluidSpawn(newOrigin, vel, 0.7f + 0.6f * random(), FLUID_DROP, 1.0f,
+                              (rand() & 3) == 0 ? GORE_STAIN_DROP : -1, t);
+        }
+        return;
+    }
+
     for (; t <= t2; t += step) {
         BG_EvaluateTrajectory(&le->pos, t, newOrigin);
 
@@ -171,8 +192,14 @@ void CG_FragmentBounceMark(localEntity_t* le, trace_t* trace) {
 
     if (le->leMarkType == LEMT_BLOOD) {
         radius = 16 + (rand() & 31);
-        CG_ImpactMark(cgs.media.bloodSprayShaders[rand() & 3], trace->endpos, trace->plane.normal, random() * 360,
-                      1, 1, 1, 1, qtrue, radius, qfalse);
+        if (CG_GoreActive()) {
+            /* stock body parts thrown by cg_gore: the FX-16 stains (masks, runs) */
+            CG_GoreStainMark(cgs.media.bloodSprayShaders[rand() & 3], trace->endpos, trace->plane.normal, radius, 1.0f,
+                             GORE_STAIN_CHUNK);
+        } else {
+            CG_ImpactMark(cgs.media.bloodSprayShaders[rand() & 3], trace->endpos, trace->plane.normal, random() * 360,
+                          1, 1, 1, 1, qtrue, radius, qfalse);
+        }
     } else if (le->leMarkType == LEMT_ELECTROGIB) {
         CG_ImpactMark(cgs.media.burnMarkShader, trace->endpos, trace->plane.normal,
                       random() * 360, 1, 1, 1, 1, qtrue, 5, qfalse);
@@ -234,6 +261,18 @@ void CG_ReflectVelocity(localEntity_t* le, trace_t* trace) {
     }
 }
 
+/*
+A gib or a brass shell: one the viewer cannot see casts no shadow
+(cg_occludedFx), or the gibs of a hidden kill would show through the walls.
+*/
+static void CG_AddFragmentEntity(localEntity_t* le) {
+    le->refEntity.renderfx &= ~RF_OCCLUDED;
+    if (CG_PointOccluded(le->refEntity.origin)) {
+        le->refEntity.renderfx |= RF_OCCLUDED;
+    }
+    trap_R_AddRefEntityToScene(&le->refEntity);
+}
+
 void CG_AddFragment(localEntity_t* le) {
     vec3_t newOrigin;
     trace_t trace;
@@ -248,10 +287,12 @@ void CG_AddFragment(localEntity_t* le) {
             le->refEntity.renderfx |= RF_LIGHTING_ORIGIN;
             oldZ = le->refEntity.origin[2];
             le->refEntity.origin[2] -= 16 * (1.0 - (float)t / SINK_TIME);
-            trap_R_AddRefEntityToScene(&le->refEntity);
+            CG_AddFragmentEntity(le);
+            CG_WeaponFxFragment(le);
             le->refEntity.origin[2] = oldZ;
         } else {
-            trap_R_AddRefEntityToScene(&le->refEntity);
+            CG_AddFragmentEntity(le);
+            CG_WeaponFxFragment(le);
         }
 
         return;
@@ -270,7 +311,8 @@ void CG_AddFragment(localEntity_t* le) {
             AnglesToAxis(angles, le->refEntity.axis);
         }
 
-        trap_R_AddRefEntityToScene(&le->refEntity);
+        CG_AddFragmentEntity(le);
+        CG_WeaponFxFragment(le);
 
         if (le->leMarkType == LEMT_ELECTROGIB) {
             CG_ElectroGibTrail(le);
@@ -294,7 +336,8 @@ void CG_AddFragment(localEntity_t* le) {
 
     CG_ReflectVelocity(le, &trace);
 
-    trap_R_AddRefEntityToScene(&le->refEntity);
+    CG_AddFragmentEntity(le);
+    CG_WeaponFxFragment(le);
 }
 
 void CG_AddFadeRGB(localEntity_t* le) {
@@ -933,6 +976,12 @@ static void CG_Add_FX_Emitted_Light (localEntity_t *le)
 		EmitterScript = qfalse;
 		le->lastRunTime = cg.time;
 	}
+	if (CG_EventFxOwnsScript(le->emitterScript) && CG_EventFxSkipLight()) {
+		return;
+	}
+	if (CG_LightOccluded(ScriptVars.origin)) {
+		return; // cg_occludedFx
+	}
 	trap_R_AddLightToScene(ScriptVars.origin, ScriptVars.size, ScriptVars.color[0], ScriptVars.color[1], ScriptVars.color[2]);
 }
 static void CG_Add_FX_Emitted_Sound (localEntity_t *le)
@@ -983,6 +1032,8 @@ static void CG_Add_FX_Emitted_LoopSound (localEntity_t *le)
 
 void CG_AddLocalEntities(void) {
     localEntity_t *le;
+    qboolean profiling = CG_EventFxClock() > 0;
+    int efxEmitters = 0;
 
     le = cg_activeLocalEntities.prev;
     for (; le != &cg_activeLocalEntities; le = cg_nextLocalEntity) {
@@ -998,13 +1049,22 @@ void CG_AddLocalEntities(void) {
             }
         }
 
-        switch (le->fxType) {
-            case LEFX_EMIT: CG_Add_FX_Emitted(le); continue;
-            case LEFX_SCRIPT: CG_Run_FX_Emitted_Script(le); continue;
-            case LEFX_EMIT_LIGHT: CG_Add_FX_Emitted_Light(le); continue;
-            case LEFX_EMIT_SOUND: CG_Add_FX_Emitted_Sound(le); continue;
-            case LEFX_EMIT_LOOPSOUND: CG_Add_FX_Emitted_LoopSound(le); continue;
-            default: break;
+        if (le->fxType >= LEFX_EMIT && le->fxType <= LEFX_EMIT_LOOPSOUND) {
+            double t0 = 0;
+            if (profiling && CG_EventFxOwnsScript(le->emitterScript)) {
+                t0 = CG_EventFxClock();
+                efxEmitters++;
+            }
+            switch (le->fxType) {
+                case LEFX_EMIT: CG_Add_FX_Emitted(le); break;
+                case LEFX_SCRIPT: CG_Run_FX_Emitted_Script(le); break;
+                case LEFX_EMIT_LIGHT: CG_Add_FX_Emitted_Light(le); break;
+                case LEFX_EMIT_SOUND: CG_Add_FX_Emitted_Sound(le); break;
+                case LEFX_EMIT_LOOPSOUND: CG_Add_FX_Emitted_LoopSound(le); break;
+                default: break;
+            }
+            CG_EventFxProfileAdd(EFXP_EMITTERS, t0);
+            continue;
         }
         switch (le->leType) {
             default:
@@ -1061,8 +1121,20 @@ void CG_AddLocalEntities(void) {
             case LE_SHOWREFENTITY:
                 CG_AddRefEntity(le);
                 break;
+
+            case LE_GORE_BLOOD:
+                CG_AddGoreBlood(le);
+                break;
+
+            case LE_GORE_CHUNK:
+                CG_AddGoreChunk(le);
+                break;
         }
     }
     cg_fxUpdatingEntity = NULL;
     cg_nextLocalEntity = NULL;
+    CG_EventFxFlush();
+    if (profiling) {
+        CG_EventFxProfileCount(efxEmitters, -1);
+    }
 }

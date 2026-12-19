@@ -957,6 +957,8 @@ typedef struct {
 
 static consoleCommand_t commands[] = {
     {"viewpos", CG_Viewpos_f},
+    {"demostate", CG_DemoState_f},
+    {"dc", CG_Director_f},
     {"+scores", CG_ScoresDown_f},
     {"-scores", CG_ScoresUp_f},
     {"+acc", CG_AccDown_f},
@@ -1021,8 +1023,27 @@ static consoleCommand_t commands[] = {
     {"print", CG_Print_f},
     {"kill", CG_Kill_f},
     {"clientmute", CG_ClientMute_f},
+    {"broadcast", CG_Broadcast_f},
     {"split", CG_Split_f},
     {"splitnext", CG_SplitNext_f},
+    {"goretest", CG_GoreTest_f},
+    {"gorespray", CG_GoreSpray_f},
+    {"wetsplash", CG_WetSplashTest_f},
+    {"shockwavetest", CG_ShockwaveTest_f},
+    {"railstyletest", CG_RailStyleTest_f},
+    {"plasmatest", CG_PlasmaTest_f},
+    {"weaponFxTest", CG_WeaponFxTest_f},
+    {"weaponFxProfile", CG_WeaponFxProfile_f},
+    {"impactDebrisTest", CG_ImpactDebrisTest_f},
+    {"impactDebrisProfile", CG_ImpactDebrisProfile_f},
+    {"railtrailtest", CG_RailTrailTest_f},
+    {"lightfxtest", CG_LightFxTest_f},
+    {"lightfxstats", CG_LightFxStats_f},
+{"lightfxclamp", CG_LightFxClamp_f},
+    {"eventfxreload", CG_EventFxReload_f},
+    {"eventfxlist", CG_EventFxList_f},
+    {"eventfxtest", CG_EventFxTest_f},
+    {"eventfxprofile", CG_EventFxProfile_f},
 };
 
 qboolean CG_ConsoleCommand(void) {

@@ -37,6 +37,8 @@ int r_numpolyverts;
 void R_InitNextFrame(void) {
     backEndData->commands.used = 0;
 
+    R_BeamFxNextFrame();
+
     r_firstSceneDrawSurf = 0;
 
     r_numdlights = 0;
@@ -52,6 +54,10 @@ void R_InitNextFrame(void) {
 }
 
 void RE_ClearScene(void) {
+    R_ClearShockwaves();
+    R_ClearBeamFx();
+    R_ClearPlasmaBolts();
+    R_ClearHeatVolumes();
     r_firstSceneDlight = r_numdlights;
     r_firstSceneEntity = r_numentities;
     r_firstScenePoly = r_numpolys;
@@ -66,6 +72,8 @@ void R_AddPolygonSurfaces(void) {
     tr.currentEntityNum = REFENTITYNUM_WORLD;
     tr.shiftedEntityNum = tr.currentEntityNum << QSORT_REFENTITYNUM_SHIFT;
     fogMask = -((tr.refdef.rdflags & RDF_NOFOG) == 0);
+
+    R_SoftSpritesPolys();
 
     for (i = 0, poly = tr.refdef.polys; i < tr.refdef.numPolys; i++, poly++) {
         sh = R_GetShaderByHandle(poly->hShader);
@@ -98,6 +106,7 @@ void RE_AddPolyToScene(qhandle_t hShader, int numVerts, const polyVert_t* verts,
         poly->hShader = hShader;
         poly->numVerts = numVerts;
         poly->verts = &backEndData->polyVerts[r_numpolyverts];
+        poly->softSize = 0.0f;
 
         Com_Memcpy(poly->verts, &verts[numVerts * j], numVerts * sizeof(*verts));
 
@@ -139,6 +148,30 @@ void RE_AddRefEntityToScene(const refEntity_t* ent) {
     vec3_t cross;
 
     if (!tr.registered) {
+        return;
+    }
+    if (ent->reType == RT_SMOKE) {
+        R_SmokeAddEvent(ent);
+        return;
+    }
+    if (ent->reType == RT_SHOCKWAVE && ent->frame == 2) {
+        R_AddHeatVolume(ent);
+        return;
+    }
+    if (ent->reType == RT_SHOCKWAVE) {
+        R_AddShockwave(ent);
+        return;
+    }
+    if (ent->reType == RT_FLUID) {
+        R_FluidAddEntity(ent);
+        return;
+    }
+    if (ent->reType == RT_BEAMFX) {
+        R_AddBeamFx(ent);
+        return;
+    }
+    if (ent->reType == RT_PLASMA) {
+        R_AddPlasmaBolt(ent);
         return;
     }
     if (r_numentities >= MAX_REFENTITIES) {
@@ -188,6 +221,8 @@ void RE_AddDynamicLightToScene(const vec3_t org, float intensity, float r, float
     dl->color[1] = g;
     dl->color[2] = b;
     dl->additive = additive;
+    dl->shadowSlot = -1;
+    dl->shadowFaces = 0;
 }
 
 void RE_AddLightToScene(const vec3_t org, float intensity, float r, float g, float b) {
@@ -307,6 +342,11 @@ void RE_BeginScene(const refdef_t* fd) {
     tr.refdef.numPolys = r_numpolys - r_firstScenePoly;
     tr.refdef.polys = &backEndData->polys[r_firstScenePoly];
 
+    R_TakeShockwaves(&tr.refdef);
+    R_TakeBeamFx(&tr.refdef);
+    R_TakePlasmaBolts(&tr.refdef);
+    R_TakeHeatVolumes(&tr.refdef);
+
     tr.refdef.num_pshadows = 0;
     tr.refdef.pshadows = &backEndData->pshadows[0];
 
@@ -330,6 +370,8 @@ void RE_EndScene(void) {
 void RE_RenderScene(const refdef_t* fd) {
     viewParms_t parms;
     int startTime;
+    refdef_t chipView;
+    qboolean worldOnly = qfalse;
 
     if (!tr.registered) {
         return;
@@ -346,7 +388,38 @@ void RE_RenderScene(const refdef_t* fd) {
         ri.Error(ERR_DROP, "R_RenderScene: NULL worldmodel");
     }
 
+    // r_edgeChip checking aids (edgechip_sweep, edgechip_view)
+    if (r_edgeChip->integer && R_EdgeChipSweepView(fd, &chipView, &worldOnly))
+        fd = &chipView;
+
     RE_BeginScene(fd);
+
+    /*
+    The smoke prewarm of a demo seek (RDF_SIMULATE): the smoke takes this
+    scene's trails and runs its steps, and nothing is drawn.  The liquid gore
+    takes its drops too, so they do not pile up for the next scene.
+    */
+    if ((fd->rdflags & (RDF_SIMULATE | RDF_NOWORLDMODEL)) == RDF_SIMULATE) {
+        R_SmokeBeginScene(&tr.refdef);
+        R_FluidBeginScene(&tr.refdef);
+        R_AddSmokeSimulateCmd();
+        tr.frameSimulated = qtrue;
+        RE_EndScene();
+        tr.frontEndMsec += ri.Milliseconds() - startTime;
+        return;
+    }
+    tr.frameDrawn = qtrue;
+
+    if (worldOnly) {
+        tr.refdef.num_entities = 0;
+        tr.refdef.num_dlights = 0;
+        tr.refdef.numPolys = 0;
+    }
+
+    if (!(fd->rdflags & RDF_NOWORLDMODEL)) {
+        R_SmokeBeginScene(&tr.refdef);
+        R_FluidBeginScene(&tr.refdef);
+    }
 
     if (!(fd->rdflags & RDF_NOWORLDMODEL) && tr.refdef.num_dlights && r_dlightMode->integer >= 2) {
         R_RenderDlightCubemaps(fd);
@@ -355,6 +428,9 @@ void RE_RenderScene(const refdef_t* fd) {
     if (glRefConfig.framebufferObject && !(fd->rdflags & RDF_NOWORLDMODEL) && (r_shadows->integer == 4 || R_EffectActive(r_playerShadows))) {
         R_RenderPshadowMaps(fd);
     }
+
+    // r_dlightShadows: the cube faces of the strongest dynamic lights
+    R_RenderDlightShadowMaps(fd);
 
     if (glRefConfig.framebufferObject && R_SUNLIGHT_MODE() && !(fd->rdflags & RDF_NOWORLDMODEL) && (r_forceSun->integer || tr.sunShadows)) {
         if (r_shadowCascadeZFar->integer != 0) {
@@ -405,6 +481,9 @@ void RE_RenderScene(const refdef_t* fd) {
     VectorCopy(fd->viewaxis[2], parms.or.axis[2]);
 
     VectorCopy(fd->vieworg, parms.pvsOrigin);
+
+    // r_taa: whether this is the anti-aliased view of the frame
+    parms.taaView = R_TaaBeginScene(fd);
 
     if (!(fd->rdflags & RDF_NOWORLDMODEL) && R_DEPTH_PREPASS() && ((r_forceSun->integer) || tr.sunShadows)) {
         parms.flags = VPF_USESUNLIGHT;

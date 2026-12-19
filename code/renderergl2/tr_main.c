@@ -593,7 +593,7 @@ void R_SetupProjection(viewParms_t* dest, float zProj, float zFar, qboolean comp
 void R_SetupProjectionZ(viewParms_t* dest) {
     float zNear, zFar, depth;
 
-    zNear = r_znear->value;
+    zNear = dest->zNear > 0.0f ? dest->zNear : r_znear->value;
     zFar = dest->zFar;
 
     depth = zFar - zNear;
@@ -1099,6 +1099,43 @@ void R_DecomposeSort(uint64_t sort, int* entityNum, shader_t** shader, int* fogN
     *dlightMap = sort & 1;
 }
 
+static int R_CompareCubemaps(const void* a, const void* b) {
+    return ((const drawSurf_t*)a)->cubemapIndex - ((const drawSurf_t*)b)->cubemapIndex;
+}
+
+/*
+The world arrives in BSP order, so surfaces that share a shader come with
+their cube maps interleaved, and every change of cube map starts a new batch:
+on blackcathedral four to five times as many draws with r_cubeMapping 1.
+Group each run of opaque surfaces with the same sort key by cube map.  Their
+order among themselves does not show (the depth test decides), and with
+r_cubeMapping 0 every index is 0, so nothing moves.
+*/
+static void R_GroupByCubemap(drawSurf_t* drawSurfs, int numDrawSurfs) {
+    int start, end;
+
+    if (!r_cubeMapping->integer || !tr.numCubemaps)
+        return;
+
+    for (start = 0; start < numDrawSurfs; start = end) {
+        qboolean mixed = qfalse;
+
+        for (end = start + 1; end < numDrawSurfs && drawSurfs[end].sort == drawSurfs[start].sort; end++) {
+            if (drawSurfs[end].cubemapIndex != drawSurfs[start].cubemapIndex)
+                mixed = qtrue;
+        }
+
+        if (mixed) {
+            shader_t* shader;
+            int entityNum, fogNum, dlighted, pshadowed;
+
+            R_DecomposeSort(drawSurfs[start].sort, &entityNum, &shader, &fogNum, &dlighted, &pshadowed);
+            if (shader && shader->sort <= SS_OPAQUE)
+                qsort(drawSurfs + start, end - start, sizeof(drawSurf_t), R_CompareCubemaps);
+        }
+    }
+}
+
 void R_SortDrawSurfs(drawSurf_t* drawSurfs, int numDrawSurfs) {
     shader_t* shader;
     int fogNum;
@@ -1113,6 +1150,7 @@ void R_SortDrawSurfs(drawSurf_t* drawSurfs, int numDrawSurfs) {
     }
 
     R_RadixSort(drawSurfs, numDrawSurfs);
+    R_GroupByCubemap(drawSurfs, numDrawSurfs);
 
     if (tr.viewParms.flags & (VPF_SHADOWMAP | VPF_DEPTHSHADOW)) {
         R_AddDrawSurfCmd(drawSurfs, numDrawSurfs);
@@ -1154,6 +1192,16 @@ static void R_AddEntitySurface(int entityNum) {
     tr.shiftedEntityNum = tr.currentEntityNum << QSORT_REFENTITYNUM_SHIFT;
 
     if ((ent->e.renderfx & RF_FIRST_PERSON) && (tr.viewParms.flags & VPF_NOVIEWMODEL)) {
+        return;
+    }
+
+    // a model the viewer cannot see casts nothing into the sun or light shadow maps
+    if ((ent->e.renderfx & RF_OCCLUDED) && (tr.viewParms.flags & (VPF_SHADOWMAP | VPF_DEPTHSHADOW))) {
+        return;
+    }
+
+    // a dynamic light's shadow: not the model the light sits in, nor one out of its reach
+    if ((tr.viewParms.flags & VPF_DLIGHTSHADOW) && R_DlightShadowSkipEntity(ent)) {
         return;
     }
 
@@ -1227,9 +1275,12 @@ void R_AddEntitySurfaces(void) {
 void R_GenerateDrawSurfs(void) {
     R_AddWorldSurfaces();
 
-    R_AddPolygonSurfaces();
+    // a dynamic light's shadow face: polygons (marks, particles) are all blended
+    if (!(tr.viewParms.flags & VPF_DLIGHTSHADOW)) {
+        R_AddPolygonSurfaces();
+    }
 
-    if (!(tr.viewParms.flags & VPF_SHADOWMAP)) {
+    if (!(tr.viewParms.flags & (VPF_SHADOWMAP | VPF_DLIGHTSHADOW))) {
         R_SetFarClip();
     }
 
@@ -1300,7 +1351,12 @@ void R_RenderView(viewParms_t* parms) {
 
     R_SetupProjection(&tr.viewParms, r_zproj->value, tr.viewParms.zFar, qtrue);
 
+    // r_taa: the main view is drawn a fraction of a pixel off
+    R_TaaJitterView(&tr.viewParms);
+
     R_GenerateDrawSurfs();
+
+    R_TaaEndView(&tr.viewParms);
 
     numDrawSurfs = tr.refdef.numDrawSurfs;
     if (numDrawSurfs > MAX_DRAWSURFS) {
@@ -1386,7 +1442,7 @@ void R_RenderPshadowMaps(const refdef_t* fd) {
     for (i = 0; i < tr.refdef.num_entities; i++) {
         trRefEntity_t* ent = &tr.refdef.entities[i];
 
-        if ((ent->e.renderfx & (RF_FIRST_PERSON | RF_NOSHADOW)))
+        if ((ent->e.renderfx & (RF_FIRST_PERSON | RF_NOSHADOW | RF_OCCLUDED)))
             continue;
 
         if (ent->e.reType == RT_MODEL) {

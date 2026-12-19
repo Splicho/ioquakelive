@@ -85,6 +85,19 @@ typedef struct {
     qboolean (*inPVS)(const vec3_t p1, const vec3_t p2);
 
     void (*TakeVideoFrame)(int h, int w, byte* captureBuffer, byte* encodeBuffer, qboolean motionJpeg);
+    /* Motion blur for video capture: adds the frame drawn last, times weight,
+       to sub-frame subFrame of numSubFrames (the weights of one video frame
+       add up to 1); after the last one, the next TakeVideoFrame encodes the
+       sum. qfalse when the renderer cannot (NULL in the renderers without it). */
+    qboolean (*AccumulateVideoFrame)(int subFrame, int numSubFrames, float weight);
+    /* Video capture into an encoder (NULL in the renderers without it): like
+       TakeVideoFrame without motion JPEG, but the frame may reach
+       CL_WriteAVIVideoFrame a few frames later (asynchronous readback, frames
+       stay in order) and comes in the given layout, VIDEOFRAME_BGR or
+       VIDEOFRAME_I420. FlushVideoFrames hands over every frame still on its way;
+       call it before the buffers or the output go away. */
+    void (*CaptureVideoFrame)(int width, int height, byte* captureBuffer, byte* encodeBuffer, int format);
+    void (*FlushVideoFrames)(void);
 
     void (*BeginBloomScene)(void);
     void (*ApplyBloom)(void);

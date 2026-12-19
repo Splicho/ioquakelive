@@ -1,16 +1,19 @@
 // Film look: one full screen pass over the finished 3D scene, before the HUD.
 //
 // In order: chromatic aberration, sharpening, contrast, saturation, split
-// toning, vignette and grain.  Every stage is scaled by its own amount and
+// toning, 3D LUT, vignette and grain.  Every stage is scaled by its own amount and
 // costs nothing visible at zero; the two that need extra texture fetches are
 // skipped outright.
 
 uniform sampler2D u_TextureMap;
+uniform sampler2D u_LutMap;     // 3D LUT, one N x N tile per blue slice
 
 uniform vec2      u_InvTexRes;
 uniform vec4      u_ViewInfo;   // xy: viewport origin in texture space, zw: 1 / viewport size
 uniform vec4      u_FilmGrade;  // x: saturation, y: contrast, z: split toning, w: sharpen
 uniform vec4      u_FilmLens;   // x: vignette, y: grain, z: chromatic aberration, w: grain size in pixels
+uniform vec4      u_FilmLut;    // x: points per axis, y: tiles per row, z: strength
+uniform vec4      u_FilmDisplay; // last colour step after this pass: x gamma exponent, y scale, z contrast
 uniform float     u_Time;
 
 varying vec2      var_TexCoords;
@@ -78,6 +81,46 @@ vec3 Grain(vec2 pixel, float size)
 	return vec3(mono) + (g - dot(g, vec3(1.0 / 3.0))) * 0.35;
 }
 
+// Reads one blue slice of the LUT: bilinear in red and green, from texel
+// centres only, so no filtering bleeds in from the neighbouring tile.
+vec3 LutSlice(float slice, vec2 rg, vec2 invSize)
+{
+	float n   = u_FilmLut.x;
+	float row = floor((slice + 0.5) / u_FilmLut.y);  // + 0.5: division may round down
+	float col = slice - row * u_FilmLut.y;
+
+	return texture2D(u_LutMap, (vec2(col, row) * n + rg + 0.5) * invSize).rgb;
+}
+
+// Trilinear lookup: the hardware filters within each slice, the blend
+// across slices is done here.
+vec3 ApplyLut(vec3 color)
+{
+	float n       = u_FilmLut.x;
+	float rows    = ceil(n / u_FilmLut.y);
+	vec2  invSize = 1.0 / (vec2(u_FilmLut.y, rows) * n);
+	vec3  p       = color * (n - 1.0);
+	float b0      = min(floor(p.b), n - 2.0);
+
+	return mix(LutSlice(b0, p.rg, invSize), LutSlice(b0 + 1.0, p.rg, invSize), p.b - b0);
+}
+
+// What the screen will show for a value of this pass, and back.  LUTs are
+// made against screenshots and videos, so they are applied in that space.
+vec3 ToDisplay(vec3 c)
+{
+	c = pow(max(c, 0.0), vec3(u_FilmDisplay.x)) * u_FilmDisplay.y;
+
+	return clamp(mix(vec3(0.5), c, u_FilmDisplay.z), 0.0, 1.0);
+}
+
+vec3 FromDisplay(vec3 d)
+{
+	d = max(((d - 0.5) / u_FilmDisplay.z + 0.5) / u_FilmDisplay.y, 0.0);
+
+	return pow(d, vec3(1.0 / u_FilmDisplay.x));
+}
+
 void main()
 {
 	vec2 uv = var_TexCoords;
@@ -128,6 +171,21 @@ void main()
 	float highlights = luma * luma;
 
 	color += (SHADOW_TINT * shadows + HIGHLIGHT_TINT * highlights) * u_FilmGrade.z;
+
+	// The LUT grades the image as the sliders above left it; vignette and
+	// grain come after, so it neither tints the vignette nor stretches the
+	// grain.
+	if (u_FilmLut.z > 0.0)
+	{
+		vec3 display = ToDisplay(color);
+		vec3 graded  = mix(display, ApplyLut(display), u_FilmLut.z);
+
+		// Replace, not add the change: a colour the screen clips to white
+		// must come out as the LUT's white, or matte and tinted looks would
+		// leave the brightest areas untouched.
+		color = FromDisplay(graded);
+		luma  = dot(color, LUMINANCE_VECTOR);
+	}
 
 	color *= 1.0 - u_FilmLens.x * 0.7 * smoothstep(0.15, 1.0, edge);
 

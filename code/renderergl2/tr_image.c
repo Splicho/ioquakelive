@@ -2347,9 +2347,16 @@ image_t* R_FindImageFile(const char* name, imgType_t type, imgFlags_t flags) {
         normalFlags = (flags & ~IMGFLAG_GENNORMALMAP) | IMGFLAG_NOLIGHTSCALE;
 
         COM_StripExtension(name, normalName, MAX_QPATH);
-        Q_strcat(normalName, MAX_QPATH, "_n");
+        Q_strcat(normalName, MAX_QPATH, "_nh");
 
-        normalImage = R_FindImageFile(normalName, IMGTYPE_NORMAL, normalFlags);
+        // A real normal+height map (<name>_nh) wins, as in CollapseStagesToLightall:
+        // load it here so the diffuse is not altered for a generated one.
+        normalImage = R_FindImageFile(normalName, IMGTYPE_NORMALHEIGHT, normalFlags);
+
+        if (normalImage == NULL) {
+            normalName[strlen(normalName) - 1] = '\0';
+            normalImage = R_FindImageFile(normalName, IMGTYPE_NORMAL, normalFlags);
+        }
 
         if (normalImage == NULL) {
             byte* normalPic;
@@ -2594,6 +2601,7 @@ void R_CreateBuiltinImages(void) {
 
     R_CreateDlightImage();
     R_CreateFogImage();
+    tr.causticsImage = R_CreateCausticsImage();
 
     if (glRefConfig.framebufferObject) {
         int width, height, hdrFormat, rgbFormat;
@@ -2623,6 +2631,10 @@ void R_CreateBuiltinImages(void) {
             tr.sunRaysImage = R_CreateImage("*sunRays", NULL, width, height, IMGTYPE_COLORALPHA, IMGFLAG_NO_COMPRESSION | IMGFLAG_CLAMPTOEDGE, rgbFormat);
 
         tr.renderDepthImage = R_CreateImage("*renderdepth", NULL, width, height, IMGTYPE_COLORALPHA, IMGFLAG_NO_COMPRESSION | IMGFLAG_CLAMPTOEDGE, GL_DEPTH_COMPONENT24);
+
+        // soft sprites: the opaque depth of the main view, see tr_softsprites.c
+        if (r_softSprites->integer)
+            tr.softDepthImage = R_CreateImage("*softdepth", NULL, width, height, IMGTYPE_COLORALPHA, IMGFLAG_NO_COMPRESSION | IMGFLAG_CLAMPTOEDGE, GL_DEPTH_COMPONENT24);
 
         if (r_waterRefraction->integer)
             tr.waterDepthImage = R_CreateImage("*waterdepth", NULL, width, height, IMGTYPE_COLORALPHA, IMGFLAG_NO_COMPRESSION | IMGFLAG_CLAMPTOEDGE, GL_DEPTH_COMPONENT24);
@@ -2656,6 +2668,8 @@ void R_CreateBuiltinImages(void) {
         for (x = 0; x < MAX_DRAWN_PSHADOWS; x++) {
             tr.pshadowMaps[x] = R_CreateImage(va("*shadowmap%i", x), NULL, PSHADOW_MAP_SIZE, PSHADOW_MAP_SIZE, IMGTYPE_COLORALPHA, IMGFLAG_NO_COMPRESSION | IMGFLAG_CLAMPTOEDGE, GL_DEPTH_COMPONENT24);
         }
+
+        R_DlightShadowsCreateImages();
 
         if (R_SUNLIGHT_MODE()) {
             for (x = 0; x < 4; x++) {

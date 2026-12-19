@@ -330,6 +330,79 @@ static qboolean RB_SkipInDepthFill(const shader_t* shader) {
     return shader->sort != SS_OPAQUE && shader->sort != SS_PORTAL;
 }
 
+/*
+The depth prepass in two parts, for the contact shadows (tr_contactshadow.c):
+first what the light map already knows (the world, brush models, and the view
+weapon, which casts nothing), then the other models.  The depth in between is
+the world's alone.
+*/
+static qboolean RB_SkipInPrepassPart(int entityNum) {
+    qboolean world;
+
+    if (!backEnd.prepassPart || !backEnd.depthFill)
+        return qfalse;
+    if (entityNum == REFENTITYNUM_WORLD) {
+        world = qtrue;
+    } else {
+        const trRefEntity_t* ent = &backEnd.refdef.entities[entityNum];
+        const model_t* model = ent->e.reType == RT_MODEL ? R_GetModelByHandle(ent->e.hModel) : NULL;
+
+        world = (ent->e.renderfx & RF_DEPTHHACK) || (model && model->type == MOD_BRUSH);
+    }
+    return backEnd.prepassPart == 1 ? !world : world;
+}
+
+/*
+RB_SameSpriteState
+
+Two sprite entities that set up the same backend state: RT_SPRITE is built in
+world space, so with the same shaderTime, depth hack and culling side and no
+dlights the entity change only has to point backEnd.currentEntity at the new
+one.
+*/
+static qboolean RB_SameSpriteState(int oldEntityNum, int entityNum) {
+    const trRefEntity_t *a, *b;
+
+    if (!r_mergeSprites->integer || oldEntityNum < 0 || oldEntityNum == REFENTITYNUM_WORLD ||
+        entityNum == REFENTITYNUM_WORLD) {
+        return qfalse;
+    }
+    a = &backEnd.refdef.entities[oldEntityNum];
+    b = &backEnd.refdef.entities[entityNum];
+    return (qboolean)(a->e.reType == RT_SPRITE && b->e.reType == RT_SPRITE && a->e.shaderTime == b->e.shaderTime &&
+                      !((a->e.renderfx ^ b->e.renderfx) & (RF_DEPTHHACK | RF_CROSSHAIR)) &&
+                      a->mirrored == b->mirrored && !a->needDlights && !b->needDlights);
+}
+
+/*
+RB_SpritesMergeable
+
+Sprites of two entities in a row with the same shader can share one draw when
+the shader reads nothing from the entity (shader->spriteMergable: each sprite
+carries its colour in its vertices) and the entities set up the same state.
+The rail spiral (cg_railStyle 2) puts out hundreds of ring sprites per shot;
+drawing each one on its own cost a draw call and a buffer upload apiece.
+*/
+static qboolean RB_SpritesMergeable(const shader_t* shader, int oldEntityNum, int entityNum) {
+    return (qboolean)(shader->spriteMergable && RB_SameSpriteState(oldEntityNum, entityNum));
+}
+
+/*
+Draws the list, with the water caustics (r_caustics) after its opaque
+surfaces when the view has any.
+*/
+static void RB_RenderSurfsWithCaustics(drawSurf_t* drawSurfs, int numDrawSurfs) {
+    int split = RB_CausticsSplit(drawSurfs, numDrawSurfs);
+
+    if (split < 0) {
+        RB_RenderDrawSurfList(drawSurfs, numDrawSurfs);
+        return;
+    }
+    RB_RenderDrawSurfList(drawSurfs, split);
+    RB_CausticsPass(drawSurfs, split);
+    RB_RenderDrawSurfList(drawSurfs + split, numDrawSurfs - split);
+}
+
 void RB_RenderDrawSurfList(drawSurf_t* drawSurfs, int numDrawSurfs) {
     shader_t *shader = NULL, *oldShader;
     int fogNum, oldFogNum;
@@ -362,22 +435,29 @@ void RB_RenderDrawSurfList(drawSurf_t* drawSurfs, int numDrawSurfs) {
     backEnd.pc.c_surfaces += numDrawSurfs;
 
     for (i = 0, drawSurf = drawSurfs; i < numDrawSurfs; i++, drawSurf++) {
+        float softSize;
+
         if (drawSurf->sort == oldSort && drawSurf->cubemapIndex == oldCubemapIndex) {
-            if (RB_SkipInDepthFill(shader))
+            if (RB_SkipInDepthFill(shader) || RB_SkipInPrepassPart(entityNum))
                 continue;
 
-            rb_surfaceTable[*drawSurf->surface](drawSurf->surface);
-            continue;
+            // a soft and a hard polygon of one shader do not share a batch
+            if (!backEnd.softSprites || (RB_SoftSpriteSize(drawSurf, entityNum, shader) > 0.0f) == (tess.softSize > 0.0f)) {
+                rb_surfaceTable[*drawSurf->surface](drawSurf->surface);
+                continue;
+            }
         }
         oldSort = drawSurf->sort;
         R_DecomposeSort(drawSurf->sort, &entityNum, &shader, &fogNum, &dlighted, &pshadowed);
         cubemapIndex = drawSurf->cubemapIndex;
+        softSize = RB_SoftSpriteSize(drawSurf, entityNum, shader);
 
-        if (shader != NULL && (shader != oldShader || fogNum != oldFogNum || dlighted != oldDlighted || pshadowed != oldPshadowed || cubemapIndex != oldCubemapIndex || (entityNum != oldEntityNum && !shader->entityMergable))) {
+        if (shader != NULL && (shader != oldShader || fogNum != oldFogNum || dlighted != oldDlighted || pshadowed != oldPshadowed || cubemapIndex != oldCubemapIndex || (entityNum != oldEntityNum && !shader->entityMergable && !RB_SpritesMergeable(shader, oldEntityNum, entityNum)) || (softSize > 0.0f) != (tess.softSize > 0.0f))) {
             if (oldShader != NULL) {
                 RB_EndSurface();
             }
             RB_BeginSurface(shader, fogNum, cubemapIndex);
+            tess.softSize = softSize;
             backEnd.pc.c_surfBatches++;
             oldShader = shader;
             oldFogNum = fogNum;
@@ -386,8 +466,15 @@ void RB_RenderDrawSurfList(drawSurf_t* drawSurfs, int numDrawSurfs) {
             oldCubemapIndex = cubemapIndex;
         }
 
-        if (RB_SkipInDepthFill(shader))
+        if (RB_SkipInDepthFill(shader) || RB_SkipInPrepassPart(entityNum))
             continue;
+
+        if (entityNum != oldEntityNum && RB_SameSpriteState(oldEntityNum, entityNum)) {
+            // same time, matrices and depth range as the sprite before
+            backEnd.currentEntity = &backEnd.refdef.entities[entityNum];
+            tess.shaderTime = backEnd.refdef.floatTime - tess.shader->timeOffset;
+            oldEntityNum = entityNum;
+        }
 
         if (entityNum != oldEntityNum) {
             depthRange = isCrosshair = qfalse;
@@ -515,6 +602,7 @@ void RE_StretchRaw(int x, int y, int w, int h, int cols, int rows, const byte* d
     if (!tr.registered) {
         return;
     }
+    tr.frameDrawn = qtrue;
     R_IssuePendingRenderCommands();
 
     if (tess.numIndexes) {
@@ -717,13 +805,19 @@ const void* RB_DrawSurfs(const void* data) {
 
     isShadowView = !!(backEnd.viewParms.flags & VPF_DEPTHSHADOW);
 
+    // r_dlightShadowsProfile: the GPU timer opens on the first face
+    if (backEnd.viewParms.flags & VPF_DLIGHTSHADOW)
+        RB_DlightShadowViewBegin();
+
     RB_BeginDrawingView();
 
     if (glRefConfig.framebufferObject && (backEnd.viewParms.flags & VPF_DEPTHCLAMP) && glRefConfig.depthClamp) {
         qglEnable(GL_DEPTH_CLAMP);
     }
 
-    if (glRefConfig.framebufferObject && !(backEnd.refdef.rdflags & RDF_NOWORLDMODEL) && (R_DEPTH_PREPASS() || isShadowView)) {
+    // FX-42: wet surfaces on screen need the prepass depth too (only then)
+    if (glRefConfig.framebufferObject && !(backEnd.refdef.rdflags & RDF_NOWORLDMODEL) &&
+        (R_DEPTH_PREPASS() || isShadowView || R_WetnessWanted())) {
         FBO_t* oldFbo = glState.currentFBO;
         vec4_t viewInfo;
 
@@ -731,7 +825,20 @@ const void* RB_DrawSurfs(const void* data) {
 
         backEnd.depthFill = qtrue;
         qglColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-        RB_RenderDrawSurfList(cmd->drawSurfs, cmd->numDrawSurfs);
+        if (!isShadowView && RB_ContactShadowSplitPrepass(oldFbo)) {
+            // the contact shadows need the world's depth alone: models cast
+            // on the world, the world only on models (its shadows on itself
+            // are in the light map already)
+            backEnd.prepassPart = 1;
+            RB_RenderDrawSurfList(cmd->drawSurfs, cmd->numDrawSurfs);
+            RB_ContactShadowCaptureWorldDepth(oldFbo);
+            SetViewportAndScissor();
+            backEnd.prepassPart = 2;
+            RB_RenderDrawSurfList(cmd->drawSurfs, cmd->numDrawSurfs);
+            backEnd.prepassPart = 0;
+        } else {
+            RB_RenderDrawSurfList(cmd->drawSurfs, cmd->numDrawSurfs);
+        }
         qglColorMask(!backEnd.colorMask[0], !backEnd.colorMask[1], !backEnd.colorMask[2], !backEnd.colorMask[3]);
         backEnd.depthFill = qfalse;
 
@@ -927,6 +1034,19 @@ const void* RB_DrawSurfs(const void* data) {
 
                 RB_InstantQuad2(quadVerts, texCoords);
             }
+
+            // FX-42: the wetness mask, which the main pass and the material
+            // pass of the screen space reflections read, main view only
+            RB_WetnessPass(oldFbo);
+
+            // ambient occlusion for the main pass, main view only
+            RB_AoPass(oldFbo);
+
+            // contact shadows for the main pass, main view only
+            RB_ContactShadowPass(oldFbo);
+
+            // the material pass of the screen space reflections, main view only
+            RB_SsrMaterialPass(cmd->drawSurfs, cmd->numDrawSurfs, oldFbo);
         }
 
         FBO_Bind(oldFbo);
@@ -938,8 +1058,31 @@ const void* RB_DrawSurfs(const void* data) {
     }
 
     if (!isShadowView) {
-        RB_RenderDrawSurfList(cmd->drawSurfs, cmd->numDrawSurfs);
+        // missile smoke and liquid gore go over the opaque world and under
+        // what is blended, the blood first so the smoke covers it
+        // and soft sprites read the depth of all that
+        int opaque = RB_SmokeOpaqueSurfs(cmd->drawSurfs, cmd->numDrawSurfs);
 
+        if (opaque < 0)
+            opaque = RB_FluidOpaqueSurfs(cmd->drawSurfs, cmd->numDrawSurfs);
+        if (opaque < 0)
+            opaque = RB_SoftSpritesOpaqueSurfs(cmd->drawSurfs, cmd->numDrawSurfs);
+        if (opaque < 0) {
+            RB_RenderSurfsWithCaustics(cmd->drawSurfs, cmd->numDrawSurfs);
+        } else {
+            RB_RenderSurfsWithCaustics(cmd->drawSurfs, opaque);
+            RB_FluidMidScene();
+            RB_SmokeMidScene();
+            RB_SoftSpritesMidScene(cmd->drawSurfs + opaque, cmd->numDrawSurfs - opaque);
+            RB_RenderDrawSurfList(cmd->drawSurfs + opaque, cmd->numDrawSurfs - opaque);
+            RB_SoftSpritesEndView();
+        }
+
+        // energy beams: additive, over everything drawn so far
+        RB_BeamFx();
+
+        // the water mask for r_waterRefraction: once, it clears its own
+        // depth buffer and draws the water of this view into it
         RB_WaterMask(cmd->drawSurfs, cmd->numDrawSurfs);
 
         if (r_drawSun->integer) {
@@ -970,7 +1113,17 @@ const void* RB_DrawSurfs(const void* data) {
         RB_ShadowFinish();
 
         RB_RenderFlares();
+
+        // r_edgeChip see-through check (edgechip_sweep)
+        if (r_edgeChip->integer) {
+            RB_EdgeChipCapture();
+            SetViewportAndScissor();
+        }
     }
+
+    // r_taa: the motion buffer of the view, now that its depth is complete
+    if (!isShadowView)
+        RB_TaaMotion(cmd->drawSurfs, cmd->numDrawSurfs);
 
     if (glRefConfig.framebufferObject && tr.renderCubeFbo && backEnd.viewParms.targetFbo == tr.renderCubeFbo) {
         cubemap_t* cubemap = &tr.cubemaps[backEnd.viewParms.targetFboCubemapIndex];
@@ -979,6 +1132,13 @@ const void* RB_DrawSurfs(const void* data) {
         if (cubemap && cubemap->image)
             qglGenerateTextureMipmapEXT(cubemap->image->texnum, GL_TEXTURE_CUBE_MAP);
     }
+
+    RB_AoEndView();
+    RB_WetnessEndView();
+    RB_ContactShadowEndView();
+
+    if (backEnd.viewParms.flags & VPF_DLIGHTSHADOW)
+        RB_DlightShadowViewEnd();
 
     backEnd.viewParms.isMirror = qfalse;
     backEnd.viewParms.flags = 0;
@@ -1106,11 +1266,20 @@ const void* RB_SwapBuffers(const void* data) {
         RB_EndSurface();
     }
 
+    cmd = (const swapBuffersCommand_t*)data;
+
+    RB_TaaEndFrame();
+
+    // A frame that only simulated (the smoke prewarm of a demo seek) and drew
+    // nothing has nothing to show: no blit, no swap.  The fence ring below
+    // still keeps the CPU from running far ahead of the card.
+    if (!cmd->present) {
+        goto queued;
+    }
+
     if (r_showImages->integer) {
         RB_ShowImages();
     }
-
-    cmd = (const swapBuffersCommand_t*)data;
 
     if (r_measureOverdraw->integer) {
         int i;
@@ -1158,8 +1327,23 @@ const void* RB_SwapBuffers(const void* data) {
         qglEnable(GL_SCISSOR_TEST);
     }
 
-    if (r_maxQueuedFrames->integer > 0 && qglFenceSync) {
-        int depth = r_maxQueuedFrames->integer;
+    /*
+    How many frames the card may have queued.  In a window the swap holds the
+    CPU back on its own (the driver lets only a couple of frames queue), so 0
+    leaves it to the driver.  Headless (com_headless 1) the swap is a no-op on
+    a pbuffer: nothing holds the CPU back until the driver's command buffers
+    are full, and then it stalls for up to a second and a half at once.  Every
+    pass that runs on time (the smoke solver steps per 16 ms of game time)
+    then takes a big step after each stall, which makes the next stall longer:
+    clusters of 50-250 ms frames at the busy moments of a demo (PERF-08).  So
+    headless, 0 means as many frames as the video readback ring holds (3 by
+    default, at most MAX_FRAME_FENCES), which waits no longer than a capture
+    waits for its own readback.
+    */
+queued:
+    if ((r_maxQueuedFrames->integer > 0 || GLimp_IsHeadless() || !cmd->present) && qglFenceSync) {
+        int depth = r_maxQueuedFrames->integer > 0 ? r_maxQueuedFrames->integer
+                                                   : (int)Com_Clamp(3, MAX_FRAME_FENCES, r_videoReadbackBuffers->integer);
         int slot;
 
         if (depth > MAX_FRAME_FENCES) {
@@ -1178,7 +1362,9 @@ const void* RB_SwapBuffers(const void* data) {
 
     GLimp_LogComment("***************** RB_SwapBuffers *****************\n\n\n");
 
-    GLimp_EndFrame();
+    if (cmd->present) {
+        GLimp_EndFrame();
+    }
 
     backEnd.projection2D = qfalse;
 
@@ -1251,8 +1437,32 @@ const void* RB_PostProcess(const void* data) {
     srcBox[2] = backEnd.viewParms.viewportWidth;
     srcBox[3] = backEnd.viewParms.viewportHeight;
 
-    // Distance haze is scene-referred, so it lands before tone mapping.
+    // Reflections, missile smoke, sun shafts and distance haze are
+    // scene-referred, so they land before tone mapping: the reflections first,
+    // under the smoke, the haze last so it covers the others.
+    if (cmd) {
+        RB_Ssr(srcFbo, srcBox);
+        // the indirect light of the next frame, from the lit surfaces alone
+        RB_SsgiPost(srcFbo, srcBox);
+        RB_Smoke(srcFbo, srcBox);
+    }
+    RB_SunShafts(srcFbo, srcBox);
+    // The glow of the dynamic lights in the same air, under the haze.
+    RB_DlightVolumetric(srcFbo, srcBox);
+    // Smoke over lava sits in the air like the sun shafts, under the haze.
+    RB_LavaSmoke(srcFbo, srcBox);
     RB_DepthHaze(srcFbo, srcBox);
+
+    // Temporal anti-aliasing: last of the scene-referred passes, so the
+    // exposure, bloom, refraction, blur, depth of field and film all work on
+    // the resolved image and the grain never gets into its history.
+    if (cmd)
+        RB_Taa(srcFbo, srcBox);
+
+    // Lens flares and lens dirt: light scattered inside the camera, added to
+    // the resolved scene (after the TAA history is kept) before the exposure
+    // and tone mapping.
+    RB_LensFlare(srcFbo, srcBox);
 
     if (srcFbo) {
         if (r_hdr->integer && (r_toneMap->integer || r_forceToneMap->integer)) {
@@ -1272,9 +1482,22 @@ const void* RB_PostProcess(const void* data) {
         }
     }
 
+    // r_aoDebug: the occlusion as it is, past the exposure and tone mapping
+    RB_AoDebug(srcFbo);
+    RB_ContactShadowDebug(srcFbo);
+
     // From here on the image is display-referred, which is what the passes
     // below expect: they go through an 8 bit scratch target.
     RB_WaterRefraction(srcFbo, srcBox);
+
+    // Shock waves bend what was just refracted, and before the blur and
+    // depth of field so those soften their edges too.
+    RB_Shockwaves(srcFbo, srcBox);
+    RB_HeatHaze(srcFbo, srcBox);
+
+    // Plasma bolts (FX-47) over the bent image, under the blur, depth of
+    // field and film look like the rest of the scene.
+    RB_PlasmaBolts(srcFbo, srcBox);
 
     if (r_drawSunRays->integer)
         RB_SunRays(srcFbo, srcBox, srcFbo, srcBox);
@@ -1287,9 +1510,7 @@ const void* RB_PostProcess(const void* data) {
     RB_Dof(srcFbo, srcBox);
 
     // The film look grades the finished, display-referred image, so it goes last.
-    RB_Film(srcFbo, srcBox);
-
-    if (srcFbo != dstFbo)
+    if (!RB_Film(srcFbo, srcBox, dstFbo, dstBox) && srcFbo != dstFbo)
         FBO_FastBlit(srcFbo, srcBox, dstFbo, dstBox, GL_COLOR_BUFFER_BIT, GL_NEAREST);
 
 #if 0
@@ -1355,6 +1576,9 @@ const void* RB_PostProcess(const void* data) {
 		FBO_Bind(NULL);
 	}
 #endif
+
+    // r_dlightShadowsDebug: the dynamic light shadow atlas in a corner
+    RB_DlightShadowDebug(dstFbo);
 
     if (0 && R_SUNLIGHT_MODE()) {
         ivec4_t dstBox;
@@ -1466,6 +1690,7 @@ void RB_ExecuteRenderCommands(const void* data) {
     int t1, t2;
 
     t1 = ri.Milliseconds();
+    RB_EdgeChipProfileBegin();
 
     while (1) {
         data = PADP(data, sizeof(void*));
@@ -1492,6 +1717,9 @@ void RB_ExecuteRenderCommands(const void* data) {
             case RC_VIDEOFRAME:
                 data = RB_TakeVideoFrameCmd(data);
                 break;
+            case RC_VIDEOACCUM:
+                data = RB_AccumulateVideoFrameCmd(data);
+                break;
             case RC_COLORMASK:
                 data = RB_ColorMask(data);
                 break;
@@ -1503,6 +1731,9 @@ void RB_ExecuteRenderCommands(const void* data) {
                 break;
             case RC_POSTPROCESS:
                 data = RB_PostProcess(data);
+                break;
+            case RC_SMOKE_SIMULATE:
+                data = RB_SmokeSimulate(data);
                 break;
             case RC_EXPORT_CUBEMAPS:
                 data = RB_ExportCubemaps(data);
@@ -1518,6 +1749,7 @@ void RB_ExecuteRenderCommands(const void* data) {
                 if (tess.numIndexes)
                     RB_EndSurface();
 
+                RB_EdgeChipProfileEnd();
                 t2 = ri.Milliseconds();
                 backEnd.pc.msec = t2 - t1;
                 return;

@@ -37,6 +37,7 @@ void CG_InitMarkPolys(void) {
     for (i = 0; i < MAX_MARK_POLYS - 1; i++) {
         cg_markPolys[i].nextMark = &cg_markPolys[i + 1];
     }
+    CG_GoreStainClear();
 }
 
 void CG_FreeMarkPoly(markPoly_t* le) {
@@ -78,6 +79,11 @@ markPoly_t* CG_AllocMark(void) {
 #define MAX_MARK_POINTS 384
 
 void CG_ImpactMark(qhandle_t markShader, const vec3_t origin, const vec3_t dir, float orientation, float red, float green, float blue, float alpha, qboolean alphaFade, float radius, qboolean temporary) {
+    CG_ImpactMarkEx(markShader, origin, dir, orientation, red, green, blue, alpha, alphaFade, radius, temporary, 0);
+}
+
+/* markFlags: MARKF_OPAQUE (only when r_markCaps has it), see tr_types.h */
+void CG_ImpactMarkEx(qhandle_t markShader, const vec3_t origin, const vec3_t dir, float orientation, float red, float green, float blue, float alpha, qboolean alphaFade, float radius, qboolean temporary, int markFlags) {
     vec3_t axis[3];
     float texCoordScale;
     vec3_t originalPoints[4];
@@ -111,7 +117,7 @@ void CG_ImpactMark(qhandle_t markShader, const vec3_t origin, const vec3_t dir, 
     }
 
     VectorScale(dir, -20, projection);
-    numFragments = trap_CM_MarkFragments(4, (void*)originalPoints,
+    numFragments = trap_CM_MarkFragments(4 | markFlags, (void*)originalPoints,
                                          projection, MAX_MARK_POINTS, markPoints[0],
                                          MAX_MARK_FRAGMENTS, markFragments);
 
@@ -165,6 +171,9 @@ void CG_AddMarks(void) {
     markPoly_t *mp, *next;
     int t;
     int fade;
+
+    CG_AddGoreStains();
+    CG_AddWetPatches();  // FX-42: water splashes' wet patches (r_wetness)
 
     if (!cg_addMarks.integer || !cg_impactMarkTime.integer) {
         return;

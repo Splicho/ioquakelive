@@ -249,8 +249,37 @@ static void LogLight(trRefEntity_t* ent) {
     ri.Printf(PRINT_ALL, "amb:%i  dir:%i\n", max1, max2);
 }
 
+/*
+The dynamic light a model takes (FX-55).  The 1 / d^2 above has no ceiling: a
+light 16 units away, a weapon's muzzle flash on the gun that fires it, gives
+16 * radius^2 / 256, 5600 for a 300 unit light, 22 times a fully lit
+texture.  The first renderer clamps the light of every vertex to 255; this
+one hands the sum to lightall as is, and with r_hdr and specular the model
+burns to flat white (the lightning gun's prongs in first person).  Up to a
+fully lit texture (255) the light is untouched; above it, it rolls off
+smoothly towards r_dlightModelMax times that, keeping its colour, so a gun
+next to a hot flash still glows hot but keeps its shape.  0: no ceiling.
+*/
+static void R_DlightModelKnee(vec3_t light) {
+    const float knee = 255.0f;
+    float m, top, over, c;
+
+    if (r_dlightModelMax->value <= 0.0f) {
+        return;
+    }
+    m = MAX(light[0], MAX(light[1], light[2]));
+    if (m <= knee) {
+        return;
+    }
+    top = knee * (MAX(r_dlightModelMax->value, 1.0f) - 1.0f);  // headroom above the knee
+    over = m - knee;
+    c = knee + (top > 0.0f ? over * top / (over + top) : 0.0f);
+    VectorScale(light, c / m, light);
+}
+
 void R_SetupEntityLighting(const trRefdef_t* refdef, trRefEntity_t* ent) {
     int i;
+    vec3_t dlightSum;
     dlight_t* dl;
     float power;
     vec3_t dir;
@@ -288,20 +317,32 @@ void R_SetupEntityLighting(const trRefdef_t* refdef, trRefEntity_t* ent) {
     d = VectorLength(ent->directedLight);
     VectorScale(ent->lightDir, d, lightDir);
 
+    // Dynamic lights reach as far as their radius, as on the world (the
+    // attenuation of lightall_fp.glsl): the 1 / d^2 falls to 0 at the radius
+    // instead of lighting models from across the map.
+    VectorClear(dlightSum);
     for (i = 0; i < refdef->num_dlights; i++) {
         dl = &refdef->dlights[i];
         VectorSubtract(dl->origin, lightOrigin, dir);
         d = VectorNormalize(dir);
+        if (d >= dl->radius) {
+            continue;
+        }
 
         power = DLIGHT_AT_RADIUS * (dl->radius * dl->radius);
         if (d < DLIGHT_MINIMUM_RADIUS) {
             d = DLIGHT_MINIMUM_RADIUS;
         }
-        d = power / (d * d);
+        d = power / (d * d) - DLIGHT_AT_RADIUS;
+        if (d <= 0.0f) {
+            continue;
+        }
 
-        VectorMA(ent->directedLight, d, dl->color, ent->directedLight);
+        VectorMA(dlightSum, d, dl->color, dlightSum);
         VectorMA(lightDir, d, dir, lightDir);
     }
+    R_DlightModelKnee(dlightSum);
+    VectorAdd(ent->directedLight, dlightSum, ent->directedLight);
 
     for (i = 0; i < 3; i++) {
         if (ent->ambientLight[i] > tr.identityLightByte) {

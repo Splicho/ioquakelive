@@ -153,6 +153,14 @@ void R_AddPostProcessCmd(void) {
     cmd->viewParms = tr.viewParms;
 }
 
+void R_AddSmokeSimulateCmd(void) {
+    smokeSimulateCommand_t* cmd = R_GetCommandBuffer(sizeof(*cmd));
+
+    if (cmd) {
+        cmd->commandId = RC_SMOKE_SIMULATE;
+    }
+}
+
 void RE_SetColor(const float* rgba) {
     setColorCommand_t* cmd;
 
@@ -195,6 +203,7 @@ void RE_StretchPic(float x, float y, float w, float h, float s1, float t1, float
         return;
     }
     cmd->commandId = RC_STRETCH_PIC;
+    tr.frameDrawn = qtrue;
     cmd->shader = R_GetShaderByHandle(hShader);
     cmd->x = x;
     cmd->y = y;
@@ -254,6 +263,8 @@ void RE_BeginFrame(stereoFrame_t stereoFrame) {
 
     tr.frameCount++;
     tr.frameSceneNum = 0;
+
+    R_FilmUpdateLut();
 
     if (r_measureOverdraw->integer) {
         if (qglesMajorVersion >= 1 && !glRefConfig.readStencil) {
@@ -418,10 +429,14 @@ void RE_EndFrame(int* frontEndMsec, int* backEndMsec) {
         return;
     }
     cmd->commandId = RC_SWAP_BUFFERS;
+    cmd->present = tr.frameDrawn || !tr.frameSimulated;
+    tr.frameDrawn = tr.frameSimulated = qfalse;
 
     R_IssueRenderCommands(qtrue);
 
     R_InitNextFrame();
+
+    R_PlasmaFrameStats();
 
     if (frontEndMsec) {
         *frontEndMsec = tr.frontEndMsec;
@@ -452,6 +467,35 @@ void RE_TakeVideoFrame(int width, int height, byte* captureBuffer, byte* encodeB
     cmd->captureBuffer = captureBuffer;
     cmd->encodeBuffer = encodeBuffer;
     cmd->motionJpeg = motionJpeg;
+    cmd->format = VIDEOFRAME_BGR;
+    cmd->async = qfalse;
+}
+
+/*
+A video frame for an encoder: the layout it asks for and, with
+r_videoReadbackBuffers 2 or more, read back through a ring of pixel buffers so
+the copy overlaps the next frames instead of waiting for the GPU.
+*/
+void RE_CaptureVideoFrame(int width, int height, byte* captureBuffer, byte* encodeBuffer, int format) {
+    videoFrameCommand_t* cmd;
+
+    if (!tr.registered) {
+        return;
+    }
+
+    cmd = R_GetCommandBuffer(sizeof(*cmd));
+    if (!cmd) {
+        return;
+    }
+
+    cmd->commandId = RC_VIDEOFRAME;
+    cmd->width = width;
+    cmd->height = height;
+    cmd->captureBuffer = captureBuffer;
+    cmd->encodeBuffer = encodeBuffer;
+    cmd->motionJpeg = qfalse;
+    cmd->format = format == VIDEOFRAME_I420 ? VIDEOFRAME_I420 : VIDEOFRAME_BGR;
+    cmd->async = r_videoReadbackBuffers->integer >= 2 ? qtrue : qfalse;
 }
 
 void RE_Get_Advertisements(int* num, float* verts, char shaders[][MAX_QPATH]) {

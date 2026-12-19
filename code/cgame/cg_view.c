@@ -827,6 +827,49 @@ static void CG_FreeCamera(void) {
     VectorCopy(angles, cg.refdefViewAngles);
 }
 
+/*
+Tooling: a scripted camera for demos. cg_demoCam "px py pz ax ay az" puts the
+eye at p looking at a, pulled in front of any wall between them, and
+cg_demoCamTrack <client> turns it to follow that player instead of a.
+*/
+static qboolean CG_DemoCameraActive(void) {
+    char buf[256];
+
+    if (!cg.demoPlayback) {
+        return qfalse;
+    }
+    trap_Cvar_VariableStringBuffer("cg_demoCam", buf, sizeof(buf));
+    return buf[0] && strcmp(buf, "0");
+}
+
+static void CG_DemoCamera(void) {
+    char buf[256];
+    vec3_t pos, aim, dir, mins = {-4, -4, -4}, maxs = {4, 4, 4};
+    trace_t tr;
+    int track;
+
+    trap_Cvar_VariableStringBuffer("cg_demoCam", buf, sizeof(buf));
+    if (sscanf(buf, "%f %f %f %f %f %f", &pos[0], &pos[1], &pos[2], &aim[0], &aim[1], &aim[2]) != 6) {
+        return;
+    }
+
+    CG_Trace(&tr, aim, mins, maxs, pos, -1, MASK_SOLID);
+    VectorCopy(tr.endpos, pos);
+
+    track = (int)trap_Cvar_VariableValue("cg_demoCamTrack");
+    if (track >= 0 && track < MAX_CLIENTS && cg_entities[track].currentValid) {
+        VectorCopy(cg_entities[track].lerpOrigin, aim);
+        aim[2] += 16;
+    } else if (track >= 0 && track == cg.snap->ps.clientNum) {
+        VectorCopy(cg.predictedPlayerState.origin, aim);
+        aim[2] += 16;
+    }
+
+    VectorSubtract(aim, pos, dir);
+    VectorCopy(pos, cg.refdef.vieworg);
+    vectoangles(dir, cg.refdefViewAngles);
+}
+
 static int CG_CalcViewValues(void) {
     playerState_t* ps;
 
@@ -894,6 +937,11 @@ static int CG_CalcViewValues(void) {
     if (cg.demoPlayback && cg_freecam.integer) {
         CG_FreeCamera();
     }
+
+    if (CG_DemoCameraActive()) {
+        CG_DemoCamera();
+    }
+    CG_ShockwaveShakeView(cg.refdefViewAngles);
 
     AnglesToAxis(cg.refdefViewAngles, cg.refdef.viewaxis);
 
@@ -1111,7 +1159,17 @@ static void CG_AutoAction(void) {
 }
 
 void CG_DrawActiveFrame(int serverTime, stereoFrame_t stereoView, qboolean demoPlayback) {
-    cg.seeking = demoPlayback && (serverTime < cg.time || serverTime - cg.time > 1000);
+    // a seek that prewarms the missile smoke walks the last seconds before
+    // its target in short steps: as quiet as any other seek.  Most of those
+    // frames (cl_demoPrewarming 2) only run the smoke and draw nothing.
+    float prewarming = demoPlayback && cg_smoke.integer > 0 ? trap_Cvar_VariableValue("cl_demoPrewarming") : 0.0f;
+
+    cg.seeking = demoPlayback && (serverTime < cg.time || serverTime - cg.time > 1000 || prewarming > 0.0f);
+    cg.prewarmSimulate = prewarming >= 2.0f;
+    if (demoPlayback && serverTime < cg.time) {
+        /* a seek back: the forced gibs it undid have not happened yet */
+        CG_GoreForceGibReset();
+    }
     cg.time = serverTime;
     cg.demoPlayback = demoPlayback;
 
@@ -1166,11 +1224,12 @@ void CG_DrawActiveFrame(int serverTime, stereoFrame_t stereoView, qboolean demoP
 
     cg.renderingThirdPerson = ((cgs.svCheats || cg.demoPlayback) && cg_thirdPerson.integer) ||
                               cg.snap->ps.stats[STAT_HEALTH] <= 0;
-    if (cg.demoPlayback && cg_freecam.integer) {
+    if ((cg.demoPlayback && cg_freecam.integer) || CG_DemoCameraActive() || CG_DirectorThirdPerson()) {
         cg.renderingThirdPerson = qtrue;
     }
 
     CG_CalcViewValues();
+    CG_DirectorView();
 
     CG_SplitBeginFrame();
 
@@ -1180,11 +1239,26 @@ void CG_DrawActiveFrame(int serverTime, stereoFrame_t stereoView, qboolean demoP
 
     if (!cg.hyperspace) {
         CG_AddPacketEntities();
+        CG_SmokeAddInteractions();
+        CG_MuzzleSmokeShowcase();
         CG_AddMarks();
         CG_AddParticles();
+        CG_AddLavaFx();
+        CG_AddAmbientParticles();
         CG_AddLocalEntities();
+        CG_LightningFxFrame();
+        CG_AddRailStyles();
+        CG_RailTrailTestFrame();
+        CG_AddShockwaves();
+        CG_AddPlasmaFx();
+        CG_ImpactDebrisLights(); // FX-41: before the lights are ranked and sent
+        CG_AddLightFx();
+        CG_EventFxProfileFrame();
     }
     CG_AddViewWeapon(&cg.predictedPlayerState);
+    if (!cg.hyperspace) {
+        CG_WeaponFxFrame();
+    }
 
     cg.weaponPrimaryQueued = CG_QueuedPrimaryWeapon();
 
@@ -1206,7 +1280,7 @@ void CG_DrawActiveFrame(int serverTime, stereoFrame_t stereoView, qboolean demoP
 
     CG_CheckAutoFollow();
 
-    trap_S_Respatialize(cg.snap->ps.clientNum, cg.refdef.vieworg, cg.refdef.viewaxis, 0);
+    trap_S_Respatialize(CG_DirectorListener(cg.snap->ps.clientNum), cg.refdef.vieworg, cg.refdef.viewaxis, 0);
 
     if (stereoView != STEREO_RIGHT) {
         cg.frametime = cg.time - cg.oldTime;
@@ -1234,11 +1308,14 @@ void CG_DrawActiveFrame(int serverTime, stereoFrame_t stereoView, qboolean demoP
 
     CG_DrawActive(stereoView);
 
-    CG_DrawBotHud();
+    if (!cg.prewarmSimulate) {
+        CG_DrawBotHud();
+    }
 
     CG_DemoCursorFrame();
 
     CG_StreamerFrame();
+    CG_BroadcastOverlay();
 
     if (cg_stats.integer) {
         CG_Printf("cg.clientFrame:%i\n", cg.clientFrame);

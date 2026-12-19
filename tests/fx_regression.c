@@ -45,6 +45,17 @@ static intptr_t QDECL MockSyscall(intptr_t call, ...) {
         Q_strncpyz(buffer, value, size);
         break;
     }
+    case CG_CVAR_REGISTER: {
+        vmCvar_t *cv = va_arg(ap, vmCvar_t *);
+        const char *name = va_arg(ap, const char *);
+        const char *value = va_arg(ap, const char *);
+        CHECK(!strcmp(name, "cg_occludedFx"));
+        Q_strncpyz(cv->string, value, sizeof(cv->string));
+        cv->integer = atoi(value);
+        cv->value = atof(value);
+        break;
+    }
+    case CG_R_INPVS: result = qtrue; break;
     case CG_CVAR_UPDATE: break;
     case CG_FS_FOPENFILE: {
         const char *path = va_arg(ap, const char *);
@@ -147,7 +158,8 @@ int main(int argc, char **argv) {
     VectorSet(ScriptVars.origin, 100, 200, 300);
     Run("emitter 1 {\naddScale origin dir origin lerp * 10\nalphaFade 0\nsize 10 + 12 * lerp\nsprite\n}\n");
     le = cg_activeLocalEntities.next;
-    VectorSet(le->sv.dir, 1, 0, 0);
+    CHECK(le->sv != NULL);
+    VectorSet(le->sv->dir, 1, 0, 0);
     Frame(1500);
     CHECK(NEAR(lastEntity.radius,16));
     CHECK(lastEntity.shaderRGBA[3] == 127);
@@ -173,7 +185,8 @@ int main(int argc, char **argv) {
     CHECK(Count(RT_SPRITE) == 2);
     CHECK(NEAR(le->refEntity.origin[0],25));
     CHECK(NEAR(le->refEntity.radius,1));
-    CHECK(NEAR(le->sv.velocity[0],100));
+    CHECK(le->sv != NULL);
+    CHECK(NEAR(le->sv->velocity[0],100));
     Frame(1300); CHECK(Count(RT_SPRITE) == 3);
     CHECK(NEAR(le->refEntity.origin[0],30));
 
@@ -182,7 +195,8 @@ int main(int argc, char **argv) {
     Run("emitter 2 {\nmoveBounce 0 0.6\nimpact 50 {\nsize 25\nshader test\ndecal alpha\nsound test\n}\nanglesModel\n}\n");
     Frame(1100); CHECK(marks == 1 && sounds == 1);
     le = cg_activeLocalEntities.next;
-    CHECK(NEAR(le->sv.velocity[2],60)); CHECK(NEAR(le->refEntity.radius,1));
+    CHECK(le->sv != NULL);
+    CHECK(NEAR(le->sv->velocity[2],60)); CHECK(NEAR(le->refEntity.radius,1));
     Frame(1200); CHECK(marks == 1 && sounds == 1); CHECK(lastEntity.origin[2] > 0);
 
     Reset(); floorEnabled = qtrue;
@@ -190,7 +204,8 @@ int main(int argc, char **argv) {
     Run("emitter 2 {\nmoveBounce 800 0.6\nsprite\n}\n");
     Frame(1100);
     le = cg_activeLocalEntities.next;
-    CHECK(le->sv.velocity[2] > 0); // Falling from rest must bounce upward.
+    CHECK(le->sv != NULL);
+    CHECK(le->sv->velocity[2] > 0); // Falling from rest must bounce upward.
     Frame(1125); CHECK(lastEntity.origin[2] > 0);
 
     Reset();

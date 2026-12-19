@@ -209,6 +209,17 @@ void CL_ConfigstringModified(void) {
     }
 }
 
+// Server commands of a demo that cycled out of clc.serverCommands before the
+// cgame took them, since the last seek began.
+static int demoDroppedCommands;
+
+int CL_DemoResetDroppedCommands(void) {
+    int n = demoDroppedCommands;
+
+    demoDroppedCommands = 0;
+    return n;
+}
+
 qboolean CL_GetServerCommand(int serverCommandNumber) {
     char* s;
     char* cmd;
@@ -216,8 +227,13 @@ qboolean CL_GetServerCommand(int serverCommandNumber) {
     int argc;
 
     if (serverCommandNumber <= clc.serverCommandSequence - MAX_RELIABLE_COMMANDS) {
-        if (clc.demoplaying)
+        if (clc.demoplaying) {
+            // the commands from before the gamestate are not news
+            if (clc.lastExecutedServerCommand > 0) {
+                demoDroppedCommands++;
+            }
             return qfalse;
+        }
         Com_Error(ERR_DROP, "CL_GetServerCommand: a reliable command was cycled out");
         return qfalse;
     }
@@ -233,6 +249,9 @@ qboolean CL_GetServerCommand(int serverCommandNumber) {
     Com_DPrintf("serverCommand: %i : %s\n", serverCommandNumber, s);
 
 rescan:
+    if (clc.demoplaying) {
+        CL_DemoNoteCommand(s);
+    }
     Cmd_TokenizeString(s);
     cmd = Cmd_Argv(0);
     argc = Cmd_Argc();
@@ -655,7 +674,14 @@ static intptr_t CL_CgameSystemCallsInner(intptr_t* args) {
             re.AddAdditiveLightToScene(VMA(1), VMF(2), VMF(3), VMF(4), VMF(5));
             return 0;
         case CG_R_RENDERSCENE:
-            re.RenderScene(VMA(1));
+            if (com_frameTimeLogging) {
+                int64_t start = Sys_Microseconds();
+
+                re.RenderScene(VMA(1));
+                com_sceneUs += Sys_Microseconds() - start;
+            } else {
+                re.RenderScene(VMA(1));
+            }
             return 0;
         case CG_R_BEGINBLOOMSCENE:
             re.BeginBloomScene();
@@ -894,7 +920,12 @@ qboolean CL_GameCommand(void) {
 }
 
 void CL_CGameRendering(stereoFrame_t stereo) {
+    int64_t start = com_frameTimeLogging ? Sys_Microseconds() : 0;
+
     VM_Call(cgvm, CG_DRAW_ACTIVE_FRAME, cl.serverTime, stereo, clc.demoplaying, (int)(cl.serverTimeFraction * 1000.0f));
+    if (com_frameTimeLogging) {
+        com_cgameUs += Sys_Microseconds() - start;
+    }
     VM_Debug(0);
 }
 
@@ -1200,6 +1231,12 @@ void CL_SetCGameTime(void) {
             cl.smoothActive = qfalse;
             cl.serverTimeFraction = 0.0f;
             cl.serverTime = cls.realtime + cl.serverTimeDelta - tn;
+            /* Tooling: a video frame in slow motion can stand for less than a
+               millisecond; pass the part of a millisecond the frame clock is
+               ahead, so the cgame interpolates entities smoothly. */
+            if (clc.demoplaying && !cl_freezeDemo->integer && CL_VideoRecording()) {
+                cl.serverTimeFraction = clc.aviVideoFrameRemainder;
+            }
         }
         prevTimeNudge = tn;
 
@@ -1255,12 +1292,27 @@ void CL_SetCGameTime(void) {
 
     CL_DemoSeekApply();
 
+    CL_DemoReadMessages(qfalse);
+}
+
+/*
+Reads the demo up to cl.serverTime.  seekStep: a fast seek, which draws no
+frame: before the next message the cgame takes the server commands of the
+last one (CG_DEMO_SEEK_STEP), so none cycles out of clc.serverCommands however
+far the jump.  Only up to a snapshot not after cl.serverTime, as in playback:
+the commands of the snapshot past it wait for it.  qfalse: the demo left
+CA_ACTIVE (it ended or loads another map).
+*/
+qboolean CL_DemoReadMessages(qboolean seekStep) {
     while (cl.serverTime >= cl.snap.serverTime) {
         int before = cl.snap.serverTime;
 
+        if (seekStep && cgvm && cl.snap.valid && clc.lastExecutedServerCommand < clc.serverCommandSequence) {
+            VM_Call(cgvm, CG_DEMO_SEEK_STEP, cl.snap.serverTime);
+        }
         CL_ReadDemoMessage();
         if (clc.state != CA_ACTIVE) {
-            return;
+            return qfalse;
         }
         if (cl.snap.serverTime < before - 1000) {
             cl.serverTimeDelta += cl.snap.serverTime - cl.serverTime;
@@ -1268,4 +1320,5 @@ void CL_SetCGameTime(void) {
             break;
         }
     }
+    return qtrue;
 }

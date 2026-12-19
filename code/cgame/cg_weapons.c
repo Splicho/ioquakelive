@@ -319,6 +319,78 @@ static void CG_RailTrailCore(clientInfo_t* ci, vec3_t start, vec3_t end) {
     AxisClear(re->axis);
 }
 
+/*
+Where the drawn trail starts: the shot's start moved to the gun the viewer
+sees (their own view weapon, or another player's gun).
+*/
+static void CG_RailMuzzle(clientInfo_t* ci, const vec3_t start, vec3_t origin) {
+    int viewer = cg.predictedPlayerState.clientNum;
+    int owner = ci - cgs.clientinfo;
+    int i;
+
+    VectorCopy(start, origin);
+    if (viewer != owner) {
+        VectorMA(origin, 5.0f, cg.refdef.viewaxis[1], origin);
+        VectorMA(origin, -4.0f, cg.refdef.viewaxis[2], origin);
+    } else if (!cg.renderingThirdPerson) {
+        float fovOffset = (cg_fov.integer > 90) ? -0.2f * (cg_fov.integer - 90) : 0.0f;
+        VectorMA(origin, cg_gun_x.value + 4.0f, cg.refdef.viewaxis[0], origin);
+        VectorMA(origin, cg_gun_y.value * 0.75f, cg.refdef.viewaxis[1], origin);
+        VectorMA(origin, fovOffset + cg_gun_z.value - 4.0f, cg.refdef.viewaxis[2], origin);
+    } else {
+        static const char* const shortModels[] = {
+            "bitterman", "major", "orbb", "razor", "sarge", "slash", "visor", "xaero",
+        };
+        float zOffset = -3.5f;
+
+        for (i = 0; i < (int)ARRAY_LEN(shortModels); i++) {
+            if (!Q_stricmp(ci->modelName, shortModels[i])) {
+                zOffset = 1.0f;
+                break;
+            }
+        }
+        if (i == (int)ARRAY_LEN(shortModels)) {
+            if (!Q_stricmp(ci->modelName, "ranger")) {
+                zOffset = -4.0f;
+            } else if (!Q_stricmp(ci->modelName, "uriel")) {
+                zOffset = -8.0f;
+            }
+        }
+        VectorMA(origin, -5.5f, cg.refdef.viewaxis[1], origin);
+        VectorMA(origin, zOffset, cg.refdef.viewaxis[2], origin);
+    }
+}
+
+/*
+cg_railStyle 3 and up (cg_railstyles.c).  A black rail keeps the stock
+trail: these styles are made of light.  Returns qfalse if the stock trail
+should be drawn.
+*/
+static qboolean CG_RailStyleTrail(clientInfo_t* ci, vec3_t start, vec3_t end) {
+    vec3_t muzzle, core, ring;
+    byte ringByte[3];
+
+    if (cg_railStyle.integer < 3 || CG_RailCoreIsBlack(ci) || CG_RailDiscIsBlack(ci)) {
+        return qfalse;
+    }
+    if (!CG_GetRailColorFloat(ci, core, NULL)) {
+        VectorScale(ci->color1, 0.75f, core);
+    }
+    if (CG_GetRailColorByte(ci, ringByte)) {
+        VectorSet(ring, ringByte[0] / 255.0f, ringByte[1] / 255.0f, ringByte[2] / 255.0f);
+    } else {
+        VectorCopy(ci->color2, ring);
+    }
+    // a forced black colour is black too
+    if (VectorLength(core) < 0.02f) {
+        return qfalse;
+    }
+    // the core colour at full strength: these styles fade it themselves
+    VectorScale(core, 1.0f / 0.75f, core);
+    CG_RailMuzzle(ci, start, muzzle);
+    return CG_RailStyleShot(cg_railStyle.integer, muzzle, end, core, ring);
+}
+
 void CG_RailTrail(clientInfo_t* ci, vec3_t start, vec3_t end) {
     vec3_t axis[36], move, move2, vec, temp;
     float len;
@@ -327,9 +399,24 @@ void CG_RailTrail(clientInfo_t* ci, vec3_t start, vec3_t end) {
     localEntity_t* le;
     refEntity_t* re;
 
+    CG_SmokeRail(start, end);
+    {
+        vec3_t railColor;
+
+        // The spiral is drawn below unless an .fx script takes the trail.
+        const char* script = EffectScripts.weapons[WP_RAILGUN].trailScript;
+
+        CG_LightFxRailBeam(start, end, CG_GetRailColorFloat(ci, railColor, NULL) ? railColor : ci->color1,
+                           (qboolean)(cg_railStyle.integer == 2 && !(script && script[0])));
+    }
+
     VectorSubtract(end, start, temp);
     VectorNormalize(temp);
+    CG_EventFxRailLine(start, end);
     if (CG_FX_RunRailScript(EffectScripts.weapons[WP_RAILGUN].trailScript, ci, start, end)) {
+        return;
+    }
+    if (CG_RailStyleTrail(ci, start, end)) {
         return;
     }
 
@@ -363,41 +450,7 @@ void CG_RailTrail(clientInfo_t* ci, vec3_t start, vec3_t end) {
 
     AxisClear(re->axis);
 
-    {
-        int viewer = cg.predictedPlayerState.clientNum;
-        int owner = ci - cgs.clientinfo;
-
-        if (viewer != owner) {
-            VectorMA(re->origin, 5.0f, cg.refdef.viewaxis[1], re->origin);
-            VectorMA(re->origin, -4.0f, cg.refdef.viewaxis[2], re->origin);
-        } else if (!cg.renderingThirdPerson) {
-            float fovOffset = (cg_fov.integer > 90) ? -0.2f * (cg_fov.integer - 90) : 0.0f;
-            VectorMA(re->origin, cg_gun_x.value + 4.0f, cg.refdef.viewaxis[0], re->origin);
-            VectorMA(re->origin, cg_gun_y.value * 0.75f, cg.refdef.viewaxis[1], re->origin);
-            VectorMA(re->origin, fovOffset + cg_gun_z.value - 4.0f, cg.refdef.viewaxis[2], re->origin);
-        } else {
-            static const char* const shortModels[] = {
-                "bitterman", "major", "orbb", "razor", "sarge", "slash", "visor", "xaero",
-            };
-            float zOffset = -3.5f;
-
-            for (i = 0; i < (int)ARRAY_LEN(shortModels); i++) {
-                if (!Q_stricmp(ci->modelName, shortModels[i])) {
-                    zOffset = 1.0f;
-                    break;
-                }
-            }
-            if (i == (int)ARRAY_LEN(shortModels)) {
-                if (!Q_stricmp(ci->modelName, "ranger")) {
-                    zOffset = -4.0f;
-                } else if (!Q_stricmp(ci->modelName, "uriel")) {
-                    zOffset = -8.0f;
-                }
-            }
-            VectorMA(re->origin, -5.5f, cg.refdef.viewaxis[1], re->origin);
-            VectorMA(re->origin, zOffset, cg.refdef.viewaxis[2], re->origin);
-        }
-    }
+    CG_RailMuzzle(ci, start, re->origin);
 
     if (cg_railStyle.integer != 2) {
         CG_RailTrailCore(ci, re->origin, re->oldorigin);
@@ -473,6 +526,75 @@ void CG_RailTrail(clientInfo_t* ci, vec3_t start, vec3_t end) {
     }
 }
 
+/*
+railtrailtest [count] [seconds] [interval ms]
+
+Benchmark for the rail trails: fires count rails from just in front of the
+view, fanned out and slightly crossing, through CG_RailTrail (whatever
+cg_railStyle is), again every interval ms until seconds have passed.  The
+same fan as FX-46's railstyletest, so the stress numbers compare.  Needs a
+demo or sv_cheats 1.
+*/
+static struct {
+    int count, interval, next, until;
+    vec3_t origin, forward, right, up;
+} railTest;
+
+static void CG_RailTrailTestVolley(void) {
+    int i;
+    clientInfo_t* ci = &cgs.clientinfo[cg.snap ? cg.snap->ps.clientNum : 0];
+
+    for (i = 0; i < railTest.count; i++) {
+        vec3_t start, end;
+        float x = railTest.count > 1 ? i / (float)(railTest.count - 1) * 2.0f - 1.0f : 0.0f;
+
+        VectorMA(railTest.origin, 40.0f, railTest.forward, start);
+        VectorMA(start, 30.0f * x, railTest.right, start);
+        VectorMA(start, -14.0f + 6.0f * (i & 1), railTest.up, start);
+        VectorMA(railTest.origin, 900.0f, railTest.forward, end);
+        VectorMA(end, -260.0f * x, railTest.right, end);
+        VectorMA(end, 60.0f * ((i % 3) - 1), railTest.up, end);
+        CG_RailTrail(ci, start, end);
+    }
+    railTest.next = cg.time + railTest.interval;
+}
+
+void CG_RailTrailTest_f(void) {
+    int seconds;
+
+    if (!cg.demoPlayback && !cgs.svCheats) {
+        CG_Printf("railtrailtest needs a demo or sv_cheats 1\n");
+        return;
+    }
+    railTest.count = trap_Argc() > 1 ? atoi(CG_Argv(1)) : 6;
+    seconds = trap_Argc() > 2 ? atoi(CG_Argv(2)) : 0;
+    railTest.interval = trap_Argc() > 3 ? atoi(CG_Argv(3)) : 300;
+    railTest.count = railTest.count < 1 ? 1 : (railTest.count > 16 ? 16 : railTest.count);
+    railTest.interval = railTest.interval < 50 ? 50 : railTest.interval;
+
+    VectorCopy(cg.refdef.vieworg, railTest.origin);
+    VectorCopy(cg.refdef.viewaxis[0], railTest.forward);
+    VectorScale(cg.refdef.viewaxis[1], -1.0f, railTest.right);
+    VectorCopy(cg.refdef.viewaxis[2], railTest.up);
+    railTest.until = 0;
+    CG_RailTrailTestVolley();
+    if (seconds > 0) {
+        railTest.until = cg.time + seconds * 1000;
+    }
+}
+
+/* Called every frame after the local entities: the next volley, if due. */
+void CG_RailTrailTestFrame(void) {
+    if (railTest.until && cg.time >= railTest.next && cg.time < railTest.until) {
+        CG_RailTrailTestVolley();
+    }
+}
+
+/* A new level or a restart: no test running. */
+void CG_RailTrailTestClear(void) {
+    memset(&railTest, 0, sizeof(railTest));
+}
+
 static void CG_SpawnRailTrail(centity_t* cent, vec3_t origin) {
     clientInfo_t* ci;
 
@@ -500,6 +622,7 @@ static void CG_RocketTrail(centity_t* ent, const weaponInfo_t* wi) {
     localEntity_t* smoke;
     float trailRadius;
     vec3_t leadOffset;
+    int smokeMode;
 
     trailRadius = wi->trailRadius;
 
@@ -507,7 +630,10 @@ static void CG_RocketTrail(centity_t* ent, const weaponInfo_t* wi) {
     up[1] = 0;
     up[2] = 0;
 
-    step = 50;
+    // lit and volumetric smoke (cg_smoke 1 and 2) take puffs twice as often:
+    // the renderer joins them into a continuous trail
+    smokeMode = CG_SmokeMode();
+    step = smokeMode ? 25 : 50;
 
     es = &ent->currentState;
     startTime = ent->trailTime;
@@ -547,6 +673,15 @@ static void CG_RocketTrail(centity_t* ent, const weaponInfo_t* wi) {
     for (; t <= ent->trailTime; t += step) {
         BG_EvaluateTrajectory(&es->pos, t, lastPos);
         VectorAdd(lastPos, leadOffset, lastPos);
+
+        if (smokeMode) {
+            vec3_t velocity;
+
+            BG_EvaluateTrajectoryDelta(&es->pos, t, velocity);
+            CG_SmokeTrailPuff(lastPos, velocity, t, wi->wiTrailTime, trailRadius, es->number,
+                              wi->missileTrailFunc == CG_RocketTrail ? SMOKE_TRAIL_ROCKET : SMOKE_TRAIL_GRENADE);
+            continue;
+        }
 
         smoke = CG_SmokePuff(lastPos, up,
                              trailRadius,
@@ -691,14 +826,27 @@ static void CG_PlasmaTrail(centity_t* cent, const weaponInfo_t* wi) {
     AxisCopy(axisDefault, re->axis);
     re->shaderTime = cg.time / 1000.0f;
     re->reType = RT_SPRITE;
-    re->radius = 0.25f;
     re->customShader = cgs.media.railRingsShader;
     le->bounceFactor = 0.3f;
 
-    re->shaderRGBA[0] = wi->flashDlightColor[0] * 63;
-    re->shaderRGBA[1] = wi->flashDlightColor[1] * 63;
-    re->shaderRGBA[2] = wi->flashDlightColor[2] * 63;
-    re->shaderRGBA[3] = 63;
+    // FX-47 round 3: small rings of random size (mostly small, at most 4.5
+    // units; the stock ones were all 8), in a darker, bluer tone, each one
+    // a little brighter or darker than the next so the trail is not
+    // uniform.  The ring is additive: its colour is its opacity.
+    {
+        float u = random();
+        float shade = 0.45f + 0.55f * random();
+
+        if (random() < 0.35f) {
+            shade *= 0.45f; // the darker ones
+        }
+        le->leFlags |= LEF_PUFF_DONT_SCALE;
+        re->radius = 1.2f + 3.3f * u * u;
+        re->shaderRGBA[0] = (byte)((10.0f + 10.0f * random()) * shade);
+        re->shaderRGBA[1] = (byte)((22.0f + 16.0f * random()) * shade);
+        re->shaderRGBA[2] = (byte)(64.0f * shade);
+        re->shaderRGBA[3] = 63;
+    }
 
     le->color[0] = wi->flashDlightColor[0] * 0.2;
     le->color[1] = wi->flashDlightColor[1] * 0.2;
@@ -983,6 +1131,7 @@ void CG_RegisterWeapon(int weaponNum) {
             weaponInfo->flashSound[0] = trap_S_RegisterSound("sound/weapons/plasma/hyprbf1a.ogg", qfalse);
             cgs.media.plasmaExplosionShader = trap_R_RegisterShader("plasmaExplosion");
             cgs.media.railRingsShader = trap_R_RegisterShader("railDisc");
+            CG_PlasmaRegisterMedia();
             break;
 
         case WP_RAILGUN:
@@ -994,6 +1143,7 @@ void CG_RegisterWeapon(int weaponNum) {
             cgs.media.railCoreShader = trap_R_RegisterShader("railCore");
             cgs.media.railRingsBlackShader = trap_R_RegisterShader("railDiscBlack");
             cgs.media.railCoreBlackShader = trap_R_RegisterShader("railCoreBlack");
+            CG_RailStylesRegister();
             break;
 
         case WP_BFG:
@@ -1144,7 +1294,7 @@ static void CG_LightningBolt(centity_t* cent, vec3_t origin) {
     refEntity_t beam;
     vec3_t forward;
     vec3_t muzzlePoint, endPoint;
-    int anim, style;
+    int anim, style, fxStyle;
     float opacity;
 
     if (cent->currentState.weapon != WP_LIGHTNING) {
@@ -1213,7 +1363,21 @@ static void CG_LightningBolt(centity_t* cent, vec3_t origin) {
 
     VectorCopy(trace.endpos, beam.oldorigin);
 
+    if (trace.entityNum < MAX_CLIENTS && trace.fraction < 1.0f) {
+        CG_EventFxLightningHit(cent->currentState.number, trace.entityNum, trace.endpos, forward);
+    }
+
     VectorCopy(origin, beam.origin);
+
+    // the styles past the Quake Live ones (15 and up) when the renderer
+    // has the energy beam pass; else they fall through to the classic shaft
+    fxStyle = CG_LightningFxStyle();
+    if (fxStyle >= 0) {
+        opacity = CG_LightningOpacity(cent->currentState.number);
+        CG_LightningFx(fxStyle, cent->currentState.number, origin, forward, &trace, opacity,
+                       (qboolean)(cent->currentState.number == cg.predictedPlayerState.clientNum && !cg.renderingThirdPerson));
+        goto impact;
+    }
 
     beam.reType = RT_LIGHTNING;
     beam.radius = 256;
@@ -1246,6 +1410,7 @@ static void CG_LightningBolt(centity_t* cent, vec3_t origin) {
         trap_R_AddRefEntityToScene(&beam);
     }
 
+impact:
     if (cg_lightningImpact.integer && trace.fraction != 1.0f && !(trace.surfaceFlags & SURF_NOIMPACT)) {
         vec3_t angles;
         vec3_t delta;
@@ -1406,6 +1571,7 @@ void CG_AddPlayerWeapon(refEntity_t* parent, playerState_t* ps, centity_t* cent,
     orientation_t lerped;
     qboolean own = (cent->currentState.clientNum == cg.snap->ps.clientNum);
     qboolean fxFlash = qfalse;
+    qboolean flashOn;
 
     weaponNum = cent->currentState.weapon;
 
@@ -1505,6 +1671,12 @@ void CG_AddPlayerWeapon(refEntity_t* parent, playerState_t* ps, centity_t* cent,
         CG_AddWeaponWithPowerups(&barrel, cent->currentState.powerups, own);
     }
 
+    // smoke out of the gun's openings after it fired
+    CG_MuzzleSmoke(cent, &gun, weapon->barrelModel ? &barrel : NULL, weaponNum, ps != NULL);
+    // Weapon effects (cg_weaponfx.c): blade discs, heat, spin glow.
+    CG_WeaponFxPlayerWeapon(cent, ps, weaponNum, &gun, weapon->barrelModel ? &barrel : NULL,
+                            weapon->barrelModel ? angles[ROLL] : 0.0f);
+
     if (weapon->ammoModel && !cent->pe.lightningFiring && weaponNum == WP_GRAPPLING_HOOK) {
         memset(&barrel, 0, sizeof(barrel));
         VectorCopy(parent->lightingOrigin, barrel.lightingOrigin);
@@ -1526,11 +1698,16 @@ void CG_AddPlayerWeapon(refEntity_t* parent, playerState_t* ps, centity_t* cent,
         nonPredictedCent = cent;
     }
 
+    flashOn = qtrue;
     if ((weaponNum == WP_LIGHTNING || weaponNum == WP_GAUNTLET || weaponNum == WP_GRAPPLING_HOOK) && (nonPredictedCent->currentState.eFlags & EF_FIRING)) {
     } else {
         if (cg.time - cent->muzzleFlashTime > MUZZLE_FLASH_TIME && !cent->pe.railgunFlash) {
-            return;
+            flashOn = qfalse;
         }
+    }
+    // With cg_lightFx the flash's light fades out after the flash itself.
+    if (!flashOn && !CG_LightFxMuzzleLive(cent->currentState.clientNum)) {
+        return;
     }
 
     memset(&flash, 0, sizeof(flash));
@@ -1559,9 +1736,20 @@ void CG_AddPlayerWeapon(refEntity_t* parent, playerState_t* ps, centity_t* cent,
     }
 
     CG_PositionRotatedEntityOnTag(&flash, &gun, weapon->weaponModel, "tag_flash");
-    fxFlash = CG_FX_RunScript(EffectScripts.weapons[weaponNum].flashScript, cent, flash.origin, angles, NULL);
-    if (!fxFlash && (!ps || (cg_muzzleFlash.integer && cg_drawGun.integer))) {
-        trap_R_AddRefEntityToScene(&flash);
+    if (flashOn) {
+        fxFlash = CG_FX_RunScript(EffectScripts.weapons[weaponNum].flashScript, cent, flash.origin, angles, NULL);
+        if (!fxFlash && (!ps || (cg_muzzleFlash.integer && cg_drawGun.integer))) {
+            trap_R_AddRefEntityToScene(&flash);
+        }
+    }
+
+    if (!flashOn) {
+        // Only the fading light (CG_LightFxMuzzleLive) is left.
+        if ((ps || cg.renderingThirdPerson || cent->currentState.number != cg.predictedPlayerState.clientNum) &&
+            (!ps || cg_muzzleFlash.integer)) {
+            CG_LightFxMuzzle(cent->currentState.clientNum, flash.origin, 300.0f, weapon->flashDlightColor, qfalse);
+        }
+        return;
     }
 
     if (ps || cg.renderingThirdPerson ||
@@ -1578,7 +1766,8 @@ void CG_AddPlayerWeapon(refEntity_t* parent, playerState_t* ps, centity_t* cent,
         CG_SpawnRailTrail(nonPredictedCent, flash.origin);
 
         if ((!ps || cg_muzzleFlash.integer) &&
-            (weapon->flashDlightColor[0] || weapon->flashDlightColor[1] || weapon->flashDlightColor[2])) {
+            (weapon->flashDlightColor[0] || weapon->flashDlightColor[1] || weapon->flashDlightColor[2]) &&
+            !CG_LightFxMuzzle(cent->currentState.clientNum, flash.origin, 300 + (rand() & 31), weapon->flashDlightColor, qtrue)) {
             CG_AddEffectLight(flash.origin, 300 + (rand() & 31), weapon->flashDlightColor[0],
                                    weapon->flashDlightColor[1], weapon->flashDlightColor[2]);
         }
@@ -2073,6 +2262,8 @@ void CG_FireWeapon(centity_t* cent) {
         CG_Error("CG_FireWeapon: ent->weapon >= WP_NUM_WEAPONS");
         return;
     }
+    // the gun smokes whatever draws its flash
+    cent->muzzleSmokeTime = cg.time;
     if (ent->weapon < WP_MAX_NUM_WEAPONS_ALL_PROTOCOLS &&
         CG_FX_RunScript(EffectScripts.weapons[ent->weapon].fireScript, cent, cent->lerpOrigin, NULL, NULL)) {
         return;
@@ -2127,6 +2318,28 @@ void CG_MissileHitWall(int weapon, int clientNum, vec3_t origin, vec3_t dir, imp
     int duration;
     vec3_t sprOrg;
     vec3_t sprVel;
+    qboolean lightFx;
+
+    CG_SmokeExplosion(weapon, origin);
+
+    {
+        vec3_t railColor;
+        qboolean haveColor = qfalse;
+
+        if (weapon == WP_RAILGUN && clientNum >= 0 && clientNum < MAX_CLIENTS) {
+            haveColor = CG_GetRailColorFloat(&cgs.clientinfo[clientNum], railColor, NULL);
+            lightFx = CG_LightFxImpact(weapon, origin, dir,
+                                       haveColor ? railColor : cgs.clientinfo[clientNum].color1);
+        } else {
+            lightFx = CG_LightFxImpact(weapon, origin, dir, NULL);
+        }
+        if (soundType != IMPACTSOUND_FLESH) {
+            CG_EventFxImpact(weapon, clientNum, origin, dir, (qboolean)(soundType == IMPACTSOUND_METAL),
+                             haveColor ? railColor : NULL);
+        }
+        CG_WeaponFxImpact(weapon, origin, dir, soundType);
+        CG_ImpactDebris(weapon, origin, dir, soundType);
+    }
 
     if (weapon >= 0 && weapon < WP_MAX_NUM_WEAPONS_ALL_PROTOCOLS &&
         CG_FX_RunImpactScript(EffectScripts.weapons[weapon].impactScript, NULL, origin, dir)) {
@@ -2213,6 +2426,13 @@ void CG_MissileHitWall(int weapon, int clientNum, vec3_t origin, vec3_t dir, imp
             radius = 24;
             break;
         case WP_PLASMAGUN:
+            if (CG_PlasmaStyle() >= 0) {
+                // cg_plasmaStyle 3..7: the goo, star, jelly, mercury or void
+                // impact replaces the ring flash and the energy mark.
+                trap_S_StartSound(origin, ENTITYNUM_WORLD, CHAN_AUTO, cgs.media.sfx_plasmaexp);
+                CG_PlasmaImpact(origin, dir, qfalse, (qboolean)!lightFx);
+                return;
+            }
             mod = cgs.media.ringFlashModel;
             shader = cgs.media.plasmaExplosionShader;
             sfx = cgs.media.sfx_plasmaexp;
@@ -2279,7 +2499,7 @@ void CG_MissileHitWall(int weapon, int clientNum, vec3_t origin, vec3_t dir, imp
         le = CG_MakeExplosion(origin, dir,
                               mod, shader,
                               duration, isSprite);
-        le->light = light;
+        le->light = lightFx ? 0 : light; /* cg_lightFx has its own */
         VectorCopy(lightColor, le->lightColor);
         if (weapon == WP_RAILGUN) {
             VectorCopy(cgs.clientinfo[clientNum].color1, le->color);
@@ -2315,9 +2535,12 @@ void CG_MissileHitPlayer(int weapon, vec3_t origin, vec3_t dir, int entityNum) {
         return;
     }
     if (entityNum != cg.snap->ps.clientNum) {
+        vec3_t shot;
         int i;
+
+        VectorNegate(dir, shot);
         for (i = 0; i < 2; i++) {
-            CG_BloodSplatEffect(origin, entityNum);
+            CG_BloodSplatEffectDir(origin, shot, entityNum);
         }
         if (cg_impactSparks.integer) {
             vec3_t vel = { 0, 0, cg_impactSparksVelocity.value };
@@ -2334,6 +2557,9 @@ void CG_MissileHitPlayer(int weapon, vec3_t origin, vec3_t dir, int entityNum) {
         case WP_BFG:
         case WP_PROX_LAUNCHER:
             CG_MissileHitWall(weapon, 0, origin, dir, IMPACTSOUND_FLESH);
+            break;
+        case WP_PLASMAGUN:
+            CG_PlasmaImpact(origin, dir, qtrue, (qboolean)!CG_LightFxImpact(weapon, origin, dir, NULL));
             break;
         default:
             break;
@@ -2380,6 +2606,9 @@ static void CG_ShotgunPellet(vec3_t start, vec3_t end, int skipNum) {
     } else {
         CG_Trace(&tr, start, NULL, NULL, end, skipNum, MASK_SHOT);
     }
+
+    // the pellet's thin smoke trail, from the gun to where it hit
+    CG_ShotSmoke(skipNum, WP_SHOTGUN, start, tr.endpos);
 
     sourceContentType = CG_PointContents(start, 0);
     destContentType = CG_PointContents(tr.endpos, 0);
@@ -2467,12 +2696,18 @@ void CG_ShotgunFire(entityState_t* es) {
     int contents;
 
     CG_ShotgunPattern(es->pos.trBase, es->origin2, es->eventParm, es->otherEntityNum);
-    if (cg_smoke_SG.integer) {
+    CG_WeaponFxShotgun(es);
+    // the muzzle smoke of cg_muzzleSmoke stands for the classic puff
+    if (cg_smoke_SG.integer && !CG_MuzzleSmokeActive()) {
         contents = CG_PointContents(es->pos.trBase, 0);
         if (!(contents & CONTENTS_WATER) && cgs.glconfig.hardwareType != GLHW_RAGEPRO) {
             vec3_t up;
             VectorSubtract(es->origin2, es->pos.trBase, v);
             VectorNormalize(v);
+            // v is only the shot direction here: the puff goes 32 units in front of the muzzle,
+            // as in Quake III (the import dropped these two lines and spawned it at the map origin)
+            VectorScale(v, 32, v);
+            VectorAdd(es->pos.trBase, v, v);
             VectorSet(up, 0, 0, 8);
             CG_SmokePuff(v, up, 32, 1, 1, 1, 0.33f, 900, cg.time, 0, LEF_PUFF_DONT_SCALE, cgs.media.shotgunSmokePuffShader);
         }
@@ -2615,6 +2850,12 @@ void CG_Bullet(vec3_t end, int sourceEntityNum, vec3_t normal, qboolean flesh, i
     int sourceContentType, destContentType;
     vec3_t start;
 
+    // the bullet's thin smoke trail, from the shooter's gun
+    if (sourceEntityNum >= 0 && sourceEntityNum < MAX_GENTITIES && CG_CalcMuzzlePoint(sourceEntityNum, start)) {
+        int weapon = sourceEntityNum == cg.snap->ps.clientNum ? cg.snap->ps.weapon : cg_entities[sourceEntityNum].currentState.weapon;
+        CG_ShotSmoke(sourceEntityNum, weapon, start, end);
+    }
+
     if (flesh && CG_FX_RunImpactScript(EffectScripts.weapons[WP_MACHINEGUN].impactFleshScript, NULL, end, normal)) {
         return;
     }
@@ -2645,11 +2886,21 @@ void CG_Bullet(vec3_t end, int sourceEntityNum, vec3_t normal, qboolean flesh, i
         }
     }
 
+    CG_WeaponFxBullet(sourceEntityNum, end);
+
     if (fleshEntityNum != ENTITYNUM_WORLD) {
         if (fleshEntityNum != cg.snap->ps.clientNum) {
+            vec3_t shot, from;
             int i;
+
+            // Away from the shooter; straight up if we cannot tell where it is.
+            VectorClear(shot);
+            if (sourceEntityNum >= 0 && sourceEntityNum < MAX_GENTITIES && CG_CalcMuzzlePoint(sourceEntityNum, from)) {
+                VectorSubtract(end, from, shot);
+                VectorNormalize(shot);
+            }
             for (i = 0; i < 2; i++) {
-                CG_BloodSplatEffect(end, fleshEntityNum);
+                CG_BloodSplatEffectDir(end, shot, fleshEntityNum);
             }
             if (cg_impactSparks.integer) {
                 vec3_t vel = { 0, 0, cg_impactSparksVelocity.value };

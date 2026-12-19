@@ -317,6 +317,43 @@ static void SCR_ScreenshotNoConsole_f(void) {
     Cbuf_ExecuteText(EXEC_NOW, cmd);
 }
 
+static int scr_brandStart, scr_brandDuration;
+static qboolean scr_brandExiting;
+
+static void SCR_BrandIntro_f(void) {
+    scr_brandStart = Sys_Milliseconds();
+    scr_brandDuration = 1100;
+    scr_brandExiting = qfalse;
+}
+
+static void SCR_BrandQuit_f(void) {
+    if (scr_brandExiting) return;
+    scr_brandStart = Sys_Milliseconds();
+    scr_brandDuration = 800;
+    scr_brandExiting = qtrue;
+}
+
+static void SCR_DrawBrand(void) {
+    if (!scr_brandDuration) return;
+    int age = Sys_Milliseconds() - scr_brandStart;
+    if (age >= scr_brandDuration) {
+        scr_brandDuration = 0;
+        if (scr_brandExiting) Cbuf_AddText("quit\n");
+        return;
+    }
+    qhandle_t logo = re.RegisterShaderNoMip("gfx/openql/overtake.png");
+    if (!logo) return;
+    float width = cls.glconfig.vidWidth, height = cls.glconfig.vidHeight;
+    float w = MIN(width * 0.62f, height * 2.0f), h = w * 320.0f / 1024.0f;
+    float opacity = scr_brandExiting ? MIN(1, age / 220.0f) : MIN(1, (scr_brandDuration - age) / 320.0f);
+    vec4_t background = {0.016f, 0.022f, 0.032f, opacity}, tint = {1, 1, 1, opacity};
+    re.SetColor(background);
+    re.DrawStretchPic(0, 0, width, height, 0, 0, 1, 1, cls.whiteShader);
+    re.SetColor(tint);
+    re.DrawStretchPic((width - w) * 0.5f, (height - h) * 0.5f, w, h, 0, 0, 1, 1, logo);
+    re.SetColor(NULL);
+}
+
 void SCR_Init(void) {
     cl_timegraph = Cvar_Get("timegraph", "0", CVAR_CHEAT);
     cl_debuggraph = Cvar_Get("debuggraph", "0", CVAR_CHEAT);
@@ -324,6 +361,8 @@ void SCR_Init(void) {
     cl_graphscale = Cvar_Get("graphscale", "1", CVAR_CHEAT);
     cl_graphshift = Cvar_Get("graphshift", "0", CVAR_CHEAT);
     scr_browserActive = Cvar_Get("web_browserActive", "0", CVAR_ROM);
+    Cmd_AddCommand("brandintro", SCR_BrandIntro_f);
+    Cmd_AddCommand("brandquit", SCR_BrandQuit_f);
     Cmd_AddCommand("screenshotnc", SCR_ScreenshotNoConsole_f);
     Cmd_AddCommand("screenshotncJPEG", SCR_ScreenshotNoConsole_f);
     Cmd_AddCommand("screenshotncPNG", SCR_ScreenshotNoConsole_f);
@@ -374,7 +413,19 @@ void SCR_DrawScreenField(stereoFrame_t stereoFrame) {
                 VM_Call(uivm, UI_DRAW_CONNECT_SCREEN, qtrue);
                 break;
             case CA_ACTIVE:
+                if (CL_DemoFastSeeking()) {
+                    CL_DemoDrawSeekFrame();
+                    break;
+                }
                 CL_CGameRendering(stereoFrame);
+                // a smoke prewarm frame that only simulates draws nothing, so
+                // it is not shown: but for the seek's line of text now and then
+                if (CL_DemoPrewarmSimulating()) {
+                    if (CL_DemoSeekFrame()) {
+                        CL_DemoDrawSeekFrame();
+                    }
+                    break;
+                }
                 SCR_DrawDemoRecording();
                 break;
         }
@@ -385,6 +436,7 @@ void SCR_DrawScreenField(stereoFrame_t stereoFrame) {
     }
 
     CL_DemoWindowDraw();
+    SCR_DrawBrand();
 
     if (!scr_noConsoleFrames) {
         Con_DrawConsole();
@@ -417,6 +469,12 @@ void SCR_UpdateScreen(void) {
     recursive = 1;
 
     SCR_UpdateBrowserActive();
+
+    // a fast demo seek on its way: no frame but a line of text now and then
+    if (CL_DemoFastSeeking() && !CL_DemoSeekFrame()) {
+        recursive = 0;
+        return;
+    }
 
     if (uivm || com_dedicated->integer) {
         int in_anaglyphMode = Cvar_VariableIntegerValue("r_anaglyphMode");

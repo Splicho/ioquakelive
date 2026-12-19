@@ -126,10 +126,18 @@ make release USE_LOCAL_HEADERS=0 ARCH=arm64 -j"$(sysctl -n hw.logicalcpu)"
 
 The binaries are written to `build/release-darwin-arm64/`.
 
+macOS stops at OpenGL 4.1 core, so in the OpenGL 2 renderer:
+
+- `cg_smoke 2` (volumetric smoke) needs compute shaders (OpenGL 4.3). On macOS it falls back to `cg_smoke 1` (lit particles) and says so in the console. All the other effects (`r_film`, `r_dof`, `r_waterRefraction`, `r_sunShadows`, `r_playerShadows`, `r_depthHaze`, `r_sunShafts`, `r_dlightVolumetric`, `r_shockwave`, `cg_ambientParticles`, `cg_eventFx*`, `cg_gore`, `cg_lightFx`) work.
+- `r_smokeStats` shows no GPU time, because Apple's OpenGL has no GPU timestamps. `r_sunShaftsProfile`, `r_dlightVolumetricProfile` and `r_shockwaveProfile` do show GPU times.
+
 The exact commands used by CI, including packaging, are in [`.github/workflows/macos.yml`](.github/workflows/macos.yml).
 
 ## Features
 
+- During demo playback or while spectating, run `broadcast status` to see which players are available for a second view. The [local camera guide](tests/broadcast.md) covers split screen, picture-in-picture, transitions and round previews. Both cameras share the original audio listener and the same snapshot data.
+- Run `r_effectsStatus` to check which effects are active on your renderer. For example, on OpenGL 2 you can try `cg_smoke 2` for volumetric smoke.
+- The menu, app icons and broadcast transitions use Overtake artwork. Set `ui_background retail` to use the original menu background.
 - OpenGL, OpenGL 2 and Vulkan renderers, with NVIDIA Reflex and AMD Anti-Lag 2 support in Vulkan.
 - Multi-threaded resource loading and uncapped FPS (Fixed footstep sounds).
 - Improved demo player.
@@ -137,7 +145,13 @@ The exact commands used by CI, including packaging, are in [`.github/workflows/m
 - Custom crosshair builder under Settings, Crosshair: shapes, thickness, gap, length, outer lines, centre dot, outline, opacity, exact colours, dynamic gap and presets.
 - Bunch of QoL improvements, native quake 3 gore, cpma fullbright skins etc.
 - `.fx` scripting engine, known from wolfcam/q3mme.
+- Motion blur for `video` captures (OpenGL 2): `cl_aviMotionBlur` sets the quality (sub-frames per video frame: 0 off, 4, 8, 16, 32), `cl_aviShutter` the intensity (shutter angle 0-360, 180 is the film look) and `cl_aviShutterWindow` the weighting (0 box, 1 smooth, 2 trail). Works with timescale slow motion; costs one rendered frame per sub-frame, nothing in play.
+- `video` pipes its frames straight to ffmpeg (next to the game or in PATH), no AVI on disk. `cl_aviPipeFormat` sets the codec options, e.g. `-c:v h264_nvenc -preset p5 -tune hq -rc vbr -cq 14 -b:v 0 -an` for the GPU encoder; empty keeps libx264 at `cl_videoCrf` with audio. The BT.709 colour conversion and tags stay. Only codec options are accepted (no inputs, filters, maps or paths) and no shell runs, so whoever sets it can only change how the video is encoded.
+- Windowless client for unattended renders and tests (Linux): `+set com_headless 1` on the command line draws offscreen at the set size (SDL's offscreen driver, EGL on the GPU, no X11/Wayland window), so nothing shows on the desktop, focus is never taken and dialogs answer themselves (no safe mode prompt). `video`, screenshots and compute effects work as in a window. Without EGL device support, or on other systems, it says so and opens a window.
+- New lightning gun beams in the OpenGL 2 renderer, `cg_lightningStyle 15` to `21`: Arc Storm, Plasma Jet, Tesla Helix, Ion Beam, Stepped Leader, Lumen Beam (lights its surroundings) and Neon Filament (HDR energy beams drawn by `r_beamFx`, demo-deterministic; `cg_lightningFxQuality 0` for a lighter version; other renderers draw the classic shaft).
+- New rail trails (`cg_railStyle` 3 to 6): Hypersonic, Quantum Spiral, Frozen Lightning and Reality Tear; they last `cg_railTrailTime`, and 3 and 6 also bend the view with `r_shockwave`.
 - New console commands: `help <command or cvar>` and `searchconsole`.
+- Ray-marched plasma bolts in the OpenGL 2 renderer: `cg_plasmaStyle 3` (goo with gravitational lensing), plus prototype styles 4 star core (a spiked star), 5 electric jelly, 6 liquid mercury (chrome teardrops) and 7 void shard. Each has its own impact. Tune with `r_plasmaQuality`, `r_plasmaLens`, `cg_plasmaTrail` and `cg_plasmaLight`; the other renderers draw sprites. Costs are in [perf.md](perf.md).
 
 ## If your antivirus blocks it
 

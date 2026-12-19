@@ -62,7 +62,12 @@ cvar_t* cl_autoRecordDemo;
 cvar_t* cl_matchAlerts;
 cvar_t* cl_videoFrameRate;
 cvar_t* cl_videoCrf;
+cvar_t* cl_aviPipeFormat;
+cvar_t* cl_aviPipeYUV;
 cvar_t* cl_aviMotionJpeg;
+cvar_t* cl_aviMotionBlur;
+cvar_t* cl_aviShutter;
+cvar_t* cl_aviShutterWindow;
 cvar_t* cl_forceavidemo;
 static cvar_t* cl_avidemo;
 static cvar_t* cl_avidemoLatch;
@@ -370,6 +375,12 @@ void CL_DemoCompleted(void) {
     char buffer[MAX_STRING_CHARS];
 
     if (Cvar_VariableIntegerValue("cl_quitOnDemoCompleted")) {
+        if (Cvar_VariableIntegerValue("cl_brandOutroOnDemoCompleted")) {
+            Cvar_Set("cl_brandOutroOnDemoCompleted", "0");
+            CL_Disconnect(qtrue);
+            Cbuf_AddText("brandquit\n");
+            return;
+        }
         Com_Quit_f();
         return;
     }
@@ -776,10 +787,40 @@ static int		demoStretchAt[MAX_DEMO_STRETCHES];
 static int		demoStretches;
 static int		demoStretch;
 static int		demoLastSnap = -1;
-#define DEMO_SEEK_STEP	1000
 static int		demoSeekTarget = -1;
 static int		demoSeekStretch;
 static qboolean	demoSeekRestart;
+// Fast seek (cl_demoFastSeek 1): the demo is read up to the target without
+// drawing, a time budget of CPU per real frame, and the cgame takes the server
+// commands after every message that brings any, so none is lost however far
+// the jump.  The legacy walk (cl_demoFastSeek 0) draws a frame every
+// cl_demoSeekStep ms of demo.
+#define DEMO_FAST_SEEK_BUDGET	50
+#define DEMO_FAST_SEEK_CHUNK	10000
+#define DEMO_SEEK_FRAME_MSEC	100
+static cvar_t	*cl_demoFastSeek;
+static cvar_t	*cl_demoSeekStep;
+static cvar_t	*cl_demoSeekLog;
+static qboolean	demoFastSeeking;
+static int		demoSeekFrameTime;
+static int		demoSeekStartTime = -1;
+// Missile smoke prewarm (r_smokePrewarm): a seek lands that much earlier
+// and the demo then walks to the target in short steps of game time, so
+// the smoke of the last seconds is there when it arrives.  Up to the last
+// r_smokePrewarmDrawn seconds those frames only run the smoke (the cgame
+// sends its scene as RDF_SIMULATE) and draw nothing; the rest are drawn in
+// full, so what builds up over frames has settled when the seek lands.
+#define DEMO_PREWARM_STEP	50
+static int		demoPrewarmEnd = -1;
+static int		demoPrewarmStretch;
+static int		demoPrewarmDrawn;			// game ms at the end drawn in full
+static int		demoPrewarmLevel;			// cl_demoPrewarming: 0 none, 1 drawn, 2 simulated only
+// cl_demoSeekLog: where the time of the last seek went, by kind of frame:
+// reading the demo (0), prewarm drawn (1), prewarm simulated only (2)
+static int		demoSeekFrames[3];
+static int		demoSeekLevelMsec[3];
+static int		demoSeekLevelStart;
+static int		demoSeekLastKind;
 
 typedef struct {
 	qboolean		valid;
@@ -1081,6 +1122,24 @@ static int CL_DemoPos(void) {
 #define DEMO_BACKUPS			(DEMO_SPREAD_BACKUPS + DEMO_RECENT_BACKUPS)
 #define DEMO_RECENT_SPACING		10000
 
+/*
+The last server command of each kind that leaves state in the cgame and not
+in the config strings (scores, team overlay, stats): a backup keeps them, so
+a rewind hands them to the cgame again after CG_DEMO_REWIND cleared it.  The
+players' config string changes go with them, in their order: a scores command
+sets the players' teams too, and a later config string sets them again.
+*/
+#define DEMO_STATE_CMDS		48
+
+typedef struct {
+	int		count;
+	int		order[DEMO_STATE_CMDS];
+	char	text[DEMO_STATE_CMDS][MAX_STRING_CHARS];
+} demoStateCmds_t;
+
+static demoStateCmds_t	demoStateCmds;
+static int				demoStateOrder;
+
 typedef struct {
 	qboolean			valid;
 	int					pos;
@@ -1089,7 +1148,101 @@ typedef struct {
 	int					lastSnap;
 	clientActive_t		cl;
 	clientConnection_t	clc;
+	demoStateCmds_t		stateCmds;
 } demoBackup_t;
+
+// the length of the key of a state command (its name, and the client it is
+// about for the stats ones and a player's config string; a player's config
+// string emptied, the player gone, is a key of its own), 0 for any other
+// command
+static int CL_DemoStateKey(const char *cmd) {
+	static const char *kinds[] = {
+		"scores", "smscores", "adscores", "tinfo", "acc", "race_info", "race_init",
+		"pstats", "castats", "ctfstats", "tdmstats"
+	};
+	int len = 0, i;
+
+	if (!Q_strncmp(cmd, "cs ", 3)) {
+		i = atoi(cmd + 3);
+		if (i < CS_PLAYERS || i >= CS_PLAYERS + MAX_CLIENTS || strlen(cmd) >= MAX_STRING_CHARS) {
+			return 0;
+		}
+		for (len = 3; cmd[len] && cmd[len] != ' '; len++) {
+		}
+		return !cmd[len] || !strcmp(cmd + len, " \"\"") ? (int)strlen(cmd) : len;
+	}
+	while (cmd[len] && cmd[len] != ' ') {
+		len++;
+	}
+	for (i = 0; i < (int)ARRAY_LEN(kinds); i++) {
+		int k = (int)strlen(kinds[i]);
+
+		if (!Q_strncmp(cmd, kinds[i], k) && (len == k || (i == 0 && cmd[k] == '_'))) {
+			if (i >= 7 && cmd[len] == ' ') {
+				// the stats commands are about one client
+				len++;
+				while (cmd[len] && cmd[len] != ' ') {
+					len++;
+				}
+			}
+			return len;
+		}
+	}
+	return 0;
+}
+
+// a server command of a demo the cgame takes (CL_GetServerCommand)
+void CL_DemoNoteCommand(const char *cmd) {
+	int key = CL_DemoStateKey(cmd), i, slot = -1;
+
+	if (!key) {
+		return;
+	}
+	for (i = 0; i < demoStateCmds.count; i++) {
+		if (CL_DemoStateKey(demoStateCmds.text[i]) == key && !Q_strncmp(demoStateCmds.text[i], cmd, key)) {
+			slot = i;
+			break;
+		}
+	}
+	if (slot < 0) {
+		if (demoStateCmds.count < DEMO_STATE_CMDS) {
+			slot = demoStateCmds.count++;
+		} else {
+			// full: the oldest goes
+			slot = 0;
+			for (i = 1; i < demoStateCmds.count; i++) {
+				if (demoStateCmds.order[i] < demoStateCmds.order[slot]) {
+					slot = i;
+				}
+			}
+		}
+	}
+	demoStateCmds.order[slot] = ++demoStateOrder;
+	Q_strncpyz(demoStateCmds.text[slot], cmd, sizeof(demoStateCmds.text[slot]));
+}
+
+// After a rewind: the state commands go back into the slots of the commands
+// the cgame already took, in their order, for the cgame to take again.
+static void CL_DemoReplayStateCommands(void) {
+	int order[DEMO_STATE_CMDS], i, j, n, seq = clc.lastExecutedServerCommand;
+	int room = MAX_RELIABLE_COMMANDS - 1 - (clc.serverCommandSequence - seq);
+
+	n = MIN(demoStateCmds.count, MIN(room, seq));
+	if (n <= 0) {
+		return;
+	}
+	for (i = 0; i < demoStateCmds.count; i++) {
+		for (j = i; j > 0 && demoStateCmds.order[order[j - 1]] > demoStateCmds.order[i]; j--) {
+			order[j] = order[j - 1];
+		}
+		order[j] = i;
+	}
+	for (i = 0; i < n; i++) {
+		Q_strncpyz(clc.serverCommands[(seq - n + 1 + i) & (MAX_RELIABLE_COMMANDS - 1)],
+			demoStateCmds.text[order[demoStateCmds.count - n + i]], sizeof(clc.serverCommands[0]));
+	}
+	clc.lastExecutedServerCommand = seq - n;
+}
 
 static demoBackup_t*	demoBackups;
 static int				demoRecentNext;
@@ -1105,6 +1258,7 @@ static void CL_DemoForgetBackups(void) {
 	}
 	demoRecentNext = 0;
 	demoRecentSlot = 0;
+	demoStateCmds.count = 0;
 }
 
 static void CL_DemoFreeBackups(void) {
@@ -1121,6 +1275,7 @@ static void CL_DemoTakeBackup(demoBackup_t* b, int pos) {
 	b->lastSnap = demoLastSnap;
 	memcpy(&b->cl, &cl, sizeof(cl));
 	memcpy(&b->clc, &clc, sizeof(clc));
+	b->stateCmds = demoStateCmds;
 }
 
 static void CL_DemoBackup(void) {
@@ -1197,6 +1352,8 @@ void CL_DemoResume(int pos) {
 static qboolean CL_DemoRewind(int pos) {
 	demoBackup_t* b = NULL;
 	fileHandle_t demofile;
+	float captureFrameRemainder = CL_VideoCapturing() ? clc.aviVideoFrameRemainder : 0;
+	float captureSoundRemainder = clc.aviSoundFrameRemainder;
 	int i, lead;
 
 	if (!demoBackups || !cgvm) {
@@ -1219,16 +1376,43 @@ static qboolean CL_DemoRewind(int pos) {
 	memcpy(&cl, &b->cl, sizeof(cl));
 	memcpy(&clc, &b->clc, sizeof(clc));
 	clc.demofile = demofile;
+	if (CL_VideoRecording()) {
+		clc.aviVideoFrameRemainder = captureFrameRemainder;
+		clc.aviSoundFrameRemainder = captureSoundRemainder;
+	}
 	FS_Seek(clc.demofile, b->filePos, FS_SEEK_SET);
 	demoStretch = b->stretch;
 	demoLastSnap = b->lastSnap;
 	demoRecentNext = b->pos + DEMO_RECENT_SPACING;
+	demoStateCmds = b->stateCmds;
+	CL_DemoReplayStateCommands();
 
 	cl.serverTimeDelta = cl.snap.serverTime - cls.realtime;
 	cl.serverTime = cl.oldServerTime = cl.oldFrameServerTime = cl.snap.serverTime;
 
 	VM_Call(cgvm, CG_DEMO_REWIND, cl.snap.messageNum, clc.lastExecutedServerCommand);
 	return qtrue;
+}
+
+static void CL_DemoSetPrewarming(int level) {
+	if (level != demoPrewarmLevel) {
+		demoPrewarmLevel = level;
+		Cvar_Set("cl_demoPrewarming", va("%d", level));
+	}
+}
+
+// qtrue: this frame of the prewarm only runs the smoke and draws nothing
+qboolean CL_DemoPrewarmSimulating(void) {
+	return demoPrewarmLevel == 2 && clc.demoplaying && clc.state == CA_ACTIVE ? qtrue : qfalse;
+}
+
+// How long a seek prewarms the missile smoke: only with cg_smoke on and a
+// renderer that draws it.
+static int CL_DemoPrewarmMsec(void) {
+	if (Cvar_VariableIntegerValue("cg_smoke") <= 0 || Cvar_VariableIntegerValue("r_smokeCaps") <= 0) {
+		return 0;
+	}
+	return (int)(Cvar_VariableValue("r_smokePrewarm") * 1000.0f);
 }
 
 static void CL_DemoSeek(int pos) {
@@ -1238,6 +1422,11 @@ static void CL_DemoSeek(int pos) {
 		Com_Printf("no demo is playing\n");
 		return;
 	}
+	demoSeekStartTime = Sys_Milliseconds();
+	CL_DemoResetDroppedCommands();
+	if (CL_VideoRecording() && !CL_VideoCapturing()) {
+		clc.aviVideoFrameRemainder = 0;
+	}
 	n = demoStretches - 1;
 	if (pos < 0) {
 		pos = 0;
@@ -1246,6 +1435,26 @@ static void CL_DemoSeek(int pos) {
 	}
 	while (n > 0 && demoStretchAt[n] > pos) {
 		n--;
+	}
+
+	demoPrewarmEnd = -1;
+	Com_Memset(demoSeekFrames, 0, sizeof(demoSeekFrames));
+	Com_Memset(demoSeekLevelMsec, 0, sizeof(demoSeekLevelMsec));
+	demoSeekLevelStart = demoSeekStartTime;
+	demoSeekLastKind = 0;
+	if (CL_DemoPrewarmMsec() > 0 && clc.state == CA_ACTIVE) {
+		int prewarm = CL_DemoPrewarmMsec();
+		int cur = CL_DemoPos();
+
+		demoPrewarmStretch = n;
+		demoPrewarmEnd = demoStretchStart[n] + pos - demoStretchAt[n];
+		demoPrewarmDrawn = (int)(Cvar_VariableValue("r_smokePrewarmDrawn") * 1000.0f);
+		CL_DemoSetPrewarming(1);
+		// a short way ahead: just walk there
+		if (n == demoStretch && pos >= cur && pos - cur <= prewarm) {
+			return;
+		}
+		pos = MAX(demoStretchAt[n], pos - prewarm);
 	}
 
 	demoSeekStretch = n;
@@ -1262,10 +1471,106 @@ static void CL_DemoSeek(int pos) {
 	}
 }
 
+qboolean CL_DemoFastSeeking(void) {
+	return demoFastSeeking && clc.demoplaying && clc.state == CA_ACTIVE ? qtrue : qfalse;
+}
+
+// A frame while a fast seek is still on its way: only a line of text, at most
+// every DEMO_SEEK_FRAME_MSEC, so the window stays alive.  qfalse: no frame.
+qboolean CL_DemoSeekFrame(void) {
+	int now = Sys_Milliseconds();
+
+	if (now - demoSeekFrameTime < DEMO_SEEK_FRAME_MSEC) {
+		return qfalse;
+	}
+	demoSeekFrameTime = now;
+	return qtrue;
+}
+
+void CL_DemoDrawSeekFrame(void) {
+	int pos = CL_DemoPos();
+	int target = demoSeekStretch < demoStretches ? demoStretchAt[demoSeekStretch] + demoSeekTarget
+		- demoStretchStart[demoSeekStretch] : pos;
+	char text[64];
+
+	// the smoke prewarm, after the demo was read: on to where it lands
+	if (demoSeekTarget < 0 && demoPrewarmEnd >= 0 && demoPrewarmStretch < demoStretches) {
+		target = demoStretchAt[demoPrewarmStretch] + demoPrewarmEnd - demoStretchStart[demoPrewarmStretch];
+	}
+
+	re.SetColor(g_color_table[0]);
+	re.DrawStretchPic(0, 0, cls.glconfig.vidWidth, cls.glconfig.vidHeight, 0, 0, 0, 0, cls.whiteShader);
+	re.SetColor(NULL);
+	Com_sprintf(text, sizeof(text), "seeking %d:%02d / %d:%02d", pos / 60000, pos / 1000 % 60,
+		target / 60000, target / 1000 % 60);
+	SCR_DrawBigString(320 - (int)strlen(text) * BIGCHAR_WIDTH / 2, 232, text, 1.0f, qtrue);
+}
+
+// Where the walk goes this time: the seek target, or past the end of the
+// stretch the demo is in when the target is in a later one.  qtrue: the target
+// itself.
+static qboolean CL_DemoSeekGoal(int *target) {
+	if (demoStretch < demoSeekStretch && demoStretch < demoStretches) {
+		*target = demoStretchStart[demoStretch] + demoStretchLength[demoStretch] + 1000;
+		return qfalse;
+	}
+	*target = demoStretch == demoSeekStretch ? demoSeekTarget : cl.serverTime;
+	return qtrue;
+}
+
+static void CL_DemoAdvance(int ahead) {
+	if (ahead > 0) {
+		cl.serverTimeDelta += ahead;
+		cl.serverTime += ahead;
+		cl.oldServerTime = cl.serverTime;
+	}
+}
+
+// The fast walk: read the demo in chunks without drawing, the cgame taking
+// the server commands as they come (CL_DemoReadMessages), until the target or
+// the time budget of this frame.
+static void CL_DemoFastSeek(void) {
+	int start = Sys_Milliseconds(), target, ahead, guard;
+	qboolean reached;
+
+	for (guard = 0; demoSeekTarget >= 0 && guard < 4096; guard++) {
+		reached = CL_DemoSeekGoal(&target);
+		ahead = target - cl.serverTime;
+		if (ahead > DEMO_FAST_SEEK_CHUNK) {
+			ahead = DEMO_FAST_SEEK_CHUNK;
+			reached = qfalse;
+		}
+		if (reached) {
+			demoSeekTarget = -1;
+		} else if (ahead <= 0) {
+			break;
+		}
+		CL_DemoAdvance(ahead);
+		if (!CL_DemoReadMessages(qtrue) || !cgvm) {
+			demoFastSeeking = qfalse;
+			return;
+		}
+		VM_Call(cgvm, CG_DEMO_SEEK_STEP, cl.serverTime);
+		if (Sys_Milliseconds() - start >= DEMO_FAST_SEEK_BUDGET) {
+			break;
+		}
+	}
+	if (demoSeekTarget >= 0 && !demoFastSeeking) {
+		// the first frame of a long seek shows the text right away
+		demoSeekFrameTime = 0;
+	}
+	demoFastSeeking = demoSeekTarget >= 0 ? qtrue : qfalse;
+}
+
 void CL_DemoSeekApply(void) {
 	int target, ahead;
 
-	if (!clc.demoplaying || clc.state != CA_ACTIVE || cl_timedemo->integer) {
+	if (!clc.demoplaying || clc.state != CA_ACTIVE) {
+		return;
+	}
+	if (cl_timedemo->integer) {
+		/* Tooling: keep the position current so scans can log demo times. */
+		Cvar_Set("cl_demoPos", va("%d", CL_DemoPos()));
 		return;
 	}
 	if (demoSeekTarget < 0 && demoPauses && !cl_freezeDemo->integer
@@ -1279,33 +1584,90 @@ void CL_DemoSeekApply(void) {
 			}
 		}
 	}
-	if (demoSeekTarget >= 0) {
-		qboolean reached = qfalse;
+	if (demoSeekTarget >= 0 && cl_demoFastSeek->integer && cgvm) {
+		CL_DemoFastSeek();
+	} else if (demoSeekTarget >= 0) {
+		qboolean reached = CL_DemoSeekGoal(&target);
+		int step = cl_demoSeekStep->integer;
 
-		if (demoStretch < demoSeekStretch && demoStretch < demoStretches) {
-			target = demoStretchStart[demoStretch] + demoStretchLength[demoStretch] + 1000;
-		} else {
-			target = demoStretch == demoSeekStretch ? demoSeekTarget : cl.serverTime;
-			reached = qtrue;
-		}
 		ahead = target - cl.serverTime;
-		/* Walk forward a second per frame at most: the reliable command buffer
+		/* Walk forward a step per frame at most: the reliable command buffer
 		   only holds MAX_RELIABLE_COMMANDS, and a bigger jump drops the config
 		   string changes (teams, scores, round times) on the way. */
-		if (ahead > DEMO_SEEK_STEP) {
-			ahead = DEMO_SEEK_STEP;
+		if (ahead > step) {
+			ahead = step;
 			reached = qfalse;
 		}
 		if (reached) {
 			demoSeekTarget = -1;
 		}
-		if (ahead > 0) {
-			cl.serverTimeDelta += ahead;
-			cl.serverTime += ahead;
-			cl.oldServerTime = cl.serverTime;
+		CL_DemoAdvance(ahead);
+	} else if (demoPrewarmEnd >= 0) {
+		// prewarm: on to the seek target in short steps, frozen or not
+		if (demoStretch != demoPrewarmStretch || cl.serverTime >= demoPrewarmEnd) {
+			demoPrewarmEnd = -1;
+		} else {
+			CL_DemoAdvance(MIN(DEMO_PREWARM_STEP, demoPrewarmEnd - cl.serverTime));
 		}
 	}
+	if (demoSeekTarget < 0) {
+		demoFastSeeking = qfalse;
+	}
+	{
+		// what this frame is: reading the demo or a prewarm frame drawn (1),
+		// or one that only runs the smoke (2); a video capture draws them all
+		int level = demoPrewarmEnd < 0 ? 0 : 1;
+		int now = Sys_Milliseconds();
+
+		if (level && demoSeekTarget < 0 && cl.serverTime < demoPrewarmEnd - demoPrewarmDrawn && !CL_VideoRecording()) {
+			level = 2;
+		}
+		if (demoSeekStartTime >= 0) {
+			// the time since the last frame went to what that frame was
+			demoSeekLevelMsec[demoSeekLastKind] += now - demoSeekLevelStart;
+			demoSeekFrames[demoSeekLastKind]++;
+			demoSeekLevelStart = now;
+			demoSeekLastKind = demoSeekTarget >= 0 ? 0 : level == 2 ? 2 : 1;
+		}
+		if (demoSeekTarget < 0 && demoPrewarmEnd < 0 && demoSeekStartTime >= 0) {
+			int lost = CL_DemoResetDroppedCommands();
+
+			Cvar_Set("cl_demoSeekMsec", va("%d", now - demoSeekStartTime));
+			if (cl_demoSeekLog->integer) {
+				Com_Printf("seek: %d ms: read %d ms (%d frames), prewarm simulated %d ms (%d frames), drawn %d ms (%d frames)\n",
+					now - demoSeekStartTime, demoSeekLevelMsec[0], demoSeekFrames[0], demoSeekLevelMsec[2],
+					demoSeekFrames[2], demoSeekLevelMsec[1], demoSeekFrames[1]);
+			}
+			if (lost) {
+				Com_Printf(S_COLOR_YELLOW "seek: %d server commands were lost on the way\n", lost);
+			}
+			demoSeekStartTime = -1;
+		}
+		CL_DemoSetPrewarming(level);
+	}
 	Cvar_Set("cl_demoPos", va("%d", CL_DemoPos()));
+}
+
+/*
+A fast seek and its smoke prewarm run frames as fast as they go, past
+com_maxfps and the caps of an unfocused or minimized window: nobody watches
+them, and the prewarm is 60 drawn frames.  A video capture owns
+com_uncappedFrames when it runs.
+*/
+static void CL_DemoSeekUncap(void) {
+	static qboolean	uncapped;
+	qboolean		busy = clc.demoplaying && clc.state == CA_ACTIVE && cl_demoFastSeek->integer
+		&& (demoSeekTarget >= 0 || demoPrewarmEnd >= 0);
+
+	if (busy && !com_uncappedFrames) {
+		com_uncappedFrames = qtrue;
+		uncapped = qtrue;
+	} else if (!busy && uncapped) {
+		uncapped = qfalse;
+		if (!CL_VideoRecording()) {
+			com_uncappedFrames = qfalse;
+		}
+	}
 }
 
 static float CL_SeekSeconds(float fallback) {
@@ -1447,6 +1809,7 @@ void CL_PlayDemo_f(void) {
     seekRestart = demoSeekRestart;
     if (!demoSeekRestart) {
         demoSeekTarget = -1;
+        demoPrewarmEnd = -1;
         Cvar_Set("cg_drawDemoHUD", "1");
     }
     demoSeekRestart = qfalse;
@@ -3113,16 +3476,32 @@ void CL_Frame(int msec) {
         }
     }
 
-    if (CL_VideoRecording() && cl_videoFrameRate->integer && msec) {
+    // While `video` records, every frame advances 1000 / (cl_videoFrameRate *
+    // timescale) ms of game time (as in ioq3): timescale 2 records at half
+    // speed and 0.5 at double speed, the opposite of playback.  Slow motion
+    // by a factor s: cl_videoFrameRate 60 / s^2 with timescale s (960 for
+    // 0.25), then retime the file to 60 fps.  The missile smoke follows game
+    // time and is the same at any of these.
+    if (CL_VideoCapturing() && cl_videoFrameRate->integer && msec) {
         if (clc.state == CA_ACTIVE || cl_forceavidemo->integer) {
-            float fps = MIN(cl_videoFrameRate->value * com_timescale->value, 1000.0f);
-            float frameDuration = MAX(1000.0f / fps, 1.0f) + clc.aviVideoFrameRemainder;
+            /* Tooling: each video frame is 1/fps of demo time scaled by timescale,
+               so lowering timescale while recording gives slow motion. */
+            float fps = MIN(cl_videoFrameRate->value, 1000.0f);
+            /* With cl_aviMotionBlur a video frame is several client frames,
+               each advancing this part of the frame interval. */
+            float step = CL_TakeVideoSubFrame();
+            double frameDuration = MAX(1000.0 / fps * com_timescale->value, 0.05) * step + clc.aviVideoFrameRemainder;
 
-            CL_TakeVideoFrame();
-
-            msec = (int)frameDuration;
-            clc.aviVideoFrameRemainder = frameDuration - msec;
+            /* Preserve integral demo timestamps at recurring frame boundaries,
+               for example 500 ms after 60 frames at half speed. */
+            msec = (int)(frameDuration + 0.000001);
+            clc.aviVideoFrameRemainder = MAX(frameDuration - msec, 0.0);
+            /* Tooling: game time this video frame stands for, in ms, so the demo
+               camera director can run a clock while the demo is frozen. */
+            Cvar_Set("cl_frameMsec", va("%.4f", 1000.0f / fps * com_timescale->value * step));
         }
+    } else if (clc.demoplaying) {
+        Cvar_Set("cl_frameMsec", va("%d", msec));
     }
 
     if (cl_autoRecordDemo->integer) {
@@ -3173,6 +3552,7 @@ void CL_Frame(int msec) {
     CL_CheckTimeout();
 
     CL_SetCGameTime();
+    CL_DemoSeekUncap();
 
     CL_SendCmd();
 
@@ -3770,6 +4150,7 @@ void CL_Init(void) {
     cl_showTimeDelta = Cvar_Get("cl_showTimeDelta", "0", CVAR_TEMP);
     cl_smoothClock = Cvar_Get("cl_smoothClock", "1", CVAR_ARCHIVE);
     cl_freezeDemo = Cvar_Get("cl_freezeDemo", "0", CVAR_TEMP);
+    Cvar_Get("cl_videoPause", "0", CVAR_TEMP);
     rcon_client_password = Cvar_Get("rconPassword", "", CVAR_TEMP);
     cl_activeAction = Cvar_Get("activeAction", "", CVAR_TEMP);
 
@@ -3778,9 +4159,24 @@ void CL_Init(void) {
     cl_autoRecordDemo = Cvar_Get("cl_autoRecordDemo", "0", CVAR_ARCHIVE);
     cl_matchAlerts = Cvar_Get("cl_matchAlerts", "7", CVAR_ARCHIVE);
     cl_videoFrameRate = Cvar_Get("cl_videoFrameRate", "60", CVAR_ARCHIVE);
+    Cvar_SetDescription(cl_videoFrameRate, "Frame rate of `video` captures. Each frame advances 1000 / (cl_videoFrameRate * timescale) ms of game time, so with `video` timescale 2 gives half speed and 0.5 double speed.\nSlow motion by s: cl_videoFrameRate 60/s^2 and timescale s (960 and 0.25 for quarter speed), then retime the file to 60 fps.");
     cl_videoCrf = Cvar_Get("cl_videoCrf", "16", CVAR_ARCHIVE);
+    cl_aviPipeFormat = Cvar_Get("cl_aviPipeFormat", "", CVAR_ARCHIVE | CVAR_PROTECTED);
+    Cvar_SetDescription(cl_aviPipeFormat, "ffmpeg codec options of `video` captures (ffmpeg next to the game or in PATH), e.g. \"-c:v h264_nvenc -preset p5 -tune hq -rc vbr -cq 14 -b:v 0 -an\". The engine keeps the piped input, the BT.709 limited-range yuv420p conversion and colour tags, and the .mp4 output. Codec options only (-c:v, -preset, -tune, -rc, -cq, -crf, -b:v, -frames:v, -movflags, -an...), no paths: anything else stops `video`. Empty: libx264 at cl_videoCrf with AAC audio. Windows uses its built-in encoder first. Split on spaces, \"double quotes\" keep one argument; no shell is involved. Protected: a server or a game module's cvar calls cannot change it.");
     Cvar_Get("cl_videoRecording", "0", CVAR_ROM);
     cl_aviMotionJpeg = Cvar_Get("cl_aviMotionJpeg", "1", CVAR_ARCHIVE);
+    cl_aviPipeYUV = Cvar_Get("cl_aviPipeYUV", "1", 0);
+    Cvar_CheckRange(cl_aviPipeYUV, 0, 1, qtrue);
+    Cvar_SetDescription(cl_aviPipeYUV, "1: `video` hands ffmpeg frames already in BT.709 limited-range yuv420p, converted on the GPU by the OpenGL2 renderer (the same values ffmpeg's own conversion gives, at half the bytes): ffmpeg only encodes. 0: BGR frames that ffmpeg converts on the CPU.");
+    cl_aviMotionBlur = Cvar_Get("cl_aviMotionBlur", "0", CVAR_ARCHIVE);
+    Cvar_CheckRange(cl_aviMotionBlur, 0, 64, qtrue);
+    Cvar_SetDescription(cl_aviMotionBlur, "Motion blur QUALITY of `video` captures: sub-frames drawn and blended per video frame (0 off; 4 draft, 8 good, 16-32 smooth streaks). Each sub-frame costs one more full frame of rendering. OpenGL2 renderer only. Intensity: cl_aviShutter and cl_aviShutterWindow.");
+    cl_aviShutter = Cvar_Get("cl_aviShutter", "180", CVAR_ARCHIVE);
+    Cvar_CheckRange(cl_aviShutter, 0, 360, qfalse);
+    Cvar_SetDescription(cl_aviShutter, "Motion blur INTENSITY of `video` captures: the part of each frame interval the sub-frames sample, in degrees of a film shutter (0 none, 90 light, 180 film look, 360 full: streaks join from frame to frame). Follows timescale slow motion and director freezes.");
+    cl_aviShutterWindow = Cvar_Get("cl_aviShutterWindow", "0", CVAR_ARCHIVE);
+    Cvar_CheckRange(cl_aviShutterWindow, 0, 2, qtrue);
+    Cvar_SetDescription(cl_aviShutterWindow, "Weighting of the motion blur sub-frames: 0 box (all equal, can show separate ghost copies with few sub-frames), 1 smooth (the ends of each streak fade), 2 trail (a streak fades out behind the moving thing).");
     cl_forceavidemo = Cvar_Get("cl_forceavidemo", "0", 0);
     cl_avidemo = Cvar_Get("cl_avidemo", "0", 0);
     cl_avidemoLatch = Cvar_Get("cl_avidemo_latch", "", 0);
@@ -3914,6 +4310,17 @@ void CL_Init(void) {
     Cmd_AddCommand("fragback", CL_FragBack_f);
     Cvar_Get("cl_demoLength", "0", CVAR_ROM);
     Cvar_Get("cl_demoPos", "0", CVAR_ROM);
+    Cvar_Get("cl_demoPrewarming", "0", CVAR_ROM | CVAR_TEMP);
+    Cvar_Get("cl_demoSeekMsec", "0", CVAR_ROM | CVAR_TEMP);
+    cl_demoFastSeek = Cvar_Get("cl_demoFastSeek", "1", CVAR_ARCHIVE);
+    Cvar_CheckRange(cl_demoFastSeek, 0, 1, qtrue);
+    Cvar_SetDescription(cl_demoFastSeek, "Demo seeks read the demo up to the target without drawing, in a fraction of a second, every server command (teams, scores) taken on the way. 0: walk there drawing a frame every cl_demoSeekStep ms of demo.");
+    cl_demoSeekLog = Cvar_Get("cl_demoSeekLog", "0", 0);
+    Cvar_SetDescription(cl_demoSeekLog, "1: print where the time of each demo seek went (reading the demo, the smoke prewarm frames that only simulate and those drawn).");
+    cl_demoSeekStep = Cvar_Get("cl_demoSeekStep", "1000", 0);
+    Cvar_CheckRange(cl_demoSeekStep, 16, 1000, qtrue);
+    Cvar_SetDescription(cl_demoSeekStep, "With cl_demoFastSeek 0, the ms of demo a seek walks per drawn frame (16 to 1000). Small steps play every snapshot, as straight playback.");
+    Cvar_Get("cl_frameMsec", "0", CVAR_ROM);
     Cvar_Get("cl_demoMarks", "", CVAR_ROM);
     Cvar_Get("cl_demoFrags", "", CVAR_ROM);
     Cvar_Get("cl_demoPauses", "", CVAR_ROM);

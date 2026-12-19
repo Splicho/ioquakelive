@@ -426,7 +426,7 @@ void UI_Home_Go(int nav) {
             Menus_ActivateByName("settings");
             break;
         case HM_NAV_QUIT:
-            trap_Cmd_ExecuteText(EXEC_APPEND, "quit\n");
+            trap_Cmd_ExecuteText(EXEC_APPEND, "brandquit\n");
             break;
         default:
             break;
@@ -637,11 +637,11 @@ static const hmItem_t hmMenus[HM_NUM_MENUS][HM_MAX_ITEMS] = {
 
 #define HM_GRADIENT_SIDE 256
 #define HM_GRADIENT_CACHE 16
-#define HM_OWN_BACKGROUND "ui/assets/backscreen_classic.jpg"
+#define HM_OWN_BACKGROUND "gfx/openql/menu-background.jpg"
 
 static struct {
     qboolean loaded;
-    qhandle_t bg, gradient, logo, ranger, idLogo, bethLogo;
+    qhandle_t bg, gradient, logo, ranger, splash;
     char bgColor[MAX_CVAR_VALUE_STRING];
     int numGradients;
     byte gradientColor[HM_GRADIENT_CACHE][4];
@@ -755,10 +755,10 @@ static void UI_Home_LoadRetail(void) {
     }
     hr.loaded = qtrue;
     hr.bg = trap_R_RegisterShaderNoMip("webui/img/bg.jpg");
-    hr.logo = trap_R_RegisterShaderNoMip("webui/img/logo.png");
+    hr.logo = trap_R_RegisterShaderNoMip("gfx/openql/overtake.png");
     hr.ranger = trap_R_RegisterShaderNoMip("webui/img/characters/ranger.png");
-    hr.idLogo = trap_R_RegisterShaderNoMip("webui/img/id-logo-footer.png");
-    hr.bethLogo = trap_R_RegisterShaderNoMip("webui/img/beth-logo-footer.png");
+    // the OpenQL word mark on the startup splash: 1024x320 with a transparent margin
+    hr.splash = trap_R_RegisterShaderNoMip("gfx/openql/overtake.png");
 
     trap_Cvar_Register(NULL, "ui_legalsViewed", "0", CVAR_TEMP | CVAR_NORESTART);
     trap_Cvar_Register(NULL, "ui_updateNotesSeen", "", CVAR_TEMP | CVAR_NORESTART);
@@ -854,7 +854,7 @@ static float UI_Home_LogoW(void) {
 }
 
 static float UI_Home_LogoH(void) {
-    return SM_Len(UI_Home_LogoW() * (485.0f / 1920.0f));
+    return SM_Len(UI_Home_LogoW() * (320.0f / 1024.0f));
 }
 
 static float UI_Home_ItemsTop(void) {
@@ -1116,15 +1116,12 @@ static void UI_Home_DrawSide(void) {
 }
 
 static void UI_Home_DrawLegals(void) {
-    static const char* const notice =
-        "QUAKE LIVE\xe2\x84\xa2 \xc2\xa9 2007-2015, Id Software LLC, a ZeniMax Media company. All Rights Reserved.";
     float top = -smTop / smScale;
     float alpha = 1.0f;
     float lw = smVW * 0.5f;
-    float body = top + (smBottom - top) * 0.84f;
+    float lh = lw * (320.0f / 1024.0f);
     vec4_t black = {0, 0, 0, 1};
     vec4_t tint = {1, 1, 1, 1};
-    vec4_t grey;
     int now = uiInfo.uiDC.realTime;
 
     if (hr.legalsViewed) {
@@ -1148,20 +1145,12 @@ static void UI_Home_DrawLegals(void) {
 
     black[3] = alpha;
     tint[3] = alpha;
-    Vector4Copy(smSubtle, grey);
-    grey[3] = alpha;
 
     SM_Fill(-1, top, smVW + 2, smBottom - top + 1, black, NULL);
-    if (hr.logo) {
-        SM_PicColor((smVW - lw) * 0.5f, top + smVW * 0.2f, lw, lw * (485.0f / 1920.0f), hr.logo, tint, NULL);
+    // only the OpenQL logo, centred; it carries its own margin so nothing is clipped
+    if (hr.splash) {
+        SM_PicColor((smVW - lw) * 0.5f, top + (smBottom - top - lh) * 0.5f, lw, lh, hr.splash, tint, NULL);
     }
-    if (hr.idLogo) {
-        SM_PicColor(smVW * 0.5f - 138.0f + 12.0f, body + 30.0f, 80.0f, 80.0f, hr.idLogo, tint, NULL);
-    }
-    if (hr.bethLogo) {
-        SM_PicColor(smVW * 0.5f - 30.0f + 12.0f, body + 64.0f, 144.0f, 46.0f, hr.bethLogo, tint, NULL);
-    }
-    SM_Centered(smVW * 0.5f, SM_Baseline(FONT_SANS, HM_TEXT, body + 146.0f, 24.0f), HM_TEXT, grey, notice, qfalse);
     SM_Hit(0, top, smVW, smBottom - top, HM_HIT_SOCIAL, 0, NULL);
 }
 

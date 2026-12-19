@@ -19,7 +19,10 @@
     releases; the release workflow publishes vX.Y.Z tags with
     openql-<platform>.zip assets, which is what the checks below expect.
 */
+/* Builds of a fork can follow their own releases: -DCL_UPDATE_REPO='"owner/repo"' */
+#ifndef CL_UPDATE_REPO
 #define CL_UPDATE_REPO "Splicho/openql"
+#endif
 #define CL_UPDATE_API "https://api.github.com/repos/" CL_UPDATE_REPO "/releases/latest"
 #define CL_UPDATE_RELEASE_TAG "https://github.com/" CL_UPDATE_REPO "/releases/tag/"
 #define CL_UPDATE_DOWNLOAD "https://github.com/" CL_UPDATE_REPO "/releases/download/"

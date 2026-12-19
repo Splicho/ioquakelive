@@ -937,6 +937,14 @@ void CG_NewClientInfo(int clientNum) {
         }
     }
 
+    // what the scores commands set is not in the config string: a rebuild
+    // (a team change, the viewer's own info) keeps it, so it does not depend
+    // on when the infos were last rebuilt
+    if (ci->infoValid) {
+        newInfo.score = ci->score;
+        newInfo.powerups = ci->powerups;
+    }
+
     newInfo.infoValid = qtrue;
     *ci = newInfo;
 
@@ -1582,6 +1590,9 @@ static void CG_CarrierLight(const centity_t* cent, float r, float g, float b) {
     if (r_dynamicLight.integer == 2 && cent->currentState.clientNum == cg.snap->ps.clientNum) {
         return;
     }
+    if (CG_PlayerOccluded(cent)) {
+        return; // cg_occludedFx: a hidden carrier's glow would show through walls
+    }
     trap_R_AddLightToScene(cent->lerpOrigin, 200 + (rand() & 31), r, g, b);
 }
 
@@ -1845,6 +1856,10 @@ static qboolean CG_PlayerShadow(centity_t* cent, float* shadowPlane) {
         return qfalse;
     }
 
+    if (CG_PlayerOccluded(cent)) {
+        return qfalse; // cg_occludedFx: no blob of a player the viewer cannot see
+    }
+
     VectorCopy(cent->lerpOrigin, end);
     end[2] -= SHADOW_DISTANCE;
 
@@ -2045,15 +2060,15 @@ static void Color_UnpackScale(refEntity_t* ent, int packed, int scale) {
     ent->shaderRGBA[3] = packed & 0xff;
 }
 
-static qboolean CG_PlayerTeamSkins(centity_t* cent, refEntity_t* legs, refEntity_t* torso, refEntity_t* head) {
+// Whether a player wears the enemy colours (cg_enemy*Color) or the team ones,
+// as the viewer sees them.
+qboolean CG_PlayerUsesEnemyColors(int clientNum) {
     int viewerTeam;
     int playerTeam;
     qboolean useEnemy;
-    int scale;
-    vmCvar_t *legsColor, *torsoColor, *headColor;
 
     viewerTeam = cgs.clientinfo[cg.predictedPlayerState.clientNum].team;
-    playerTeam = cgs.clientinfo[cent->currentState.clientNum].team;
+    playerTeam = cgs.clientinfo[clientNum].team;
 
     if (cgs.gametype < GT_TEAM || !(cg.predictedPlayerState.pm_type & 2) ||
         (cg.predictedPlayerState.pm_flags & PMF_FOLLOW) || viewerTeam == TEAM_RED || viewerTeam == TEAM_BLUE) {
@@ -2073,6 +2088,18 @@ static qboolean CG_PlayerTeamSkins(centity_t* cent, refEntity_t* legs, refEntity
     } else if (playerTeam == TEAM_BLUE && cg_forceBlueTeamModel.string[0]) {
         useEnemy = qtrue;
     }
+    return useEnemy;
+}
+
+static float CG_DeadBodyDarkenFrac(centity_t* cent);
+static void CG_DeadBodyBlend(refEntity_t* ent, float f, int scale);
+static void CG_PlayerLiveColors(qboolean useEnemy, int scale, refEntity_t* legs, refEntity_t* torso, refEntity_t* head);
+
+static qboolean CG_PlayerTeamSkins(centity_t* cent, refEntity_t* legs, refEntity_t* torso, refEntity_t* head) {
+    qboolean useEnemy;
+    int scale;
+
+    useEnemy = CG_PlayerUsesEnemyColors(cent->currentState.clientNum);
 
     scale = 1;
     if (trap_Cvar_VariableValue("r_colorCorrectActive") == 0) {
@@ -2080,11 +2107,78 @@ static qboolean CG_PlayerTeamSkins(centity_t* cent, refEntity_t* legs, refEntity
     }
 
     if (cg_deadBodyDarken.integer && (cent->currentState.eFlags & EF_DEAD)) {
-        Color_UnpackScale(legs, cg_deadBodyColor.integer, scale);
-        Color_UnpackScale(torso, cg_deadBodyColor.integer, scale);
-        Color_UnpackScale(head, cg_deadBodyColor.integer, scale);
+        float f = CG_DeadBodyDarkenFrac(cent);
+
+        if (f >= 1.0f) {
+            Color_UnpackScale(legs, cg_deadBodyColor.integer, scale);
+            Color_UnpackScale(torso, cg_deadBodyColor.integer, scale);
+            Color_UnpackScale(head, cg_deadBodyColor.integer, scale);
+            return useEnemy;
+        }
+        // still falling: its living colours, fading to the dead colour
+        CG_PlayerLiveColors(useEnemy, scale, legs, torso, head);
+        CG_DeadBodyBlend(legs, f, scale);
+        CG_DeadBodyBlend(torso, f, scale);
+        CG_DeadBodyBlend(head, f, scale);
         return useEnemy;
     }
+
+    CG_PlayerLiveColors(useEnemy, scale, legs, torso, head);
+    return useEnemy;
+}
+
+/*
+How far a body has darkened to cg_deadBodyColor, 0..1 (FX-55).  Stock (and
+cg_deadBodyFade 0) turns it at once, on the frame of the kill, so in a
+video the victim drops out of its bright enemy colours into a grey body the
+moment it is hit.  With cg_deadBodyFade N (ms) the body keeps its colours
+for the first third of N while it falls and fades to the dead colour by N.
+The time comes from the death animation (its start is the moment of death),
+so it plays the same after a seek; a body that is already lying dead (the
+death animation over, or a corpse copied to the body queue) is dark.
+*/
+static float CG_DeadBodyDarkenFrac(centity_t* cent) {
+    int anim = cent->currentState.legsAnim & ~ANIM_TOGGLEBIT;
+    float t, hold;
+
+    if (cg_deadBodyFade.value <= 0.0f || cent->currentState.number >= MAX_CLIENTS) {
+        return 1.0f;
+    }
+    if (anim != BOTH_DEATH1 && anim != BOTH_DEATH2 && anim != BOTH_DEATH3) {
+        return 1.0f;
+    }
+    // The colours are set before CG_PlayerAnimation runs: on the frame of
+    // the kill the legs have not switched to the death animation yet.
+    if (cent->pe.legs.animationNumber != cent->currentState.legsAnim) {
+        return 0.0f;
+    }
+    t = (float)(cg.time - cent->pe.legs.animationTime);
+    if (t < 0.0f) {
+        return 0.0f;
+    }
+    hold = cg_deadBodyFade.value / 3.0f;
+    t = (t - hold) / (cg_deadBodyFade.value - hold);
+    if (t <= 0.0f) {
+        return 0.0f;
+    }
+    if (t >= 1.0f) {
+        return 1.0f;
+    }
+    return t * t * (3.0f - 2.0f * t);
+}
+
+static void CG_DeadBodyBlend(refEntity_t* ent, float f, int scale) {
+    refEntity_t dead;
+    int i;
+
+    Color_UnpackScale(&dead, cg_deadBodyColor.integer, scale);
+    for (i = 0; i < 4; i++) {
+        ent->shaderRGBA[i] = (byte)(ent->shaderRGBA[i] + (dead.shaderRGBA[i] - ent->shaderRGBA[i]) * f + 0.5f);
+    }
+}
+
+static void CG_PlayerLiveColors(qboolean useEnemy, int scale, refEntity_t* legs, refEntity_t* torso, refEntity_t* head) {
+    vmCvar_t *legsColor, *torsoColor, *headColor;
 
     if (useEnemy) {
         legsColor = &cg_enemyLowerColor;
@@ -2111,7 +2205,6 @@ static qboolean CG_PlayerTeamSkins(centity_t* cent, refEntity_t* legs, refEntity
     } else {
         Color_UnpackScale(head, headColor->integer, scale);
     }
-    return useEnemy;
 }
 
 void CG_DomPointMarker(centity_t* cent) {
@@ -2431,6 +2524,9 @@ void CG_Player(centity_t* cent) {
     if (!ci->infoValid) {
         return;
     }
+    if (CG_GoreForceGibbed(cent)) {
+        return;
+    }
 
     if (cent->currentState.powerups & (1 << PW_FLIGHT)) {
         CG_FX_RunPlayerScript(EffectScripts.playerFlight, cent, cent->lerpOrigin, 0);
@@ -2440,7 +2536,10 @@ void CG_Player(centity_t* cent) {
     }
 
     renderfx = 0;
-    if (cent->currentState.number == cg.snap->ps.clientNum) {
+    if (CG_DirectorHidesClient(clientNum)) {
+        /* Tooling: the director looks through this player's eyes. */
+        renderfx = RF_THIRD_PERSON;
+    } else if (cent->currentState.number == cg.snap->ps.clientNum) {
         if (!cg.renderingThirdPerson) {
             renderfx = RF_THIRD_PERSON;
         } else {
@@ -2471,6 +2570,9 @@ void CG_Player(centity_t* cent) {
         renderfx |= RF_SHADOW_PLANE;
     }
     renderfx |= RF_LIGHTING_ORIGIN;
+    if (CG_PlayerOccluded(cent)) {
+        renderfx |= RF_OCCLUDED; // drawn, but casts no shadow (cg_occludedFx)
+    }
     if (cgs.gametype == GT_HARVESTER) {
         CG_PlayerTokens(cent, renderfx);
     }
@@ -2525,6 +2627,9 @@ void CG_Player(centity_t* cent) {
 
     CG_AddRefEntityWithPowerups(&torso, &cent->currentState, ci->team);
     CG_AddEnemyOutline(&torso, cent, enemy);
+    if (!(renderfx & RF_THIRD_PERSON)) {
+        CG_LightFxPlayer(cent, enemy, torso.shaderRGBA);
+    }
 
     if (cent->currentState.eFlags & EF_KAMIKAZE) {
         memset(&skull, 0, sizeof(skull));

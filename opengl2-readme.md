@@ -84,11 +84,241 @@ Cvars for simple rendering features:
                                      1-16 - Some.
                                      17+  - Too much!
 
+*  `r_taa`                          - Temporal anti-aliasing.  The view is
+                                   drawn a fraction of a pixel off each frame
+                                   (Halton 2,3, 8 phases) and the frames are
+                                   blended along the motion of what is on
+                                   screen.  Needs a render target: if r_hdr
+                                   is 0 and no other effect made one when the
+                                   renderer started, it takes a vid_restart.
+                                   Works with or without multisampling.
+                                     0 - Off. (default)
+                                     1 - Always.
+                                     2 - Only while a demo is playing.
+
+*  `r_taaFeedback`                  - How much of the history is kept each
+                                   frame, 0.5 to 0.98.  Higher: smoother
+                                   edges and less shimmer, more trailing on
+                                   what moves. (default 0.9)
+
+*  `r_taaSharpen`                   - Sharpening after the resolve, 0 to 1 (default 0.45).
+                                   The history is never sharpened, only the
+                                   image passed on. (default 0.25)
+
+*  `r_taaDebug`                     - 1: the motion buffer (red/green the
+                                   motion, blue the speed).  2: what each
+                                   pixel is (red the view weapon, green an
+                                   entity, blue the distance).  3: print each
+                                   history reset (seek, camera jump, new map,
+                                   view size, off).
+
 *  `r_ssao`                         - Enable screen-space ambient occlusion.
                                    Currently eats framerate and has some
                                    visible artifacts.
                                      0 - No. (default)
                                      1 - Yes.
+
+*  `r_ao`                           - Ground-truth ambient occlusion (GTAO)
+                                   for corners, edges and joints. It only
+                                   darkens ambient light (lightmaps and the
+                                   light grid), never the sun or dynamic
+                                   lights, and adds a contact shadow under
+                                   players and items. Needs a restart.
+                                     0 - Off. (default)
+                                     1 - Game: half resolution, temporal.
+                                     2 - Capture: full resolution, more
+                                         samples.
+
+*  `r_aoIntensity`                  - Strength of the occlusion. (1.7)
+*  `r_aoRadius`                     - Search radius in world units. (160)
+*  `r_aoPower`                      - Contrast curve of the occlusion. (1.5)
+*  `r_aoDetail`                     - Small-scale occlusion from normal and
+                                   height maps, 0 to 1. (0.6)
+*  `r_aoContact`                    - Contact shadow under players and items,
+                                   0 to 1. (0.7)
+*  `r_aoMultiBounce`                - Brighten occlusion on light surfaces
+                                   (multi-bounce). 0 or 1. (1)
+*  `r_aoTemporal`                   - Weight of the new frame in the temporal
+                                   accumulation; lower is smoother. (0.15)
+*  `r_aoDebug`                      - 1 shows the occlusion alone.
+*  `r_aoProfile`                    - Print the GPU time of the occlusion
+                                   every N frames.
+
+*  `r_contactShadows`               - Screen-space contact shadows toward the
+                                   sun (when the map has one and the viewer
+                                   stands in it) or the light grid's main
+                                   direction at the viewer: players look
+                                   grounded on floors and stairs. Only the
+                                   direct share of the light is darkened;
+                                   with r_ao, r_sunShadows, r_playerShadows
+                                   and the blob shadow the darker one wins
+                                   (with the sun's shadow mask a player
+                                   shadow may add to it, never lighten).
+                                   Fullbright skins get none. Only what the
+                                   viewer sees can cast. Needs a restart.
+                                     0 - Off. (default)
+                                     1 - Always.
+                                     2 - Only while a demo plays.
+
+*  `r_contactShadowStrength`        - Direct light a contact shadow takes
+                                   away, 0 to 1; 0 skips the pass. (0.7)
+*  `r_contactShadowLength`          - March length in world units. (28)
+*  `r_contactShadowSteps`           - March steps, 4 to 32. (12)
+*  `r_contactShadowThickness`       - Assumed thickness of what is on
+                                   screen; larger haloes. (14)
+*  `r_contactShadowDistance`        - Fade-out distance. (1800)
+*  `r_contactShadowResolution`      - 1 full-resolution march (capture),
+                                   2 half resolution filtered up (game). (2)
+*  `r_contactShadowDebug`           - 1 shows the visibility alone, 2 also
+                                   prints the light used.
+*  `r_contactShadowProfile`         - Print the GPU time of the pass every
+                                   N frames.
+
+*  `r_ssgi`                         - Screen-space indirect light: one bounce
+                                   of the light on screen onto the surfaces
+                                   near it (lava on the walls beside it, an
+                                   explosion on the wall it hits, a lit
+                                   coloured wall on the floor). Gathered at
+                                   half resolution in the post process from
+                                   the lit frame and its depth, accumulated
+                                   over frames, and added by the next
+                                   frame's main pass to the diffuse light
+                                   only (never specular, sky, sprites or the
+                                   view weapon). What hides behind a nearer
+                                   surface gives nothing, so no light leaks
+                                   through walls; light from near the screen
+                                   edges fades in. What counts as a bright
+                                   emitter (fire, explosions, lava) is
+                                   judged on screen, with the tone mapper's
+                                   exposure (r_autoExposure included).
+                                   Needs the scene framebuffer (switched on
+                                   with it) and a restart.
+                                     0 - Off: no pass, no target. (default)
+                                     1 - On.
+                                     2 - Only while a demo plays.
+*  `r_ssgiStrength`                 - Strength of the indirect light, 0 to 4.
+                                   1 is one physical bounce, 2 reads in
+                                   play, 3 to 4 for captures. 0 skips the
+                                   passes. (2)
+*  `r_ssgiRadius`                   - How far the light reaches, in world
+                                   units, 32 to 512. (192)
+*  `r_ssgiQuality`                  - 0 game: gathered at a quarter of the
+                                   resolution (GPU time at 1440p: about
+                                   0.22 ms on an RTX 4070, 0.3 ms on an
+                                   Apple M5 Pro). 1 half resolution (0.7 /
+                                   1.1 ms). 2 half resolution, more samples,
+                                   for captures (1.1 / 1.8 ms). Higher is
+                                   sharper and less noisy, not brighter. (0)
+*  `r_ssgiDebug`                    - 1 shows the indirect light alone.
+*  `r_ssgiProfile`                  - Print the GPU time of the indirect light
+                                   every N frames.
+
+*  `r_softSprites`                  - Soft particles: explosions, impact
+                                   flashes, particles and other blended
+                                   camera facing sprites fade where they
+                                   meet walls and floors instead of being
+                                   cut along a straight line. Marks and
+                                   other decals are left alone. Needs the
+                                   scene framebuffer (r_hdr 1 or post
+                                   processing); switching it on when it was
+                                   off at start needs a vid_restart.
+                                     0 - Off.
+                                     1 - On. (default)
+                                     2 - Debug: soft sprites drawn opaque,
+                                         green where they keep their
+                                         alpha, red where they fade.
+*  `r_softSpritesScale`             - Depth over which a sprite fades, as a
+                                   fraction of its size, 0.05 to 2. (0.5)
+*  `r_softSpritesStats`             - Print the GPU time of the depth copy
+                                   and of the blended surfaces every N
+                                   frames (also with r_softSprites 0, to
+                                   compare), and "hard sprites": stages of
+                                   eligible sprites drawn without the fade
+                                   (0 unless something is wrong).
+
+*  `r_dlightVolumetric`             - Light of the dynamic lights (rockets,
+                                   plasma, BFG, explosions, cg_lightFx)
+                                   scattered by the air: a halo around
+                                   each one, cut by the walls and floors
+                                   in front of it, added before the tone
+                                   map, at half resolution.  A light
+                                   whose centre is hidden from the view
+                                   fades out instead of glowing through
+                                   the wall.  With r_dlightShadows, a
+                                   light that has a shadow cube glows
+                                   with real shafts instead: the air its
+                                   cube sees as shadowed stays dark (a
+                                   pillar, a player, a doorway's edges),
+                                   and it needs no such test.  The air is thicker with
+                                   r_depthHaze and inside map fog.  Needs
+                                   the scene framebuffer: if r_hdr is 0
+                                   and no other effect made one when the
+                                   renderer started, it takes a
+                                   vid_restart.
+                                     0 - Off: nothing allocated. (default)
+                                     1 - Always.
+                                     2 - Only while a demo is playing.
+*  `r_dlightVolumetricStrength`     - Density of the air, 0 to 4.  Lights
+                                   bigger than a rocket's (radius 200:
+                                   explosions, BFG impacts) grow only with
+                                   the square root of their radius past
+                                   it, so 0.5 keeps a halo on rockets and
+                                   plasma in the 8-bit scene while
+                                   explosions do not white out under
+                                   r_hdr and auto exposure. (0.5)
+*  `r_dlightVolumetricMax`          - How many lights glow at once, the
+                                   strongest in view first, 1 to 8.  Each
+                                   one costs about the same. (4)
+*  `r_dlightVolumetricDebug`        - 1: the glow alone.  2: every light
+                                   through the shadow map march with no
+                                   shadows and no occlusion test (it
+                                   must match 0 where the light is in
+                                   view).
+                                   3: list the lights of the next frame.
+*  `r_dlightVolumetricProfile`      - Print the GPU time of the glow every
+                                   N frames.
+*  `r_dlightVolumetricTest`         - N synthetic lights in front of the
+                                   camera glow instead of the scene's
+                                   (to measure the cost), 0 off.
+*  `r_lensFlare`                    - Lens flares: ghosts of the brightest
+                                   things on screen (a close explosion, the
+                                   sun) mirrored through the centre of the
+                                   view, with a slight colour split, a halo
+                                   ring and a soft glare, added before the
+                                   tone mapping.  Maps whose sky does not
+                                   draw the sun get the map's sun added
+                                   where the sky shows (not with
+                                   r_fastsky).  Needs the scene render
+                                   target, made at renderer start: set it,
+                                   then vid_restart.
+                                     0 - Off. (default)
+                                     1 - Always.
+                                     2 - Only while a demo is playing (the
+                                         lens dirt too).
+*  `r_lensFlareStrength`            - Brightness of the ghosts, halo and
+                                   glare, 0 to 4. (1)
+*  `r_lensFlareThreshold`           - How bright a pixel must be, after the
+                                   exposure (the tone mapping's own,
+                                   auto exposure included), to make flares
+                                   and light the dirt; 1 is white on
+                                   screen.  0 is automatic: 0.9 without
+                                   r_hdr, 0.7 with r_hdr and r_toneMap
+                                   (blast cores near the tone curve's
+                                   white, skies below), 1.5 with r_hdr
+                                   alone, so a sky the exposure pushes
+                                   just past white stays out. (0)
+*  `r_lensFlareSun`                 - Brightness of the map's sun as a flare
+                                   source, 0 to 4; 0 uses only what is on
+                                   screen. (1)
+*  `r_lensDirt`                     - Lens dirt strength, 0 to 4: dust and
+                                   smudges on the lens (made in code at
+                                   load) that light up around bright things
+                                   on screen.  Works without r_lensFlare;
+                                   needs a vid_restart like it. (0, off)
+*  `r_lensFlareDebug`               - Cheat. 1: only the lens, over black.
+                                   2: the bright pass that feeds it.
+*  `r_lensFlareProfile`             - Print the GPU time of the lens passes
+                                   every N frames.
 
 Cvars for HDR and tonemapping:
 
@@ -318,6 +548,66 @@ Cvars for the sunlight and cascaded shadow maps:
                                      4096 - 4096x4096, indistinguishable from
                                             2048.
 
+Cvars for gun smoke (cgame, with cg_smoke 1 or 2):
+
+*  `cg_muzzleSmoke`                 - Smoke out of the real openings of the
+                                   guns after they fire: both shotgun
+                                   barrels, the machinegun, heavy
+                                   machinegun and chaingun muzzles (small
+                                   puffs that build up while they fire),
+                                   the rocket launcher's two exhaust slits
+                                   and the grenade launcher's tube (a short
+                                   puff). None for the energy weapons. The
+                                   smoke stays where it was released when
+                                   the gun moves, rises and curls, and lives
+                                   3 to 4 s. cg_smoke 1: lit particles;
+                                   cg_smoke 2: fine particles near the gun
+                                   that hand their smoke to the volume as it
+                                   spreads (curls with r_smokeTurbulence).
+                                   Replaces the classic cg_smoke_SG puff.
+                                     0 - Off. (default)
+                                     1 - On.
+
+*  `cg_muzzleSmokeView`             - Density of the first person gun's own
+                                   smoke, 0 to 1. It also thins out near the
+                                   camera and is gone within about 8 degrees
+                                   of the crosshair, so it never hides the
+                                   aim.
+                                     0    - None from your own gun.
+                                     0.35 - Default.
+
+*  `cg_shotSmoke`                   - A very thin line of smoke along every
+                                   shotgun pellet (the game's own pellet
+                                   pattern, from the barrels to the impact)
+                                   and machinegun, heavy machinegun or
+                                   chaingun bullet. Densest at the gun, it
+                                   drifts, rises and breaks up over about
+                                   3 s. Your own shots are gone within about
+                                   5 degrees of the crosshair. A busy fight
+                                   keeps the newest 1500 segments at full
+                                   strength; older trails fade out first.
+                                     0 - Off. (default)
+                                     1 - On; up to 2 for denser trails.
+
+*  `cg_muzzleSmokeDebug`            - Checks the openings table against the
+                                   models.
+                                     1 - A magenta dot on each opening and a
+                                         row of cyan dots the way the smoke
+                                         leaves it, on every gun drawn.
+                                     2 - Every gun with openings in front of
+                                         the camera, with its markers.
+                                     3 to 8 - One of them alone, large:
+                                         shotgun, rocket launcher,
+                                         machinegun, grenade launcher, heavy
+                                         machinegun, chaingun.
+
+*  `cg_muzzleSmokeDebugYaw`         - Turns the guns of cg_muzzleSmokeDebug 2
+                                   to 8: 0 point right, 90 at the camera, 180
+                                   left; 360 and up seen from above.
+
+r_smokeStats 1 also prints the CPU time of the smoke's frame set up, and 2
+counts the muzzle emitters, their particles and the shot trails.
+
 Cvars that you probably don't care about or shouldn't mess with:
 
 *  `r_depthPrepass`                 - Do a depth-only pass before rendering.
@@ -342,6 +632,16 @@ Cvars that you probably don't care about or shouldn't mess with:
 *  `r_shadowCascadeZBias`           - Z-bias for shadow cascade frustums.
                                      -256 - Default.
 
+*  `r_dlightModelMax`               - Most dynamic light a model (player, gun,
+                                     item) takes, in times a fully lit
+                                     texture.  Up to 1 the light is as it
+                                     was; above, it rolls off smoothly
+                                     towards this value, keeping its colour,
+                                     so a gun next to its own muzzle flash
+                                     glows instead of burning to white.
+                                     2.5 - Default.
+                                     0 - No ceiling (before FX-55).
+
 Cvars that have broken bits:
 
 *  `r_dlightMode`                   - Change how dynamic lights look.
@@ -349,6 +649,13 @@ Cvars that have broken bits:
                                          brightening. (default)
                                      1 - Actual lighting, no shadows.
                                      2 - Light and shadows. (broken)
+                                     The smoke (cg_smoke 1 and 2) takes 16 of
+                                     the scene's dlights: those that give it
+                                     most (brightness and reach into the
+                                     smoke's bounds), with a soft fade at the
+                                     cap so a light crossing it does not pop.
+                                     A rail beam with cg_lightFxRailBeam is a
+                                     row of up to 8 point lights along it.
 
 *  `r_pshadowDist`                  - Virtual camera distance when creating shadowmaps for projected shadows.  Deprecated.
 
