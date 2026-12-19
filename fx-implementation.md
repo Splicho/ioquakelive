@@ -565,7 +565,8 @@ fade; bullets and shotgun pellets throw a few too. Off by default.
 | `cg_impactDebris` | 0 | 0 off, 1 on, 2 only during demo playback |
 | `cg_impactDebrisBullets` | 1 | with the above on: machinegun, heavy machinegun, chaingun and shotgun impacts throw debris too (a few chips on stone, sparks on metal) |
 | `cg_impactDebrisScale` | 1 | particle count, 0..2 |
-| `cg_impactDebrisProfile` | 0 | 1: CPU time, counts, traces; `impactDebrisProfile [reset]` prints them and a checksum of the live state. 2: also a line per impact (time, weapon, material, distance) |
+| `cg_impactDebrisProfile` | 0 | 1: CPU time, counts, traces; `impactDebrisProfile [reset]` prints them and a checksum of the live state. 2: also a line per impact (time, weapon, material, distance), 3: also a line per frame that put a plan off (FX-41b). The profile also prints the trace budget (frames that used it up, runs, how long plans waited, how long a particle drew past its surface meanwhile) and the cost in microseconds a trace and for the ember lights |
+| `cg_impactDebrisTraces` | 128 | world traces a frame at most, 8..4096 (FX-41b: was a fixed 48) |
 
 `impactDebrisTest <rocket|grenade|rail|bullet|shotgun> [stone|metal|wood|dirt|snow|auto] [count] [seconds]`
 throws debris on what the view looks at, again every 400 ms (demo or
@@ -595,14 +596,18 @@ distance, surface and light there.
   floor (normal z > 0.7) a weak bounce turns into a slide slowed by `mu * g`
   (one more trace for the slide, stopping at a wall). Chips rest 0.7..1.6 s
   and fade over 0.5 s. At most 5 traces per chip, 4 per ember, 3 per spark,
-  48 a frame (a plan over the budget waits a frame; it is never planned
-  differently). A particle out of traces fades out on its free path. Traces
+  `cg_impactDebrisTraces` (128) a frame (a plan over the budget waits; it is
+  never planned differently, see "Trace budget" below). A particle out of
+  traces fades out on its free path. Traces
   hit world brushes only (`trap_CM_BoxTrace`, model 0): never players or
   movers. 1024 live particles at most (the oldest go first).
 - **Light**: while embers are hot, each impact adds one small warm light at
   their hot centre through `cg_lightFx` (`CG_LightFxDebris`, ranked below the
   blasts, culled like the impact light; 64 slots, taken only by impacts
-  that throw embers). Nothing without `cg_lightFx`.
+  that throw embers). Nothing without `cg_lightFx`. The light is the embers'
+  hot centre plus 6 units, which is not always in open space (FX-41b): it is
+  walked from the hottest embers like any other light, see `cg_lightFxClamp`
+  below.
 - **Fairness**: no debris from an impact where `cg_occludedFx` culls the
   lights of hidden impacts (`CG_LightOccluded` at the impact, the same test
   as the impact's own light), and in live play nothing farther than 3000
@@ -639,6 +644,31 @@ distance, surface and light there.
   shader. What is drawn soft does not change (`r_softSpritesStats`: 0 hard
   sprites).
 
+**Trace budget (FX-41b).** A burst of a rocket throws 80 to 150 particles that
+each want a trace at once, so the old fixed budget of 48 ran out at every
+impact. A plan that does not get a trace waits for the next frame; its
+particle flies on its free path meanwhile, so if its segment was about to end
+at a surface it is drawn a little past it until the plan exists, then takes
+the bounce it was due (never a different one: the end state does not depend on
+the budget, the `impactDebrisProfile` checksums of two caps at the same frame
+are equal). Measured on Titan (live preset, 2560x1440, 25 to 40 s of real
+time per row, cap 48; `evidence/ts_live.jsonl` of FX-41b): in a real Clan
+Arena demo (ts_ca1, 584 to 624 s) the budget ran out in 8 of 25198 frames
+uncapped (0.03 %), 9 of 5776 at 144 fps and 16 of 2437 at 60 fps (0.7 %), always
+a single frame, the plan waited one frame (3 ms, 7 ms, 17 ms) and 0 to 3
+particles in 40 s drew past their surface, for at most 21 ms. Blackcathedral
+(240 to 280 s) is the same (7, 9, 16 frames). The stress scene (four rockets
+every 400 ms at one spot) ran it out in 246 of 14984 frames uncapped and 326
+of 1509 at 60 fps, in runs of up to four frames, waits of up to 50 ms and 620
+particles drawing past a surface for up to 51 ms: that was the visible case
+(chips sinking into the floor for a frame or three). At cap 128 the real
+demos never run out (the busiest frame needs 58 to 76 traces) and the stress
+scene does so in 12 of 1509 frames at 60 fps, none longer than one frame.
+A trace costs 0.4 to 0.6 microseconds here, so the new worst frame (128) is
+about 70 microseconds of CPU, against 25 for 48: chosen over spreading the
+traces over frames, because spreading is what makes a particle pass through a
+surface, and it buys nothing at that cost.
+
 Perf: see the FX-41 `perf.md` (Corvus, fx49_16p, 16 bots on bloodrun).
 On Corvus (M-series, 1280x720, `fx49_16p`, 3 runs of 25 s), live defaults
 plus debris: the in-process A/B puts the drawing at 0.10 ms a frame on
@@ -646,7 +676,7 @@ average (p99 within noise), and the whole frame is 2.81 ms against 2.79 ms
 with debris off; about 90 live particles, 0.006 ms CPU and under one trace a
 frame. Video preset: 0.08 ms. Stress (`impactDebrisTest rocket stone 4`,
 ten rockets a second at one spot, ~680 particles): 0.14 ms live, 0.25 ms
-video, 0.03 ms CPU; there the 48 traces a frame run out and plans wait.
+video, 0.03 ms CPU; there the 48 traces a frame ran out and plans waited (now 128, see above).
 
 ## Muzzle flash light with cg_lightFx (FX-26)
 
@@ -762,6 +792,24 @@ frames (0.7 percent) were past a wall; with clamp 0 and 1 the lights sent to the
 renderer have the same origins and radii in every frame except those lights
 themselves. Cost: 0.16 to 0.3 microseconds a trace, about one trace a frame; far
 below the millisecond clock.
+
+**Ember lights (FX-41b).** The warm light of an impact's hot embers
+(`CG_LightFxDebris`, FX-41) sits at the embers' heat-weighted centre plus 6
+units. The embers spread (some over a ledge, some on a step or round a pillar), so
+that point is often in a brush or past a wall: with the FX-41 debris on, 1.8 %
+of the ember-light frames of a real Clan Arena demo (ts_ca1, 584 to 624 s)
+were inside a brush (and 0.5 % past a wall), 0.4 % on blackcathedral, 0.05 % on
+the stress scene (four rockets every 400 ms in an open pit), none on
+`fx49_16p`'s real play. It goes through the same walk (`kind` `ember` in the
+debug lines, one trace a frame per burst in view, culled like the others): the
+start is the hottest of the embers that still have traces left (they are in
+open space; the two next hottest if that one is in solid), the light stops 2
+units short of what the path hits, lights in the open are not touched (every
+light sent to the renderer matched bit for bit between clamp 0 and 1 over 838
+fixed 8 ms frames, 7974 of 8007 identical, the rest are the moved ones and 5
+rocket lights clamped by FX-34c). `lightfxstats` counts them with the other
+kinds. The cost is 0.001 to 0.007 ms a frame (the light path is timed in
+`impactDebrisProfile`).
 
 Debug (`cg_lightFxDebug`, not archived): 1 prints a line per frame in which a light
 was inside a brush, behind a wall or had no open start point; 2 a line per light
