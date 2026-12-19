@@ -23,11 +23,12 @@
 // the four full resolution depths under the pixel: the nearest or the
 // farthest, in a checkerboard, so the upsample finds both near silhouettes).
 //
-// DLIGHT_SHADOWS (FX-34 hook): a light with a shadow map (u_DlightShadow.x
-// >= 0) is integrated by a short march instead, with equi-angular samples
-// (dense where the light is close to the ray, the same 1 / d^2 law) and
-// DlightShadow() at each one: its shafts.  With DlightShadow() = 1 it gives
-// the closed form back.
+// DLIGHT_SHADOWS: a light with a shadow map (u_DlightShadow.x >= 0) is
+// integrated by a short march instead, with equi-angular samples (dense
+// where the light is close to the ray, the same 1 / d^2 law) and a lookup
+// in its cube of FX-34's atlas at each one (DlightShadowPoint, which calls
+// FX-34's DlightShadow from dshadow_common.glsl, prepended under
+// USE_DSHADOW): its shafts.  Lit everywhere, it gives the closed form back.
 //
 // PASS_COMPOSITE, at full resolution: a joint bilateral upsample (the four
 // nearest half resolution pixels, weighted by how close their depth is to
@@ -63,17 +64,24 @@ uniform vec4 u_DlightPos[MAX_LIGHTS];    // xyz origin, w: radius^2
 uniform vec4 u_DlightColor[MAX_LIGHTS];  // rgb: colour * density * radius^2 * fades, w: core^2
 
 #if defined(DLIGHT_SHADOWS)
-uniform vec4 u_DlightShadow[MAX_LIGHTS]; // x: the light's shadow map slot, < 0 none; yzw free
+// FX-34's u_DShadowInfo0 of each light: x its row in the atlas (< 0: the
+// closed form), y its drawn faces (0: lit everywhere), zw its depth range
+uniform vec4 u_DlightShadow[MAX_LIGHTS];
 
 #define SHADOW_STEPS 16
 
-// FX-34: the samplers of the dynamic light shadow maps go here.
-
 // How much of light l reaches the point of air p: 1 lit, 0 in shadow.
-float DlightShadow(int l, vec3 p)
+float DlightShadowPoint(int l, vec3 p)
 {
-	// FX-34: look p up in the shadow map of slot u_DlightShadow[l].x.
+#if defined(USE_DSHADOW)
+	// FX-34's lookup reads its light from u_DShadowInfo0, a plain global in
+	// this pass (tr_dlightvol.c); a point of air has no normal to offset
+	// along, and faces the light
+	u_DShadowInfo0 = u_DlightShadow[l];
+	return DlightShadow(p - u_DlightPos[l].xyz, vec3(0.0), 1.0);
+#else
 	return 1.0;
+#endif
 }
 
 // The integral of f(d) * DlightShadow along [a, b] (offsets from the closest
@@ -91,7 +99,7 @@ float MarchShadowed(int l, vec3 o, vec3 dir, float t0, float a, float b, float H
 		float t = H * tan(th);
 		// f / pdf, less the common r^2 (tb - ta) / H
 		float g = 1.0 - k * (H * H + t * t);
-		sum += max(g, 0.0) * DlightShadow(l, o + dir * (t0 + t));
+		sum += max(g, 0.0) * DlightShadowPoint(l, o + dir * (t0 + t));
 	}
 	return sum * (tb - ta) / (H * float(SHADOW_STEPS));
 }

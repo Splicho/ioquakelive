@@ -2597,6 +2597,7 @@ void R_DlightShadowsCreateFbo(void);
 void R_RenderDlightShadowMaps(const refdef_t* fd);
 qboolean R_DlightShadowSkipEntity(const trRefEntity_t* ent);
 void RB_DlightShadowUniforms(shaderProgram_t* sp, const dlight_t* dl);
+const char* GLSL_DlightShadowDefines(const char* extradefines, qboolean wanted);
 void RB_DlightShadowViewBegin(void);
 void RB_DlightShadowViewEnd(void);
 void RB_DlightShadowDebug(FBO_t* dstFbo);

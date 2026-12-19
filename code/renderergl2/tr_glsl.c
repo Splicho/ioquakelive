@@ -950,7 +950,7 @@ void GLSL_DeleteGPUShader(shaderProgram_t* program) {
 r_dlightShadows (tr_dlightshadow.c): a light pass that reads the shadow
 atlas gets USE_DSHADOW and the lookup, when the atlas was made.
 */
-static const char* GLSL_DlightShadowDefines(const char* extradefines, qboolean wanted) {
+const char* GLSL_DlightShadowDefines(const char* extradefines, qboolean wanted) {
     static char buf[8192];
 
     if (!wanted || !tr.dlightShadowImage) {

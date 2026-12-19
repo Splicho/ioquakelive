@@ -50,14 +50,18 @@ sees.  Lights whose centre leaves the screen fade out (it cannot be tested
 there), and so do the viewer's own (a muzzle flash, a rocket just fired),
 which would otherwise light all the air in front of the eye.
 
-Real shafts need the lights' shadow maps (FX-34, r_dlightShadows).  The
-hook is DLIGHT_SHADOWS in dlightvol_fp.glsl: a light with a shadow map is
-integrated by a short equi-angular march that asks DlightShadow() at each
-sample instead of the closed form, and skips the occlusion fade, since its
-shadow map does that job.  DV_ShadowSlot() and DV_BindShadowMaps() below are
-where FX-34 says which light has which map.  r_dlightVolumetricDebug 2 runs
-every light through that march with a shadow map that shadows nothing,
-which must look like the closed form.
+Real shafts come from the lights' shadow maps (FX-34, r_dlightShadows,
+tr_dlightshadow.c).  A light that got a cube in FX-34's atlas this scene is
+integrated by a short equi-angular march instead of the closed form
+(DLIGHT_SHADOWS in dlightvol_fp.glsl), which looks each sample of air up
+in its cube with FX-34's own DlightShadow() (dshadow_common.glsl): the air
+behind a pillar or a player stays dark, and a light behind a wall shines
+through the doorway only.  Its shadow map does the occlusion test's job,
+so such a light skips that test, and the fade at the screen's edge too: a
+light around a corner may light the air in view.  Lights without a cube
+keep the closed form and the test.  r_dlightVolumetricDebug 2 runs every
+light through that march with no shadows, which must look like the
+closed form.
 
 The composite adds the glow to the scene before tone mapping (with r_hdr),
 or screens it in an 8 bit target so it never passes white, just after the
@@ -66,8 +70,9 @@ map's fog volumes and with the distance haze on.
 
 Everything is private: programs, one half resolution target, texture units
 7 and 8 (which the rest of the renderer does not track), made the first
-time a light needs them.  With r_dlightVolumetric 0 the pass returns at
-once and frees its target.
+time a light needs them.  The shadowed variant reads FX-34's atlas on its
+own unit, DSHADOW_TMU.  With r_dlightVolumetric 0 the pass returns at once
+and frees its target.
 */
 
 #include "tr_local.h"
@@ -144,6 +149,8 @@ typedef struct {
     GLint loc[DVU_COUNT];
     // uniform arrays, one location per element
     GLint lightPos[DV_MAX_LIGHTS], lightColor[DV_MAX_LIGHTS], lightProj[DV_MAX_LIGHTS], lightShadow[DV_MAX_LIGHTS];
+    // FX-34's lookup (the shadowed variant): the atlas's layout and the filter
+    GLint shadowInfo1, shadowInfo2;
 } dvProgram_t;
 
 typedef struct {
@@ -155,7 +162,8 @@ typedef struct {
     float score;     // how much it shows: the strongest go first
     vec4_t proj;     // the occlusion test: centre in viewport uv, view depth, disc radius in uv (<= 0: none)
     int dlight;      // index in the refdef's dynamic lights, -1 for a test light
-    int shadowSlot;  // FX-34: its shadow map, -1 none
+    int shadowSlot;  // FX-34: its row in the shadow atlas, -1 none
+    qboolean march;  // integrated by the shadow march: a shadow map, or r_dlightVolumetricDebug 2
 } dvLight_t;
 
 #define DV_QUERIES 4
@@ -214,14 +222,15 @@ void R_DlightVolumetricInit(void) {
                            "Measuring aid: N synthetic lights in front of the camera glow instead of the scene's (they light nothing else), 0 off.");
 }
 
-static GLuint DV_Compile(GLenum type, const char* header, const char* source, const char* name) {
+static GLuint DV_Compile(GLenum type, const char* header, const char* extra, const char* source, const char* name) {
     GLuint shader = qglCreateShader(type);
-    const GLchar* strings[2];
+    const GLchar* strings[3];
     GLint status = 0;
 
     strings[0] = header;
-    strings[1] = source;
-    qglShaderSource(shader, 2, strings, NULL);
+    strings[1] = extra ? extra : "";
+    strings[2] = source;
+    qglShaderSource(shader, 3, strings, NULL);
     qglCompileShader(shader);
     qglGetShaderiv(shader, GL_COMPILE_STATUS, &status);
     if (!status) {
@@ -234,7 +243,8 @@ static GLuint DV_Compile(GLenum type, const char* header, const char* source, co
     return shader;
 }
 
-static qboolean DV_Link(dvProgram_t* p, const char* name, const char* defines) {
+/* fsExtra: more source between the header and the fragment shader's own (FX-34's lookup) */
+static qboolean DV_Link(dvProgram_t* p, const char* name, const char* defines, const char* fsExtra) {
     char header[256];
     GLuint vs, fsh;
     GLint status = 0;
@@ -243,10 +253,10 @@ static qboolean DV_Link(dvProgram_t* p, const char* name, const char* defines) {
     Com_Memset(p, 0, sizeof(*p));
     Com_sprintf(header, sizeof(header), "#version 150\n#define MAX_LIGHTS %d\n%s", DV_MAX_LIGHTS, defines);
 
-    vs = DV_Compile(GL_VERTEX_SHADER, header, fallbackShader_dlightvol_vp, name);
+    vs = DV_Compile(GL_VERTEX_SHADER, header, NULL, fallbackShader_dlightvol_vp, name);
     if (!vs)
         return qfalse;
-    fsh = DV_Compile(GL_FRAGMENT_SHADER, header, fallbackShader_dlightvol_fp, name);
+    fsh = DV_Compile(GL_FRAGMENT_SHADER, header, fsExtra, fallbackShader_dlightvol_fp, name);
     if (!fsh) {
         qglDeleteShader(vs);
         return qfalse;
@@ -279,6 +289,8 @@ static qboolean DV_Link(dvProgram_t* p, const char* name, const char* defines) {
         p->lightProj[i] = qglGetUniformLocation(p->program, va("u_DlightProj[%d]", i));
         p->lightShadow[i] = qglGetUniformLocation(p->program, va("u_DlightShadow[%d]", i));
     }
+    p->shadowInfo1 = qglGetUniformLocation(p->program, "u_DShadowInfo1");
+    p->shadowInfo2 = qglGetUniformLocation(p->program, "u_DShadowInfo2");
 
     // samplers keep fixed units for the life of the program
     GL_UseProgram(p->program);
@@ -286,6 +298,9 @@ static qboolean DV_Link(dvProgram_t* p, const char* name, const char* defines) {
         qglUniform1i(p->loc[DVU_SCREENDEPTHMAP], DVTMU_DEPTH);
     if (p->loc[DVU_SCATTERMAP] >= 0)
         qglUniform1i(p->loc[DVU_SCATTERMAP], DVTMU_SCATTER);
+    i = qglGetUniformLocation(p->program, "u_DShadowMap");
+    if (i >= 0)
+        qglUniform1i(i, DSHADOW_TMU);
 
     return qtrue;
 }
@@ -332,8 +347,8 @@ static qboolean DV_InitGL(void) {
     dv.glTried = qtrue;
 
     if (!glRefConfig.framebufferObject || qglesMajorVersion != 0 || !QGL_VERSION_ATLEAST(3, 2) ||
-        !DV_Link(&dv.scatter, "dlightvol_scatter", "#define PASS_SCATTER\n") ||
-        !DV_Link(&dv.composite, "dlightvol_composite", "#define PASS_COMPOSITE\n")) {
+        !DV_Link(&dv.scatter, "dlightvol_scatter", "#define PASS_SCATTER\n", NULL) ||
+        !DV_Link(&dv.composite, "dlightvol_composite", "#define PASS_COMPOSITE\n", NULL)) {
         dv.glFailed = qtrue;
         ri.Printf(PRINT_WARNING, "dynamic light glow unavailable: it needs OpenGL 3.2 and framebuffer objects\n");
         return qfalse;
@@ -347,11 +362,33 @@ static qboolean DV_InitGL(void) {
 The program with the shadow map march, built the first time a light has a
 shadow map (or r_dlightVolumetricDebug 2 asks for it).  Without it the
 lights keep the closed form.
+
+With FX-34's atlas made (r_dlightShadows on at renderer start) its fragment
+shader gets FX-34's lookup, USE_DSHADOW and dshadow_common.glsl, as FX-34's
+own light passes get it.  That lookup reads one light from the uniform
+u_DShadowInfo0, set per draw; this pass draws up to eight lights at once, so
+here u_DShadowInfo0 becomes a plain global, which DlightShadowPoint() fills
+from the light's element of u_DlightShadow[] before each lookup.  Without
+the atlas DlightShadowPoint() is 1: the march alone (r_dlightVolumetricDebug 2).
 */
 static const dvProgram_t* DV_ShadowProgram(void) {
+    static char lookup[8192];
+    static const char decl[] = "uniform vec4 u_DShadowInfo0;";
+
     if (!dv.shadowsTried) {
         dv.shadowsTried = qtrue;
-        if (!DV_Link(&dv.scatterShadows, "dlightvol_scatter_shadows", "#define PASS_SCATTER\n#define DLIGHT_SHADOWS\n")) {
+        Q_strncpyz(lookup, GLSL_DlightShadowDefines("", qtrue), sizeof(lookup));
+        if (lookup[0]) {
+            char* d = strstr(lookup, decl);
+
+            if (!d) {
+                ri.Printf(PRINT_WARNING, "dynamic light glow: FX-34's shadow lookup has no \"%s\", lights glow unshadowed\n", decl);
+                dv.shadowsFailed = qtrue;
+                return NULL;
+            }
+            Com_Memset(d, ' ', strlen("uniform"));
+        }
+        if (!DV_Link(&dv.scatterShadows, "dlightvol_scatter_shadows", "#define PASS_SCATTER\n#define DLIGHT_SHADOWS\n", lookup)) {
             dv.shadowsFailed = qtrue;
             ri.Printf(PRINT_WARNING, "dynamic light glow: the shadowed variant did not build, lights glow unshadowed\n");
         }
@@ -515,23 +552,76 @@ static float DV_Smooth(float e0, float e1, float x) {
 }
 
 /*
-FX-34 hook: the shadow map of this refdef light, -1 when it has none (it
-then glows by the closed form, faded by the occlusion test).  FX-34 returns
-the slot (cube face set, atlas tile, array layer) its shadow pass gave the
-light, and DV_BindShadowMaps() binds those maps for DlightShadow() in
-dlightvol_fp.glsl.
+FX-34: the row of the shadow atlas this refdef light reads, -1 when it has
+none (it then glows by the closed form, faded by the occlusion test).
+R_RenderDlightShadowMaps() filled it in before the scene was drawn, and
+moved the light off the surface it sat on, so its glow and its shadows
+start from the same point.  r_dlightVolumetricDebug 2 tests the march with
+no shadows: none.
 */
 static int DV_ShadowSlot(int dlight) {
-    if (r_dlightVolumetricDebug->integer == 2)
-        return 0; // the march with a shadow map that shadows nothing
-    (void)dlight;
-    return -1;
+    const dlight_t* dl = &backEnd.refdef.dlights[dlight];
+
+    if (!tr.dlightShadowImage || r_dlightVolumetricDebug->integer == 2 || dl->shadowSlot < 0 || !dl->shadowFaces)
+        return -1;
+    return dl->shadowSlot;
 }
 
-static void DV_BindShadowMaps(const dvProgram_t* p) {
-    // FX-34: bind the dynamic light shadow maps to private units (9 and up)
-    // and set their samplers and matrices on p here.
-    (void)p;
+/*
+FX-34 sets a light pass's shadow uniforms with RB_DlightShadowUniforms(),
+on a shaderProgram_t and for one light.  This pass draws its lights from a
+program of its own, all at once, so a stand-in shaderProgram_t aims FX-34's
+u_DShadowInfo0 (the light's row, drawn faces and depth range) at light i's
+element of u_DlightShadow[], and u_DShadowInfo1 (the atlas's layout) at
+the program's own.  It also binds the atlas to DSHADOW_TMU.
+*/
+static void DV_ShadowUniforms(const dvProgram_t* p, int i, const dlight_t* dl) {
+    static shaderProgram_t sp;
+    static vec4_t cache[2];
+    int u;
+
+    Com_Memset(&sp, 0, sizeof(sp));
+    Q_strncpyz(sp.name, "dlightvol_scatter_shadows", sizeof(sp.name));
+    sp.program = p->program;
+    for (u = 0; u < UNIFORM_COUNT; u++)
+        sp.uniforms[u] = -1;
+    sp.uniforms[UNIFORM_DSHADOWINFO0] = p->lightShadow[i];
+    sp.uniforms[UNIFORM_DSHADOWINFO1] = p->shadowInfo1;
+    sp.uniformBufferOffsets[UNIFORM_DSHADOWINFO0] = 0;
+    sp.uniformBufferOffsets[UNIFORM_DSHADOWINFO1] = sizeof(vec4_t);
+    sp.uniformBuffer = (char*)cache;
+    // a value it never sends, so nothing is skipped as unchanged: each light
+    // has an element of its own
+    for (u = 0; u < 4; u++)
+        cache[0][u] = cache[1][u] = -1.0e30f;
+    RB_DlightShadowUniforms(&sp, dl);
+}
+
+/*
+The shadowed variant's per light data: FX-34's u_DShadowInfo0 for a light
+with a shadow map; x = 0 with no faces (the march, lit everywhere) for
+r_dlightVolumetricDebug 2; x = -1 (the closed form) for the others.  The
+filter is one bilinear tap with FX-34's depth bias: a point of air has no
+normal or slope to bias for, and the march's jitter already blurs the
+shafts' edges.
+*/
+static void DV_BindShadowMaps(const dvProgram_t* p, const dvLight_t* lights, int n) {
+    int i;
+
+    for (i = 0; i < n; i++) {
+        const dvLight_t* l = &lights[i];
+
+        if (l->shadowSlot >= 0)
+            DV_ShadowUniforms(p, i, &backEnd.refdef.dlights[l->dlight]);
+        else
+            DV_SetLoc4(p->lightShadow[i], l->march ? 0.0f : -1.0f, 0.0f, 0.0f, 1.0f);
+    }
+    if (p->shadowInfo2 >= 0)
+        qglUniform4f(p->shadowInfo2, 0.0f, 0.0f, r_dlightShadowsBias->value, 0.0f);
+    // bound by DV_ShadowUniforms when a light has a map; always, so the
+    // sampler never reads another kind of texture
+    if (tr.dlightShadowImage)
+        qglBindMultiTextureEXT(GL_TEXTURE0 + DSHADOW_TMU, GL_TEXTURE_2D, tr.dlightShadowImage->texnum);
 }
 
 /*
@@ -575,6 +665,10 @@ Where a light is on the screen and how much of it may show: its centre in
 viewport uv (held on the screen, where the depth can be tested), its view
 depth and the disc its occlusion test samples.  0 when it cannot show: its
 centre behind the eye, off the screen, or the viewer's own light.
+
+A light with a shadow map is not tested (its shadows keep the glow where it
+can reach), so it may glow from off the screen or behind the eye as long as
+its sphere reaches the view (the frustum cull): only the viewer's own fades.
 */
 static float DV_Place(dvLight_t* l, const ivec4_t box, float tanX, float tanY) {
     const float* eye = backEnd.viewParms.or.origin;
@@ -583,6 +677,10 @@ static float DV_Place(dvLight_t* l, const ivec4_t box, float tanX, float tanY) {
     float z, x, y, dist, out, size, disc, fade;
 
     VectorSubtract(l->origin, eye, v);
+    if (l->shadowSlot >= 0) {
+        l->proj[3] = -1.0f;
+        return DV_Smooth(DV_OWN_NEAR, DV_OWN_FAR, VectorLength(v));
+    }
     z = DotProduct(v, axis[0]);
     if (z < 8.0f)
         return 0.0f;
@@ -636,6 +734,7 @@ static int DV_PickLights(dvLight_t* out, int max, const ivec4_t box, float tanX,
             VectorSet(l->color, 1.0f, 0.7f, 0.3f);
             l->dlight = -1;
             l->shadowSlot = -1;
+            l->march = qfalse;
             l->fade = l->score = DV_Place(l, box, tanX, tanY);
             l->proj[3] = -1.0f; // no occlusion test: the cost must not hang on the walls
             if (l->fade <= 0.0f)
@@ -658,11 +757,13 @@ static int DV_PickLights(dvLight_t* out, int max, const ivec4_t box, float tanX,
             l->radius = dl->radius;
             l->dlight = i;
             l->shadowSlot = DV_ShadowSlot(i);
+            l->march = l->shadowSlot >= 0 || r_dlightVolumetricDebug->integer == 2;
             l->fade = DV_Place(l, box, tanX, tanY);
             if (l->fade <= 0.0f)
                 continue;
             // a shadowed light needs no occlusion test: its shadow map is one
-            if (l->shadowSlot >= 0)
+            // (debug 2: the march with no shadows, and so no test either)
+            if (l->march)
                 l->proj[3] = -1.0f;
 
             l->score = l->fade * lum * dl->radius * dl->radius / (dl->radius + Distance(dl->origin, eye));
@@ -745,7 +846,7 @@ void RB_DlightVolumetric(FBO_t* fbo, ivec4_t box) {
         return;
 
     for (i = 0; i < n; i++)
-        shadows |= lights[i].shadowSlot >= 0;
+        shadows |= lights[i].march;
     p = shadows ? DV_ShadowProgram() : NULL;
     if (!p) {
         p = &dv.scatter;
@@ -781,11 +882,9 @@ void RB_DlightVolumetric(FBO_t* fbo, ivec4_t box) {
         DV_SetLoc4(p->lightPos[i], l->origin[0], l->origin[1], l->origin[2], l->radius * l->radius);
         DV_SetLoc4(p->lightColor[i], l->color[0], l->color[1], l->color[2], l->core * l->core);
         DV_SetLoc4(p->lightProj[i], l->proj[0], l->proj[1], l->proj[2], l->proj[3]);
-        if (shadows)
-            DV_SetLoc4(p->lightShadow[i], (float)l->shadowSlot, 0.0f, 0.0f, 0.0f);
     }
     if (shadows)
-        DV_BindShadowMaps(p);
+        DV_BindShadowMaps(p, lights, n);
     DV_Draw(&dv.fbo, small, GLS_DEPTHTEST_DISABLE);
 
     /* 2: upsample against the full resolution depth and add to the scene */
