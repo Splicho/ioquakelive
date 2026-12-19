@@ -2384,10 +2384,11 @@ void CG_LightFxPlayer(centity_t* cent, qboolean enemy, const byte* tint);
 void CG_AddLightFx(void);
 qboolean CG_LightFxMuzzle(int clientNum, const vec3_t origin, float radius, const float* color, qboolean on);
 qboolean CG_LightFxMuzzleLive(int clientNum);
-qboolean CG_LightFxMissile(const vec3_t origin, float radius, const float* color);
+qboolean CG_LightFxMissile(const vec3_t origin, float radius, const float* color, const trajectory_t* pos);
 void CG_LightFxRailBeam(const vec3_t start, const vec3_t end, const float* railColor, qboolean spiral);
 void CG_LightFxTest_f(void);
 void CG_LightFxStats_f(void);
+void CG_LightFxClamp_f(void);
 qboolean CG_SphereInView(const vec3_t origin, float radius);
 
 //
@@ -2412,6 +2413,33 @@ void CG_WeaponFxFragment(const localEntity_t* le);
 void CG_WeaponFxTest_f(void);
 void CG_WeaponFxProfile_f(void);
 void CG_WeaponFxShutdown(void);
+/* the weapon effects' sprite batch, shared by the impact debris (FX-41) */
+typedef enum {
+    WFXT_GLOW,
+    WFXT_STREAK,
+    WFXT_PUFF,
+    WFXT_CHIP0,
+    WFXT_CHIP1,
+    WFXT_CHIP2,
+    WFXT_CHIP3,
+    WFXT_SPLINTER,
+    WFXT_NUM
+} wfxTile_t;
+void CG_WfxSprite(int tile, const vec3_t p, float radius, float rot, const vec3_t rgb, float alpha);
+void CG_WfxLine(int tile, const vec3_t a, const vec3_t b, float width, const vec3_t rgb, float alpha);
+void CG_WfxQuadAxes(int tile, const vec3_t p, const vec3_t ax, const vec3_t ay, const vec3_t rgb, float alpha);
+unsigned CG_WfxHash(unsigned a, unsigned b, unsigned c);
+qboolean CG_WfxHiddenFrame(void);
+
+// cg_impactdebris.c (FX-41)
+void CG_ImpactDebris(int weapon, const vec3_t origin, const vec3_t dir, int soundType);
+void CG_ImpactDebrisLights(void);
+void CG_ImpactDebrisDraw(void);
+void CG_ImpactDebrisInit(void);
+void CG_ImpactDebrisShutdown(void);
+void CG_ImpactDebrisTest_f(void);
+void CG_ImpactDebrisProfile_f(void);
+qboolean CG_LightFxDebris(const vec3_t origin, float radius, const vec3_t color);
 
 // cg_eventfx.c
 qboolean CG_EventFxTeleport(int clientNum, const vec3_t origin, qboolean out);

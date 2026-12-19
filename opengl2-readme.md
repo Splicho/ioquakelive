@@ -202,6 +202,46 @@ Cvars for simple rendering features:
                                    eligible sprites drawn without the fade
                                    (0 unless something is wrong).
 
+*  `r_lensFlare`                    - Lens flares: ghosts of the brightest
+                                   things on screen (a close explosion, the
+                                   sun) mirrored through the centre of the
+                                   view, with a slight colour split, a halo
+                                   ring and a soft glare, added before the
+                                   tone mapping.  Maps whose sky does not
+                                   draw the sun get the map's sun added
+                                   where the sky shows (not with
+                                   r_fastsky).  Needs the scene render
+                                   target, made at renderer start: set it,
+                                   then vid_restart.
+                                     0 - Off. (default)
+                                     1 - Always.
+                                     2 - Only while a demo is playing (the
+                                         lens dirt too).
+*  `r_lensFlareStrength`            - Brightness of the ghosts, halo and
+                                   glare, 0 to 4. (1)
+*  `r_lensFlareThreshold`           - How bright a pixel must be, after the
+                                   exposure (the tone mapping's own,
+                                   auto exposure included), to make flares
+                                   and light the dirt; 1 is white on
+                                   screen.  0 is automatic: 0.9 without
+                                   r_hdr, 0.7 with r_hdr and r_toneMap
+                                   (blast cores near the tone curve's
+                                   white, skies below), 1.5 with r_hdr
+                                   alone, so a sky the exposure pushes
+                                   just past white stays out. (0)
+*  `r_lensFlareSun`                 - Brightness of the map's sun as a flare
+                                   source, 0 to 4; 0 uses only what is on
+                                   screen. (1)
+*  `r_lensDirt`                     - Lens dirt strength, 0 to 4: dust and
+                                   smudges on the lens (made in code at
+                                   load) that light up around bright things
+                                   on screen.  Works without r_lensFlare;
+                                   needs a vid_restart like it. (0, off)
+*  `r_lensFlareDebug`               - Cheat. 1: only the lens, over black.
+                                   2: the bright pass that feeds it.
+*  `r_lensFlareProfile`             - Print the GPU time of the lens passes
+                                   every N frames.
+
 Cvars for HDR and tonemapping:
 
  * `r_hdr`                          - Do scene rendering in a framebuffer with

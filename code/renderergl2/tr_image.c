@@ -2601,6 +2601,7 @@ void R_CreateBuiltinImages(void) {
 
     R_CreateDlightImage();
     R_CreateFogImage();
+    tr.causticsImage = R_CreateCausticsImage();
 
     if (glRefConfig.framebufferObject) {
         int width, height, hdrFormat, rgbFormat;
@@ -2667,6 +2668,8 @@ void R_CreateBuiltinImages(void) {
         for (x = 0; x < MAX_DRAWN_PSHADOWS; x++) {
             tr.pshadowMaps[x] = R_CreateImage(va("*shadowmap%i", x), NULL, PSHADOW_MAP_SIZE, PSHADOW_MAP_SIZE, IMGTYPE_COLORALPHA, IMGFLAG_NO_COMPRESSION | IMGFLAG_CLAMPTOEDGE, GL_DEPTH_COMPONENT24);
         }
+
+        R_DlightShadowsCreateImages();
 
         if (R_SUNLIGHT_MODE()) {
             for (x = 0; x < 4; x++) {
