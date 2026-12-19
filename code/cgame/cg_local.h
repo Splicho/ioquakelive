@@ -2446,7 +2446,7 @@ void CG_ImpactDebrisInit(void);
 void CG_ImpactDebrisShutdown(void);
 void CG_ImpactDebrisTest_f(void);
 void CG_ImpactDebrisProfile_f(void);
-qboolean CG_LightFxDebris(const vec3_t origin, float radius, const vec3_t color);
+qboolean CG_LightFxDebris(const vec3_t origin, const vec3_t* from, int numFrom, float radius, const vec3_t color);
 
 // cg_eventfx.c
 qboolean CG_EventFxTeleport(int clientNum, const vec3_t origin, qboolean out);

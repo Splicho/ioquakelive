@@ -44,9 +44,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // over cg_railTrailTime, or with the spiral's rings (cg_railStyle 2), which
 // last longer the farther they are from the muzzle.
 //
-// Lights in open space (cg_lightFxClamp, FX-34c): the light of an impact
-// (14 units off the surface it hit) and of a flying missile can end up inside
-// a brush or behind a thin wall (a corner, a step against a pillar, a bolt
+// Lights in open space (cg_lightFxClamp, FX-34c, FX-41b): the light of an
+// impact (14 units off the surface it hit), of a flying missile and of the
+// embers of an impact's debris (FX-41, walked from the hottest ember) can end
+// up inside a brush or behind a thin wall (a corner, a step against a pillar, a bolt
 // interpolated across a bounce).  A light there lights the wrong side of the
 // wall and, with the dynamic-light shadow maps, shadows from inside solid.
 // Each is walked from a point known to be open to where it wants to be with
@@ -628,7 +629,8 @@ cg_lightFxClamp 1 applies the move to the first kind only, 2 to both.
 #define LFX_CLAMP_MARGIN 2.0f // units short of the surface a path hit
 #define LFX_CLAMP_SLACK 0.5f  // a path that ends this close behind its hit, in open space, is clear (grazing)
 
-enum { LFX_KIND_IMPACT, LFX_KIND_MISSILE, LFX_KINDS };
+enum { LFX_KIND_IMPACT, LFX_KIND_MISSILE, LFX_KIND_DEBRIS, LFX_KINDS };
+static const char* const lfx_kindName[LFX_KINDS] = {"impact", "missile", "ember"};
 
 typedef struct {
     int checked;  // lights tested
@@ -743,7 +745,7 @@ static qboolean CG_LightFxClampNote(int kind, int result, int mode, const vec3_t
     }
     if (cg_lightFxDebug.integer > 1) {
         CG_Printf("lightfx clamp %s: time %i (%.1f %.1f %.1f) -> (%.1f %.1f %.1f), %.1f units, %s%s\n",
-                  kind == LFX_KIND_IMPACT ? "impact" : "missile", cg.time, before[0], before[1], before[2],
+                  lfx_kindName[kind], cg.time, before[0], before[1], before[2],
                   after[0], after[1], after[2], Distance(before, after),
                   result == LFX_CLAMP_INSIDE ? "inside a brush" : "behind a wall", apply ? ", moved" : ", left");
     }
@@ -889,7 +891,8 @@ static void CG_LightFxClampFrame(void) {
         }
     }
     {
-        int n = lfx_clampFrame[LFX_KIND_IMPACT].traces + lfx_clampFrame[LFX_KIND_MISSILE].traces;
+        int n = lfx_clampFrame[LFX_KIND_IMPACT].traces + lfx_clampFrame[LFX_KIND_MISSILE].traces +
+                lfx_clampFrame[LFX_KIND_DEBRIS].traces;
 
         if (n > lfx_clampTotal[LFX_KIND_IMPACT].peakTraces) {
             lfx_clampTotal[LFX_KIND_IMPACT].peakTraces = n;
@@ -898,12 +901,15 @@ static void CG_LightFxClampFrame(void) {
     if (any && cg_lightFxDebug.integer > 0) {
         const lfxClampStats_t* i = &lfx_clampFrame[LFX_KIND_IMPACT];
         const lfxClampStats_t* m = &lfx_clampFrame[LFX_KIND_MISSILE];
+        const lfxClampStats_t* e = &lfx_clampFrame[LFX_KIND_DEBRIS];
+        float maxd = i->maxDisp > m->maxDisp ? i->maxDisp : m->maxDisp;
 
         CG_Printf("lightfx clamp (%i) time %i: impact %i of %i inside a brush, %i behind a wall, %i stuck; "
-                  "missile %i of %i, %i, %i; %i moved by %.1f units (max %.1f), %i traces\n",
+                  "missile %i of %i, %i, %i; ember %i of %i, %i, %i; %i moved by %.1f units (max %.1f), %i traces\n",
                   cg_lightFxClamp.integer, cg.time, i->inside, i->checked, i->behind, i->stuck, m->inside,
-                  m->checked, m->behind, m->stuck, i->applied + m->applied, i->disp + m->disp,
-                  i->maxDisp > m->maxDisp ? i->maxDisp : m->maxDisp, i->traces + m->traces);
+                  m->checked, m->behind, m->stuck, e->inside, e->checked, e->behind, e->stuck,
+                  i->applied + m->applied + e->applied, i->disp + m->disp + e->disp,
+                  e->maxDisp > maxd ? e->maxDisp : maxd, i->traces + m->traces + e->traces);
     }
     memset(lfx_clampFrame, 0, sizeof(lfx_clampFrame));
 }
@@ -951,15 +957,43 @@ qboolean CG_LightFxAmbient(const vec3_t origin, float radius, float r, float g, 
 The glow of hot embers lying about after an impact (cg_impactdebris.c,
 FX-41): small, warm, ranked below the blasts.  Culled like the impact's own
 light where the viewer cannot see it.  Returns qfalse when lightFx is off.
+
+FX-41b: the light is the embers' hot centre plus a lift, which is not always
+in open space (embers rest under a ledge, on a step beside a pillar, in a
+corner of a stair).  from[0..numFrom-1] are places the embers got to through
+open space (the hottest of them, hottest first): the light is walked from the
+first that is not itself in solid, like any other (cg_lightFxClamp), so with
+the dynamic-light shadow maps it never lights or shadows from inside solid.  A
+light in the open keeps its exact origin.  numFrom 0: no walk.
 */
-qboolean CG_LightFxDebris(const vec3_t origin, float radius, const vec3_t color) {
-    vec3_t c;
+qboolean CG_LightFxDebris(const vec3_t origin, const vec3_t* from, int numFrom, float radius, const vec3_t color) {
+    vec3_t c, org, want;
+    int mode, r = LFX_CLAMP_STUCK, i;
 
     if (!CG_LightFxOn()) {
         return qfalse;
     }
+    VectorCopy(origin, org);
+    mode = CG_LightFxClampMode();
+    if (numFrom > 0 && mode && CG_SphereInView(org, radius)) { // a light nobody sees needs no trace
+        for (i = 0; i < numFrom; i++) {
+            VectorCopy(org, want);
+            r = CG_LightFxClampPath(from[i], want, &lfx_clampFrame[LFX_KIND_DEBRIS]);
+            if (r != LFX_CLAMP_STUCK) {
+                break;
+            }
+        }
+        if (r != LFX_CLAMP_CLEAR && cg_lightFxDebug.integer > 1) {
+            CG_Printf("lightfx clamp ember at (%.1f %.1f %.1f), walked from the ember at (%.1f %.1f %.1f)%s\n", org[0], org[1],
+                      org[2], from[i < numFrom ? i : numFrom - 1][0], from[i < numFrom ? i : numFrom - 1][1],
+                      from[i < numFrom ? i : numFrom - 1][2], r == LFX_CLAMP_STUCK ? ", no open start point" : "");
+        }
+        if (CG_LightFxClampNote(LFX_KIND_DEBRIS, r, mode, org, want)) {
+            VectorCopy(want, org);
+        }
+    }
     VectorScale(color, cg_lightFxIntensity.value, c);
-    CG_LightFxEmitSource(origin, radius, c, 0.8f);
+    CG_LightFxEmitSource(org, radius, c, 0.8f);
     return qtrue;
 }
 
@@ -1720,14 +1754,18 @@ void CG_LightFxStats_f(void) {
     {
         const lfxClampStats_t* ti = &lfx_clampTotal[LFX_KIND_IMPACT];
         const lfxClampStats_t* tm = &lfx_clampTotal[LFX_KIND_MISSILE];
+        const lfxClampStats_t* te = &lfx_clampTotal[LFX_KIND_DEBRIS];
+        float maxd = ti->maxDisp > tm->maxDisp ? ti->maxDisp : tm->maxDisp;
 
         CG_Printf("lightfx clamp (cg_lightFxClamp %i, cg_lightFxDebug %i; counted while either is on): "
                   "impact %i lights, %i inside a brush, %i behind a wall, %i stuck; "
                   "missile %i lights, %i inside a brush, %i behind a wall, %i stuck; "
+                  "ember %i lights, %i inside a brush, %i behind a wall, %i stuck; "
                   "%i moved by %.1f units (max %.1f), %i traces (at most %i in a frame)\n",
                   cg_lightFxClamp.integer, cg_lightFxDebug.integer, ti->checked, ti->inside, ti->behind, ti->stuck,
-                  tm->checked, tm->inside, tm->behind, tm->stuck, ti->applied + tm->applied, ti->disp + tm->disp,
-                  ti->maxDisp > tm->maxDisp ? ti->maxDisp : tm->maxDisp, ti->traces + tm->traces, ti->peakTraces);
+                  tm->checked, tm->inside, tm->behind, tm->stuck, te->checked, te->inside, te->behind, te->stuck,
+                  ti->applied + tm->applied + te->applied, ti->disp + tm->disp + te->disp,
+                  te->maxDisp > maxd ? te->maxDisp : maxd, ti->traces + tm->traces + te->traces, ti->peakTraces);
     }
 }
 

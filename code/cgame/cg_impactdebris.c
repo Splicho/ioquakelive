@@ -31,6 +31,8 @@ shotgun pellets.  Purely cosmetic and client side.
   cg_impactDebrisScale    1: how many particles, 0.25..2
   cg_impactDebrisProfile  1: CPU time and counts; impactDebrisProfile prints
                           2: also a line per impact (to find moments in demos)
+                          3: also a line per frame that put a plan off
+  cg_impactDebrisTraces   128: world traces a frame at most (8..4096)
 
 What it looks like:
 
@@ -60,8 +62,9 @@ time it really meets the plane that was hit is found on the curve itself
 On a hit the particle bounces (the normal speed scaled by the material's
 restitution, the tangential speed by its grip); on a floor, once the bounce
 is weak, it slides, slowed by friction, and stops (one more trace along the
-slide).  At most a few traces per particle (3 to 5, by kind) and 48 a
-frame; a particle out of traces fades out on its free path.  Traces go
+slide).  At most a few traces per particle (3 to 5, by kind) and
+cg_impactDebrisTraces (128) a frame; a particle out of traces fades out on
+its free path.  Traces go
 against the world's solid brushes only: never against players (a chip
 stopping on an unseen player would show where he is) or movers.
 
@@ -78,8 +81,10 @@ back clears everything; frozen frames and timescale work).  Nothing lives
 longer than 2.9 s, less than the 3 s a seek replays before its target
 (r_smokePrewarm, with cg_smoke on), so a seek rebuilds exactly what
 continuous playback shows at that frame.  The per-frame
-trace budget can only delay the planning of a segment by a frame, never
-change it.
+trace budget can only delay the planning of a segment (the particle flies on
+its free path until it is planned, then takes the bounce it was due), never
+change it; impactDebrisProfile counts the frames that used it up, how long a
+plan waited and how long a particle drew past its surface meanwhile.
 
 Drawing: everything goes into the weapon effects' sprite batch
 (cg_weaponfx.c, one draw call for all of it): additive streaks and glows,
@@ -98,7 +103,8 @@ or sv_cheats 1).
 
 #define DBR_MAX_PARTS 1024       // live particles at most (the oldest go first)
 #define DBR_MAX_BURSTS 64
-#define DBR_TRACES_PER_FRAME 48
+#define DBR_LIGHT_STARTS 3      // hottest embers an ember light may be walked from (FX-41b)
+#define DBR_TRACES_PER_FRAME 128 // cg_impactDebrisTraces: default (FX-41b: 48 ran out at every burst)
 #define DBR_HORIZON 0.32f       // s of path one trace covers (the first: DBR_HORIZON0)
 #define DBR_HORIZON0 0.22f
 #define DBR_DISTANCE 3000.0f    // no debris from impacts farther away
@@ -164,6 +170,7 @@ typedef struct {
     byte outOfTraces;  // fading out on its free path
     unsigned short burst;
     int t0;            // born (snapshot time)
+    int deferT;        // cg.time + 1 when a plan was put off for want of traces, else 0
     int life;          // ms after t0; 0: free
     int span;          // the life it was born with: colour and size run on it
     int ts, te;        // ms after t0: start of the segment, its end (te 0: not planned yet)
@@ -199,15 +206,29 @@ static vmCvar_t cg_impactDebris;
 static vmCvar_t cg_impactDebrisBullets;
 static vmCvar_t cg_impactDebrisScale;
 static vmCvar_t cg_impactDebrisProfile;
+static vmCvar_t cg_impactDebrisTraces;
 static qboolean dbrRegistered;
 static int dbrUpdateTime = -1;
 
+#define DBR_WAIT_BUCKETS 6 // ms a plan was put off: <=8, 16, 33, 66, 133, more
 static struct {
     double cpuUs;
     int frames, parts, quads, traces, bursts, deferred;
     int maxParts, maxTraces;
+    // trace budget (FX-41b): frames that used it all, frames that put a plan
+    // off, the longest run of those in a row, and what the plans put off
+    // cost: how long each waited and how long its particle drew past the
+    // surface it was about to hit (it flies on its free path until planned)
+    int capFrames, deferFrames, runFrames, maxRun;
+    int traceHist[7]; // frames by traces used: 0, 1-8, 9-16, 17-32, 33-64, 65-128, more
+    int waited, waitBucket[DBR_WAIT_BUCKETS], maxWait;
+    int tunnelled, maxTunnel;
+    double sumWait, sumTunnel;
+    // what the traces and the ember lights cost (us), while cg_impactDebrisProfile is on
+    double traceUs, lightUs, maxFrameUs;
+    int lightFrames, timedTraces;
 } dbrProf;
-static int dbrFrameQuads;
+static int dbrFrameQuads, dbrFrameDeferred;
 
 static struct {
     char what[16];
@@ -224,6 +245,7 @@ static void DBR_Register(void) {
         trap_Cvar_Register(&cg_impactDebrisBullets, "cg_impactDebrisBullets", "1", CVAR_ARCHIVE);
         trap_Cvar_Register(&cg_impactDebrisScale, "cg_impactDebrisScale", "1", CVAR_ARCHIVE);
         trap_Cvar_Register(&cg_impactDebrisProfile, "cg_impactDebrisProfile", "0", 0);
+        trap_Cvar_Register(&cg_impactDebrisTraces, "cg_impactDebrisTraces", XSTRING(DBR_TRACES_PER_FRAME), 0);
         dbrRegistered = qtrue;
     }
     if (dbrUpdateTime == cg.time && cg.time) {
@@ -234,6 +256,7 @@ static void DBR_Register(void) {
     trap_Cvar_Update(&cg_impactDebrisBullets);
     trap_Cvar_Update(&cg_impactDebrisScale);
     trap_Cvar_Update(&cg_impactDebrisProfile);
+    trap_Cvar_Update(&cg_impactDebrisTraces);
 }
 
 static qboolean DBR_On(void) {
@@ -310,9 +333,24 @@ static void DBR_Eval(const dbrPart_t* pt, float t, vec3_t pos, vec3_t vel) {
     }
 }
 
+/* Traces a frame at most (cg_impactDebrisTraces). */
+static int DBR_TraceCap(void) {
+    int n = cg_impactDebrisTraces.integer;
+
+    return n < 8 ? 8 : (n > 4096 ? 4096 : n);
+}
+
 static void DBR_Trace(trace_t* tr, const vec3_t a, const vec3_t b) {
     // the world's solid brushes only: no players, no movers
-    trap_CM_BoxTrace(tr, a, b, NULL, NULL, 0, CONTENTS_SOLID);
+    if (cg_impactDebrisProfile.integer) {
+        double c0 = DBR_Clock();
+
+        trap_CM_BoxTrace(tr, a, b, NULL, NULL, 0, CONTENTS_SOLID);
+        dbrProf.traceUs += DBR_Clock() - c0;
+        dbrProf.timedTraces++;
+    } else {
+        trap_CM_BoxTrace(tr, a, b, NULL, NULL, 0, CONTENTS_SOLID);
+    }
     dbrFrameTraces++;
 }
 
@@ -341,8 +379,12 @@ static qboolean DBR_Plan(dbrPart_t* pt) {
             pt->life = pt->te;
             return qtrue;
         }
-        if (dbrFrameTraces >= DBR_TRACES_PER_FRAME) {
+        if (dbrFrameTraces >= DBR_TraceCap()) {
             dbrProf.deferred++;
+            dbrFrameDeferred++;
+            if (!pt->deferT) {
+                pt->deferT = cg.time + 1;
+            }
             return qfalse;
         }
         if (h > (pt->traces ? DBR_HORIZON : DBR_HORIZON0)) {
@@ -423,8 +465,12 @@ static qboolean DBR_Plan(dbrPart_t* pt) {
         t = s / a;
         len = s * s / (2.0f * a);
         if (pt->traces < pt->maxTraces) {
-            if (dbrFrameTraces >= DBR_TRACES_PER_FRAME) {
+            if (dbrFrameTraces >= DBR_TraceCap()) {
                 dbrProf.deferred++;
+                dbrFrameDeferred++;
+                if (!pt->deferT) {
+                    pt->deferT = cg.time + 1;
+                }
                 return qfalse;
             }
             VectorMA(pt->p, 1.0f, pt->n, start);
@@ -486,6 +532,34 @@ static void DBR_Bounce(dbrPart_t* pt, const vec3_t vel, unsigned seed) {
 }
 
 /*
+A plan that was put off for want of traces has been made: counts how long it
+waited, and how long the particle has been past the end of its segment (drawn
+on the free path, through the surface it hits, until the plan existed).
+*/
+static void DBR_NoteWait(dbrPart_t* pt, int age) {
+    static const int limit[DBR_WAIT_BUCKETS - 1] = {8, 16, 33, 66, 133};
+    int wait = cg.time + 1 - pt->deferT, tunnel = age - pt->te, b = 0;
+
+    pt->deferT = 0;
+    dbrProf.waited++;
+    dbrProf.sumWait += wait;
+    if (wait > dbrProf.maxWait) {
+        dbrProf.maxWait = wait;
+    }
+    while (b < DBR_WAIT_BUCKETS - 1 && wait > limit[b]) {
+        b++;
+    }
+    dbrProf.waitBucket[b]++;
+    if (tunnel > 0) {
+        dbrProf.tunnelled++;
+        dbrProf.sumTunnel += tunnel;
+        if (tunnel > dbrProf.maxTunnel) {
+            dbrProf.maxTunnel = tunnel;
+        }
+    }
+}
+
+/*
 Moves the particle's segments on to age (ms): bounces, slides and stops it
 has reached.  Only planned segments: a segment not planned yet stays where it
 is until it is.
@@ -495,8 +569,13 @@ static void DBR_Advance(dbrPart_t* pt, int age) {
     int i;
 
     for (i = 0; i < 8 && pt->state != DS_REST; i++) {
-        if (!pt->te && !DBR_Plan(pt)) {
-            return;
+        if (!pt->te) {
+            if (!DBR_Plan(pt)) {
+                return;
+            }
+            if (pt->deferT) {
+                DBR_NoteWait(pt, age);
+            }
         }
         if (age < pt->te) {
             return;
@@ -1187,17 +1266,22 @@ Before the lights are ranked (CG_AddLightFx): the hot embers of each impact
 light their surroundings, one small warm light at their hot centre.
 */
 void CG_ImpactDebrisLights(void) {
+    double c0 = 0.0;
     int i, j;
 
     DBR_Register();
+    if (cg_impactDebrisProfile.integer) {
+        c0 = DBR_Clock();
+    }
     DBR_CheckRewind();
     if (CG_WfxHiddenFrame()) {
         return;
     }
     for (i = 0; i < DBR_MAX_BURSTS; i++) {
         dbrBurst_t* b = &dbrBursts[i];
-        vec3_t sum, pos, vel, c;
-        float w = 0.0f, hsum = 0.0f, level;
+        vec3_t sum, pos, vel, c, hot[DBR_LIGHT_STARTS];
+        float w = 0.0f, hsum = 0.0f, level, hotH[DBR_LIGHT_STARTS];
+        int numHot = 0;
 
         if (!b->embers || !b->count) {
             continue;
@@ -1222,6 +1306,24 @@ void CG_ImpactDebrisLights(void) {
             VectorMA(sum, h * h, pos, sum);
             w += h * h;
             hsum += h;
+            if (!pt->outOfTraces) {
+                // The light is walked from the hottest embers (CG_LightFxDebris): they are in open space,
+                // unless they are flying on a free path past their last trace.
+                int k = numHot < DBR_LIGHT_STARTS ? numHot : DBR_LIGHT_STARTS - 1;
+
+                if (numHot < DBR_LIGHT_STARTS || h > hotH[k]) {
+                    while (k > 0 && hotH[k - 1] < h) {
+                        hotH[k] = hotH[k - 1];
+                        VectorCopy(hot[k - 1], hot[k]);
+                        k--;
+                    }
+                    hotH[k] = h;
+                    VectorCopy(pos, hot[k]);
+                    if (numHot < DBR_LIGHT_STARTS) {
+                        numHot++;
+                    }
+                }
+            }
         }
         if (w <= 0.0f) {
             continue;
@@ -1234,7 +1336,11 @@ void CG_ImpactDebrisLights(void) {
             level = 1.2f;
         }
         VectorScale(c, level, c);
-        CG_LightFxDebris(pos, 45.0f + 30.0f * (float)sqrt(hsum), c);
+        CG_LightFxDebris(pos, (const vec3_t*)hot, numHot, 45.0f + 30.0f * (float)sqrt(hsum), c);
+    }
+    if (cg_impactDebrisProfile.integer) {
+        dbrProf.lightUs += DBR_Clock() - c0;
+        dbrProf.lightFrames++;
     }
 }
 
@@ -1286,8 +1392,37 @@ void CG_ImpactDebrisDraw(void) {
         }
     }
     if (cg_impactDebrisProfile.integer) {
-        dbrProf.cpuUs += DBR_Clock() - c0;
+        static const int edge[6] = {0, 8, 16, 32, 64, 128};
+        int hb = 0;
+
+        {
+            double us = DBR_Clock() - c0;
+
+            dbrProf.cpuUs += us;
+            if (us > dbrProf.maxFrameUs) {
+                dbrProf.maxFrameUs = us;
+            }
+        }
         dbrProf.frames++;
+        while (hb < 6 && dbrFrameTraces > edge[hb]) {
+            hb++;
+        }
+        dbrProf.traceHist[hb]++;
+        if (dbrFrameTraces >= DBR_TraceCap()) {
+            dbrProf.capFrames++;
+        }
+        if (dbrFrameDeferred) {
+            dbrProf.deferFrames++;
+            if (++dbrProf.runFrames > dbrProf.maxRun) {
+                dbrProf.maxRun = dbrProf.runFrames;
+            }
+            if (cg_impactDebrisProfile.integer > 2) {
+                CG_Printf("impactdebris frame %d: %d traces, %d plans put off, %d alive\n", cg.time, dbrFrameTraces,
+                          dbrFrameDeferred, n);
+            }
+        } else {
+            dbrProf.runFrames = 0;
+        }
         dbrProf.parts += n;
         dbrProf.quads += dbrFrameQuads;
         dbrProf.traces += dbrFrameTraces;
@@ -1299,6 +1434,7 @@ void CG_ImpactDebrisDraw(void) {
         }
     }
     dbrFrameTraces = 0;
+    dbrFrameDeferred = 0;
 }
 
 /* ----------------------------------------------------------------------- */
@@ -1328,6 +1464,21 @@ void CG_ImpactDebrisProfile_f(void) {
               "(max %d), %d impacts, %d plans put off\n",
               dbrProf.frames, dbrProf.cpuUs / 1000.0 / f, (float)dbrProf.parts / f, dbrProf.maxParts,
               (float)dbrProf.quads / f, (float)dbrProf.traces / f, dbrProf.maxTraces, dbrProf.bursts, dbrProf.deferred);
+    CG_Printf("impactdebris traces (cap %d): %d frames used it all, %d put a plan off (longest run %d frames); frames by "
+              "traces 0:%d 1-8:%d 9-16:%d 17-32:%d 33-64:%d 65-128:%d more:%d\n",
+              DBR_TraceCap(), dbrProf.capFrames, dbrProf.deferFrames, dbrProf.maxRun, dbrProf.traceHist[0],
+              dbrProf.traceHist[1], dbrProf.traceHist[2], dbrProf.traceHist[3], dbrProf.traceHist[4],
+              dbrProf.traceHist[5], dbrProf.traceHist[6]);
+    CG_Printf("impactdebris cost: %.3f us a trace (%d timed), lights (the ember walk included) %.3f ms/frame, worst frame "
+              "of the draw %.3f ms\n",
+              dbrProf.timedTraces ? dbrProf.traceUs / dbrProf.timedTraces : 0.0, dbrProf.timedTraces,
+              dbrProf.lightFrames ? dbrProf.lightUs / 1000.0 / dbrProf.lightFrames : 0.0, dbrProf.maxFrameUs / 1000.0);
+    CG_Printf("impactdebris waits: %d plans waited (avg %.1f ms, max %d; <=8 ms %d, <=16 %d, <=33 %d, <=66 %d, <=133 %d, "
+              "more %d), %d drew past their surface (avg %.1f ms, max %d)\n",
+              dbrProf.waited, dbrProf.waited ? dbrProf.sumWait / dbrProf.waited : 0.0, dbrProf.maxWait,
+              dbrProf.waitBucket[0], dbrProf.waitBucket[1], dbrProf.waitBucket[2], dbrProf.waitBucket[3],
+              dbrProf.waitBucket[4], dbrProf.waitBucket[5], dbrProf.tunnelled,
+              dbrProf.tunnelled ? dbrProf.sumTunnel / dbrProf.tunnelled : 0.0, dbrProf.maxTunnel);
     if (trap_Argc() > 1 && !Q_stricmp(CG_Argv(1), "reset")) {
         memset(&dbrProf, 0, sizeof(dbrProf));
     }
