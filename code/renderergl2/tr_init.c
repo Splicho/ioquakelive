@@ -1414,7 +1414,8 @@ qboolean R_ScenePassWanted(void) {
     }
     return r_film->integer || r_dof->integer || r_waterRefraction->integer || r_shockwave->integer || r_heatHaze->integer || r_ao->integer ||
            (r_contactShadows && r_contactShadows->integer) ||
-           (r_taa && r_taa->integer) || (r_wetness && r_wetness->integer);
+           (r_taa && r_taa->integer) || (r_wetness && r_wetness->integer) ||
+           (r_ssgi && r_ssgi->integer);
 }
 
 void R_Register(void) {
@@ -1502,6 +1503,7 @@ void R_Register(void) {
     r_ssao = ri.Cvar_Get("r_ssao", "0", CVAR_LATCH | CVAR_ARCHIVE);
     R_AoInit();
     R_ContactShadowInit();
+    R_SsgiInit();
     R_SoftSpritesInit();
     R_EdgeChipInit();
     R_TaaInit();
@@ -1801,6 +1803,7 @@ void R_Init(void) {
 
     R_AoStartup();
     R_ContactShadowStartup();
+    R_SsgiStartup();
 
     R_InitVaos();
 
@@ -1861,6 +1864,7 @@ void RE_Shutdown(qboolean destroyWindow) {
         R_LavaShutdown();
         R_AoShutdown();
         R_ContactShadowShutdown();
+        R_SsgiShutdown();
         R_SoftSpritesShutdown();
         if (glRefConfig.framebufferObject)
             FBO_Shutdown();

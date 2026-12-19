@@ -73,6 +73,13 @@ uniform sampler2D u_ContactShadowMap;
 uniform vec4      u_ContactShadowParams;  // x 1 where they apply, y share of an unsplit light taken as direct, w 1 they were marched toward the sun
 #endif
 
+#if defined(USE_SSGI) && defined(USE_LIGHT)
+// screen space indirect light (tr_ssgi.c), last frame's, on the diffuse light only
+uniform sampler2D u_SsgiMap;
+uniform vec4      u_SsgiParams;     // x 1 where it applies
+uniform mat4      u_SsgiReproject;  // window position and depth to last frame's uv
+#endif
+
 varying vec4      var_TexCoords;
 
 varying vec4      var_Color;
@@ -128,6 +135,20 @@ vec3 AmbientOcclusion(vec3 albedo, float detail)
 		return vec3(1.0);
 	float visibility = texture2D(u_AoMap, gl_FragCoord.xy * r_FBufScale).r * detail;
 	return u_AoParams.z > 0.5 ? AoMultiBounce(visibility, albedo) : vec3(visibility);
+}
+#endif
+
+#if defined(USE_SSGI) && defined(USE_LIGHT)
+// the irradiance (over pi) that bounced off the surfaces around this one,
+// found where this fragment was in the frame before
+vec3 IndirectLight()
+{
+	if (u_SsgiParams.x < 0.5)
+		return vec3(0.0);
+	vec4 q = u_SsgiReproject * vec4(gl_FragCoord.xy * r_FBufScale, gl_FragCoord.z, 1.0);
+	if (q.w <= 0.0)
+		return vec3(0.0);
+	return texture2D(u_SsgiMap, q.xy / q.w).rgb;
 }
 #endif
 
@@ -544,6 +565,15 @@ void main()
 	gl_FragColor.rgb  = lightColor   * reflectance * (attenuation * NL);
 	gl_FragColor.rgb += ambientColor * diffuse.rgb;
 
+  #if defined(USE_SSGI)
+	// the bounce lights the diffuse colour only, like the ambient share
+	vec3 indirect = IndirectLight();
+    #if defined(USE_PBR)
+	indirect *= indirect;
+    #endif
+	gl_FragColor.rgb += indirect * diffuse.rgb;
+  #endif
+
   #if defined(USE_CUBEMAP)
 	reflectance = EnvironmentBRDF(roughness, NE, specular.rgb);
 
@@ -654,6 +684,10 @@ void main()
   #if defined(USE_WETNESS) && defined(USE_LIGHT)
 	// no normals and no specular here: a wet surface only darkens
 	diffuse.rgb *= mix(1.0, 0.8, Wetness());
+  #endif
+
+  #if defined(USE_SSGI) && defined(USE_LIGHT)
+	lightColor += IndirectLight();
   #endif
 
 	gl_FragColor.rgb = diffuse.rgb * lightColor;

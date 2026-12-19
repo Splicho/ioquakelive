@@ -1442,6 +1442,8 @@ const void* RB_PostProcess(const void* data) {
     // under the smoke, the haze last so it covers the others.
     if (cmd) {
         RB_Ssr(srcFbo, srcBox);
+        // the indirect light of the next frame, from the lit surfaces alone
+        RB_SsgiPost(srcFbo, srcBox);
         RB_Smoke(srcFbo, srcBox);
     }
     RB_SunShafts(srcFbo, srcBox);

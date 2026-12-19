@@ -751,6 +751,8 @@ static void ForwardDlight(void) {
         // FX-42: but its highlight is as sharp as the wet surface it lights
         RB_SetWetParams(sp, R_WetnessActive() && tess.shader->sort <= SS_OPAQUE &&
                                 !(backEnd.currentEntity && (backEnd.currentEntity->e.renderfx & RF_DEPTHHACK)));
+        // and no indirect light either: the base pass added it
+        RB_SsgiSetParams(sp, NULL, NULL);
 
         // r_dlightShadows: its shadow, if it has one
         RB_DlightShadowUniforms(sp, dl);
@@ -1322,6 +1324,7 @@ static void RB_IterateStagesGeneric(shaderCommands_t* input) {
                 RB_SetContactShadowParams(sp, (baked || RB_VertexLitStage(input, pStage)) && R_ContactShadowActive());
             if (pStage->glslShaderGroup == tr.lightallShader)
                 RB_SetWetParams(sp, RB_WetStage(input, pStage));
+            RB_SsgiSetParams(sp, input, pStage);
         } else if (backEnd.ssrFill) {
             // the material pass reads the same mask: the reflection is as sharp
             // as lightall makes the surface
