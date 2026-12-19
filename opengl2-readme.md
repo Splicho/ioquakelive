@@ -258,7 +258,14 @@ Cvars for simple rendering features:
                                      0 - Off: nothing allocated. (default)
                                      1 - Always.
                                      2 - Only while a demo is playing.
-*  `r_dlightVolumetricStrength`     - Density of the air, 0 to 4. (1)
+*  `r_dlightVolumetricStrength`     - Density of the air, 0 to 4.  Lights
+                                   bigger than a rocket's (radius 200:
+                                   explosions, BFG impacts) grow only with
+                                   the square root of their radius past
+                                   it, so 0.5 keeps a halo on rockets and
+                                   plasma in the 8-bit scene while
+                                   explosions do not white out under
+                                   r_hdr and auto exposure. (0.5)
 *  `r_dlightVolumetricMax`          - How many lights glow at once, the
                                    strongest in view first, 1 to 8.  Each
                                    one costs about the same. (4)

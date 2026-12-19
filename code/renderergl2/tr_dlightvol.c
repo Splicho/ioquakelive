@@ -109,7 +109,8 @@ cvar_t* r_dlightVolumetricTest;
 
 // extinction per unit of the clear air: a thin haze. Picked so that strength 1
 // gives a rocket a clear but small halo in the 8-bit scene and a stronger one
-// under r_hdr, whose exposure lifts it.
+// under r_hdr, whose exposure lifts it.  The default strength is 0.5 (see
+// DV_KNEE_RADIUS).
 #define DV_DENSITY 2.6e-4f
 // the distance haze at its defaults (0.2 at 1600 units) has about this extinction
 #define DV_HAZE_REF 1.4e-4f
@@ -118,6 +119,20 @@ cvar_t* r_dlightVolumetricTest;
 // just fired): it fades out between these distances
 #define DV_OWN_NEAR 40.0f
 #define DV_OWN_FAR 140.0f
+
+/*
+A light's brightness grows with its radius squared, as the renderer's own
+dynamic lights do.  Up to a rocket's light (radius 200) the glow keeps that
+law; past it, only with the square root of the radius (DV_Intensity).  Without
+the knee an explosion (330 to 355, with a second light at its core) or a BFG
+impact (450) glows three to five times as bright as a rocket, and under the
+cinematic preset's auto exposure in a dark map every explosion within about
+300 units turned into a white blob hiding the players and walls behind it
+(Titan, FX-35).  With the knee and strength 0.5, rockets and plasma keep a
+visible halo in the 8-bit live scene, and explosions glow like strength 0.2
+did before.
+*/
+#define DV_KNEE_RADIUS 200.0f
 
 enum {
     DVU_SCREENDEPTHMAP,
@@ -198,8 +213,8 @@ void R_DlightVolumetricInit(void) {
                            "Glow of the dynamic lights (rockets, plasma, BFG, explosions) in the air around them.\n"
                            "0 off, 1 on, 2 only while a demo plays. Needs a scene render target: a vid_restart if nothing else made one.");
 
-    r_dlightVolumetricStrength = ri.Cvar_Get("r_dlightVolumetricStrength", "1", CVAR_ARCHIVE);
-    ri.Cvar_SetDescription(r_dlightVolumetricStrength, "Brightness of the glow of the dynamic lights in the air, 0 to 4.");
+    r_dlightVolumetricStrength = ri.Cvar_Get("r_dlightVolumetricStrength", "0.5", CVAR_ARCHIVE);
+    ri.Cvar_SetDescription(r_dlightVolumetricStrength, "Brightness of the glow of the dynamic lights in the air, 0 to 4 (0.5: rockets keep a halo, explosions do not white out).");
 
     r_dlightVolumetricMax = ri.Cvar_Get("r_dlightVolumetricMax", "4", CVAR_ARCHIVE);
     ri.Cvar_CheckRange(r_dlightVolumetricMax, 1, DV_MAX_LIGHTS, qtrue);
@@ -546,6 +561,13 @@ static void DV_Draw(FBO_t* fbo, const ivec4_t box, int state) {
     qglBindVertexArray(0);
 }
 
+/* r^2 up to the knee, then r^2 * (knee / r)^1.5: the glow's scale for a light of radius r */
+static float DV_Intensity(float r) {
+    if (r <= DV_KNEE_RADIUS)
+        return r * r;
+    return DV_KNEE_RADIUS * sqrtf(DV_KNEE_RADIUS * r);
+}
+
 static float DV_Smooth(float e0, float e1, float x) {
     float t = Com_Clamp(0.0f, 1.0f, (x - e0) / (e1 - e0));
     return t * t * (3.0f - 2.0f * t);
@@ -787,7 +809,7 @@ static int DV_PickLights(dvLight_t* out, int max, const ivec4_t box, float tanX,
         float m = MAX(l->color[0], MAX(l->color[1], l->color[2]));
         // fade by how much of its score is left over the first one left out
         float rank = Com_Clamp(0.0f, 1.0f, (l->score - next) / (0.3f * l->score));
-        float level = l->fade * rank * sigma * DV_FogBoost(l->origin) * l->radius * l->radius;
+        float level = l->fade * rank * sigma * DV_FogBoost(l->origin) * DV_Intensity(l->radius);
 
         // glowing air reads paler than the light's own colour; an HDR flash
         // may go past 1, within reason
