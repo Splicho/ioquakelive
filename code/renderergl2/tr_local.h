@@ -764,6 +764,10 @@ typedef enum {
     UNIFORM_DSHADOWINFO1,
     UNIFORM_DSHADOWINFO2,
 
+    UNIFORM_SSGIMAP,
+    UNIFORM_SSGIPARAMS,
+    UNIFORM_SSGIREPROJECT,
+
     UNIFORM_COUNT
 } uniform_t;
 
@@ -2651,6 +2655,20 @@ void RB_ContactShadowPass(FBO_t* viewFbo);
 qboolean RB_ContactShadowSplitPrepass(FBO_t* viewFbo);
 void RB_ContactShadowCaptureWorldDepth(FBO_t* viewFbo);
 void RB_ContactShadowDebug(FBO_t* fbo);
+
+/* screen space indirect light (tr_ssgi.c) */
+#define SSGI_TMU 15 /* the main pass reads the indirect light here; bound again before each draw */
+extern cvar_t* r_ssgi;
+extern cvar_t* r_ssgiStrength;
+extern cvar_t* r_ssgiRadius;
+extern cvar_t* r_ssgiQuality;
+void R_SsgiInit(void);
+void R_SsgiShutdown(void);
+void R_SsgiStartup(void);
+qboolean R_SsgiSupported(void);
+const char* R_SsgiFailure(void);
+void RB_SsgiPost(FBO_t* fbo, ivec4_t box);
+void RB_SsgiSetParams(shaderProgram_t* sp, const shaderCommands_t* input, const shaderStage_t* pStage);
 
 /* temporal anti-aliasing (tr_taa.c) */
 extern cvar_t* r_taa;
