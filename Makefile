@@ -1482,6 +1482,7 @@ Q3R2OBJ = \
   $(B)/renderergl2/tr_contactshadow.o \
   $(B)/renderergl2/tr_edgechip.o \
   $(B)/renderergl2/tr_sunshafts.o \
+  $(B)/renderergl2/tr_dlightvol.o \
   $(B)/renderergl2/tr_lensflare.o \
   $(B)/renderergl2/tr_surface.o \
   $(B)/renderergl2/tr_vbo.o \
@@ -1556,6 +1557,8 @@ Q3R2STRINGOBJ = \
   $(B)/renderergl2/glsl/sunshafts_march_fp.o \
   $(B)/renderergl2/glsl/sunshafts_post_fp.o \
   $(B)/renderergl2/glsl/sunshafts_vp.o \
+  $(B)/renderergl2/glsl/dlightvol_fp.o \
+  $(B)/renderergl2/glsl/dlightvol_vp.o \
   $(B)/renderergl2/glsl/lensflare_fp.o \
   $(B)/renderergl2/glsl/lensflare_vp.o \
   $(B)/renderergl2/glsl/ssao_vp.o \

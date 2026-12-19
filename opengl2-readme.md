@@ -236,6 +236,50 @@ Cvars for simple rendering features:
                                    eligible sprites drawn without the fade
                                    (0 unless something is wrong).
 
+*  `r_dlightVolumetric`             - Light of the dynamic lights (rockets,
+                                   plasma, BFG, explosions, cg_lightFx)
+                                   scattered by the air: a halo around
+                                   each one, cut by the walls and floors
+                                   in front of it, added before the tone
+                                   map, at half resolution.  A light
+                                   whose centre is hidden from the view
+                                   fades out instead of glowing through
+                                   the wall.  With r_dlightShadows, a
+                                   light that has a shadow cube glows
+                                   with real shafts instead: the air its
+                                   cube sees as shadowed stays dark (a
+                                   pillar, a player, a doorway's edges),
+                                   and it needs no such test.  The air is thicker with
+                                   r_depthHaze and inside map fog.  Needs
+                                   the scene framebuffer: if r_hdr is 0
+                                   and no other effect made one when the
+                                   renderer started, it takes a
+                                   vid_restart.
+                                     0 - Off: nothing allocated. (default)
+                                     1 - Always.
+                                     2 - Only while a demo is playing.
+*  `r_dlightVolumetricStrength`     - Density of the air, 0 to 4.  Lights
+                                   bigger than a rocket's (radius 200:
+                                   explosions, BFG impacts) grow only with
+                                   the square root of their radius past
+                                   it, so 0.5 keeps a halo on rockets and
+                                   plasma in the 8-bit scene while
+                                   explosions do not white out under
+                                   r_hdr and auto exposure. (0.5)
+*  `r_dlightVolumetricMax`          - How many lights glow at once, the
+                                   strongest in view first, 1 to 8.  Each
+                                   one costs about the same. (4)
+*  `r_dlightVolumetricDebug`        - 1: the glow alone.  2: every light
+                                   through the shadow map march with no
+                                   shadows and no occlusion test (it
+                                   must match 0 where the light is in
+                                   view).
+                                   3: list the lights of the next frame.
+*  `r_dlightVolumetricProfile`      - Print the GPU time of the glow every
+                                   N frames.
+*  `r_dlightVolumetricTest`         - N synthetic lights in front of the
+                                   camera glow instead of the scene's
+                                   (to measure the cost), 0 off.
 *  `r_lensFlare`                    - Lens flares: ghosts of the brightest
                                    things on screen (a close explosion, the
                                    sun) mirrored through the centre of the

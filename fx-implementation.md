@@ -381,6 +381,45 @@ call `RB_TaaMotion` for the view without jittering (`taaJitter` 0).
 * Entities are matched by model and distance: two identical models crossing
   in one frame can swap (one frame of wrong motion, clipped).
 
+## Volumetric light of the dynamic lights, r_dlightVolumetric (FX-35)
+
+`r_dlightVolumetric` 0 off (default: nothing allocated, no pass), 1 always, 2 only while a demo plays. The light
+of the strongest dynamic lights in view (rockets, plasma, BFG, cg_lightFx explosions and impacts) scattered by
+the air towards the eye: a halo around each, cut by whatever is in front of it. Code:
+`code/renderergl2/tr_dlightvol.c`, `glsl/dlightvol_vp.glsl`, `glsl/dlightvol_fp.glsl`; called from
+`RB_PostProcess` after the sun shafts, before the lava smoke and the distance haze.
+
+- Per pixel, half resolution: the single-scattering integral of each light along the view ray up to the scene
+  depth, in closed form (one atan2 per light), falloff `r^2 (1/(d^2+c^2) - 1/(r^2+c^2))` like the renderer's
+  dynamic lights, a soft core `c = 0.12 r`. Joint bilateral upsample against the full resolution depth; added
+  before the tone map with r_hdr, screened (never past white) in an 8-bit scene.
+- Occlusion without shadow maps: the scatter pass's vertex shader tests 13 depth taps on a disc around each
+  light's projected centre; a hidden light fades out, so do lights off the screen and the viewer's own
+  (within 40-140 units of the eye).
+- **Shafts with r_dlightShadows (FX-34).** A light with a cube in FX-34's atlas this scene takes a 16-sample
+  equi-angular march (jittered per pixel and frame) that looks each sample of air up with FX-34's
+  `DlightShadow()` (dshadow_common.glsl, prepended under USE_DSHADOW via `GLSL_DlightShadowDefines`). Such a
+  light skips the occlusion test and the screen-edge fade. FX-34's lookup reads one light from
+  `uniform vec4 u_DShadowInfo0`; this pass draws up to eight lights at once, so in its shadowed variant that
+  declaration becomes a plain global filled per light from `u_DlightShadow[]`, and
+  `RB_DlightShadowUniforms()` fills each element through a stand-in shaderProgram_t. One bilinear shadow tap
+  per sample with `r_dlightShadowsBias`. Units: 7 scene depth, 8 the half resolution glow, 13 (DSHADOW_TMU) the
+  atlas as sampler2DShadow in the shadowed scatter program only.
+- **Strength (recalibrated on Titan, 2026-12-19).** `r_dlightVolumetricStrength` default **0.5** (was 1), and a
+  light's glow grows with its radius squared only up to a rocket's light (radius 200); past it, with the square
+  root of the radius (`DV_Intensity`, `DV_KNEE_RADIUS`). Why: at the delivered 1.0, under the cinematic preset
+  (r_hdr, auto exposure in dark maps, r_depthHaze), every explosion within about 300 units became a white blob
+  that hid the players and walls; a flat 0.25 fixed that but left rockets and plasma almost invisible in the
+  8-bit live scene. With the knee, rockets and plasma glow at 0.5 and explosions (radius 330-355) at about 0.22,
+  BFG impacts (450) at about 0.15, the values the sweeps found natural in both looks. The range stays 0 to 4.
+- Other cvars: `r_dlightVolumetricMax` 4 (1-8 lights), `r_dlightVolumetricDebug` (1 glow alone, 2 every light
+  through the march with no shadows, 3 list lights), `r_dlightVolumetricProfile` (GPU timer),
+  `r_dlightVolumetricTest` (N synthetic lights for measuring).
+- Cost on Titan (RTX 4070), 1440p: closed form 0.06 / 0.08 / 0.10 ms for 1 / 4 / 8 lights in the live look,
+  0.10-0.14 ms in the cine preset; the shadow march 0.14-0.27 ms. Details: the ticket's Outcome.
+- Left out: smoke density (tr_smoke.c's volume is private), extinction along the ray, a temporal filter for the
+  march.
+
 ## Contact shadows, r_contactShadows (FX-38)
 
 `r_contactShadows 1` (or `2`, demos only; latched) in renderergl2,

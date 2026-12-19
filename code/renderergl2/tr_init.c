@@ -1408,6 +1408,10 @@ qboolean R_ScenePassWanted(void) {
     if (r_plasma && r_plasma->integer && ri.Cvar_VariableIntegerValue("cg_plasmaStyle") >= 3) {
         return qtrue;
     }
+    // The glow of the dynamic lights (FX-35) reads the scene depth.
+    if (r_dlightVolumetric && r_dlightVolumetric->integer) {
+        return qtrue;
+    }
     // Lens flares and dirt (FX-40) composite into the scene target.
     if (R_LensFlareWanted()) {
         return qtrue;
@@ -1786,6 +1790,7 @@ void R_Init(void) {
     R_PlasmaInit();
     R_HeatHazeInit();
     R_SunShaftsInit();
+    R_DlightVolumetricInit();
     R_LensFlareInit();
     R_SsrInit();
     R_LavaInit();
@@ -1858,6 +1863,7 @@ void RE_Shutdown(qboolean destroyWindow) {
         R_PlasmaShutdown();
         R_HeatHazeShutdown();
         R_SunShaftsShutdown();
+        R_DlightVolumetricShutdown();
         R_LensFlareShutdown();
         R_SsrShutdown();
         R_TaaShutdown();

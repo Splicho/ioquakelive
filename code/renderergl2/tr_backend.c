@@ -1447,6 +1447,8 @@ const void* RB_PostProcess(const void* data) {
         RB_Smoke(srcFbo, srcBox);
     }
     RB_SunShafts(srcFbo, srcBox);
+    // The glow of the dynamic lights in the same air, under the haze.
+    RB_DlightVolumetric(srcFbo, srcBox);
     // Smoke over lava sits in the air like the sun shafts, under the haze.
     RB_LavaSmoke(srcFbo, srcBox);
     RB_DepthHaze(srcFbo, srcBox);

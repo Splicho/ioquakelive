@@ -2541,6 +2541,15 @@ void R_SunShaftsInit(void);
 void R_SunShaftsShutdown(void);
 void RB_SunShafts(FBO_t* fbo, ivec4_t box);
 
+/* glow of the dynamic lights in the air (tr_dlightvol.c) */
+extern cvar_t* r_dlightVolumetric;
+extern cvar_t* r_dlightVolumetricStrength;
+extern cvar_t* r_dlightVolumetricMax;
+void R_DlightVolumetricInit(void);
+void R_DlightVolumetricShutdown(void);
+void RB_DlightVolumetric(FBO_t* fbo, ivec4_t box);
+const char* R_DlightVolumetricFailure(void);
+
 /* lens flares and lens dirt (tr_lensflare.c) */
 extern cvar_t* r_lensFlare;
 extern cvar_t* r_lensFlareStrength;
@@ -2621,6 +2630,7 @@ void R_DlightShadowsCreateFbo(void);
 void R_RenderDlightShadowMaps(const refdef_t* fd);
 qboolean R_DlightShadowSkipEntity(const trRefEntity_t* ent);
 void RB_DlightShadowUniforms(shaderProgram_t* sp, const dlight_t* dl);
+const char* GLSL_DlightShadowDefines(const char* extradefines, qboolean wanted);
 void RB_DlightShadowViewBegin(void);
 void RB_DlightShadowViewEnd(void);
 void RB_DlightShadowDebug(FBO_t* dstFbo);

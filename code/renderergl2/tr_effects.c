@@ -309,6 +309,18 @@ void R_EffectsStatus_f(void) {
                 r_sunShafts->integer != 2 && R_SUNLIGHT_MODE() && tr.sunShadowDepthImage[0] ? "through the sun shadow maps" : "screen space");
     }
 
+    if (EF_Wanted("dlightvolumetric", r_dlightVolumetric)) {
+        if ((why = R_DlightVolumetricFailure()) != NULL) {
+            EF_Line("dlightvolumetric", EF_FAIL, "r_dlightVolumetric", r_dlightVolumetric->string, "%s", why);
+        } else if (!scene || !tr.renderDepthImage) {
+            EF_Line("dlightvolumetric", EF_FAIL, "r_dlightVolumetric", r_dlightVolumetric->string,
+                    "no scene post process or depth image (needs a vid_restart)");
+        } else {
+            EF_Line("dlightvolumetric", EF_ON, "r_dlightVolumetric", r_dlightVolumetric->string, "%s, up to %d lights, strength %.2f",
+                    r_dlightVolumetric->integer == 2 ? "demos only" : "on", r_dlightVolumetricMax->integer, r_dlightVolumetricStrength->value);
+        }
+    }
+
     if (!r_depthHaze->integer) {
         EF_Line("depthhaze", EF_OFF, "r_depthHaze", r_depthHaze->string, "off");
     } else if (!scene || !tr.depthHazeShader.program || !tr.renderDepthImage) {
